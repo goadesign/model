@@ -199,6 +199,12 @@ import {ModelViewer} from "./vendor/model-viewer/model-viewer.js";
 Every prop that names an element or relationship uses its key (see `Key` in
 the DSL), or its ID when it has no key.
 
+The viewer is made to sit among other content. It loads nothing from
+outside the page, so it does not draw the icons of element styles. A click
+selects: it never follows the link of an element. It handles the keyboard
+only while the keyboard is on it, and leaves every key it has no use for to
+the page.
+
 - **Layout.** `layoutJson` holds the saved node positions of each view.
   Nodes with a saved position are drawn there and never move by themselves;
   nodes without one are placed just outside them; with no saved position the
@@ -209,17 +215,22 @@ the DSL), or its ID when it has no key.
 - **Overlays.** `badges` draws a short label on an element, `diffMarks` marks
   elements and relationships as added, changed or removed, `highlightedKeys`
   emphasizes them, and `ghostOverlay` draws elements and relationships that
-  are not in the model as dashed proposals.
+  are not in the model as dashed proposals. A proposed element that names a
+  `parentKey` is drawn inside that element's boundary when the view shows it.
 - **Menu.** `contextActions` returns the entries of the menu opened with the
-  secondary button, the Menu key or Shift+F10 on an element or relationship.
+  secondary button on an element or relationship, or with Enter, the Menu
+  key or Shift+F10 on the selection.
+- **Keyboard.** The arrow keys move the selection from one element or
+  relationship to the next, Escape clears it, and `+`, `-` and `0` zoom in,
+  zoom out and show the whole diagram.
 - **Ref.** `exportSVG()` returns the diagram as a standalone SVG (and fails,
   like saving in the editor, when the layout breaks the rules a saved diagram
   must follow), `resetLayout()` lays the view out again, and `fit()` shows
   the whole diagram.
 
 Colors come from CSS custom properties (`--mdl-accent`, `--mdl-success`,
-`--mdl-warning`, `--mdl-neutral`, `--mdl-danger`, `--mdl-surface`,
-`--mdl-text`) that a page may set on or above the viewer.
+`--mdl-warning`, `--mdl-neutral`, `--mdl-danger`, `--mdl-selection`,
+`--mdl-surface`, `--mdl-text`) that a page may set on or above the viewer.
 
 Build the viewer with `pnpm run build:viewer`; `make build-ui` builds it with
 the editor. The output in `dist-viewer/` is committed, like `dist/`, because

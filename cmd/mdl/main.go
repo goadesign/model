@@ -78,9 +78,12 @@ func main() {
 			err = runSkillInstall(cfg.force)
 		}
 	case "viewer-bundle":
-		if pkg != "" {
+		switch {
+		case pkg != "":
 			err = fmt.Errorf(`viewer-bundle takes no argument, got %q`, pkg)
-		} else {
+		case flag.NArg() > 0:
+			err = fmt.Errorf(`viewer-bundle takes no argument, got %q`, flag.Arg(0))
+		default:
 			err = runViewerBundle(explicitOut())
 		}
 	case "version":

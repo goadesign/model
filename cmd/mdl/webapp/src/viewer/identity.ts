@@ -96,37 +96,54 @@ export function lookupTokens(identity: Identity): string[] {
 export function loadSavedLayout(saved: SavedLayout | undefined, identities: Identities): LoadedLayout {
 	const remaining: SavedLayout = {...(saved ?? {})};
 	const layout: SavedLayout = {};
-	const missing: string[] = [];
 
 	const take = (name: string): unknown => {
 		const value = remaining[name];
 		delete remaining[name];
 		return value;
 	};
+	// An entry saved under an earlier ID may be the entry of another
+	// element that has that ID today. Every element first takes the entry
+	// saved under its own key or ID; only then are earlier IDs tried.
+	const current = (identity: Identity) => [identity.key, identity.id].filter(Boolean);
+	const earlier = (identity: Identity) => identity.legacyIds ?? [];
 
-	for (const node of identities.nodes) {
-		const token = lookupTokens(node).find(candidate => candidate in remaining);
-		if (token === undefined) {
-			missing.push(node.id);
-			continue;
-		}
-		layout[node.id] = take(token);
-	}
-	for (const edge of identities.edges) {
-		// The bend points and the deleted flag of an edge are saved under
-		// the same name, so they are looked up together.
-		const token = lookupTokens(edge).find(candidate =>
-			edgePrefix + candidate in remaining || edgePrefix + candidate + deletedSuffix in remaining);
-		if (token === undefined) {
-			continue;
-		}
-		if (edgePrefix + token in remaining) {
-			layout[edgePrefix + edge.id] = take(edgePrefix + token);
-		}
-		if (edgePrefix + token + deletedSuffix in remaining) {
-			layout[edgePrefix + edge.id + deletedSuffix] = take(edgePrefix + token + deletedSuffix);
+	const placed = new Set<string>();
+	for (const tokens of [current, earlier]) {
+		for (const node of identities.nodes) {
+			if (placed.has(node.id)) {
+				continue;
+			}
+			const token = tokens(node).find(candidate => candidate in remaining);
+			if (token !== undefined) {
+				layout[node.id] = take(token);
+				placed.add(node.id);
+			}
 		}
 	}
+	const routed = new Set<string>();
+	for (const tokens of [current, earlier]) {
+		for (const edge of identities.edges) {
+			if (routed.has(edge.id)) {
+				continue;
+			}
+			// The bend points and the deleted flag of an edge are saved
+			// under the same name, so they are looked up together.
+			const token = tokens(edge).find(candidate =>
+				edgePrefix + candidate in remaining || edgePrefix + candidate + deletedSuffix in remaining);
+			if (token === undefined) {
+				continue;
+			}
+			routed.add(edge.id);
+			if (edgePrefix + token in remaining) {
+				layout[edgePrefix + edge.id] = take(edgePrefix + token);
+			}
+			if (edgePrefix + token + deletedSuffix in remaining) {
+				layout[edgePrefix + edge.id + deletedSuffix] = take(edgePrefix + token + deletedSuffix);
+			}
+		}
+	}
+	const missing = identities.nodes.map(node => node.id).filter(id => !placed.has(id));
 	return {layout, missing, unmatched: remaining};
 }
 

@@ -88,6 +88,16 @@ describe("loading a saved layout", () => {
 		expect(saved).toHaveProperty("gateway"); // the saved layout is not changed
 	});
 
+	it("gives an entry to the element that has its ID today before one that used to", () => {
+		// "old" was renamed and "taker" now has the ID "old" used to have.
+		const loaded = loadSavedLayout({x1: {x: 1, y: 1}}, {
+			nodes: [{id: "x2", legacyIds: ["x1"]}, {id: "x1"}],
+			edges: [],
+		});
+		expect(loaded.layout).toEqual({x1: {x: 1, y: 1}});
+		expect(loaded.missing).toEqual(["x2"]);
+	});
+
 	it("reports every node as missing when nothing was saved", () => {
 		const loaded = loadSavedLayout(undefined, identities);
 		expect(loaded.layout).toEqual({});

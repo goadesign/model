@@ -1,0 +1,367 @@
+// @vitest-environment jsdom
+//
+// These tests mount the viewer in a simulated page and check what a page that
+// embeds it relies on: the viewer never navigates, never takes keys meant for
+// the rest of the page, draws again when the page changes the view or the
+// layout, and reports what the user does. The simulated page computes no
+// geometry, so text and boxes get fixed sizes and the automatic layout is
+// replaced; the geometry itself is checked by the browser tests of the mdl
+// tool.
+
+import React, {act, createRef} from "react";
+import {createRoot, Root} from "react-dom/client";
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
+
+import {ModelViewer} from "./ModelViewer";
+import {ModelViewerHandle, ModelViewerProps} from "./types";
+
+vi.mock("../graph-view/svg-text", () => ({
+	measureSVGText: (text: string) => ({width: text.length * 8, height: 16}),
+	svgTextWrap: (text: string) => ({lines: [text], maxW: text.length * 8}),
+	loadDiagramFonts: async () => {},
+}));
+// The viewer imports the styles of a drawn diagram as text.
+vi.mock("../graph-view/graph.css?inline", () => ({default: ""}));
+// The automatic layout measures what the browser drew, which the simulated
+// page cannot do: here it puts the nodes in a row, 400 apart.
+vi.mock("../graph-view/layout", () => ({
+	autoLayout: async (graph: {nodes(): {id: string}[]}) => ({
+		validated: {},
+		nodes: graph.nodes().map((placed, index) => ({id: placed.id, x: index * 400, y: 0})),
+		groups: [] as unknown[],
+		edges: [] as unknown[],
+	}),
+	validateCurrentLayout: () => ({}),
+}));
+
+let container: HTMLDivElement;
+let root: Root;
+const location = window.location.href;
+
+beforeEach(() => {
+	(globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+	// The simulated page computes no geometry: every box is 100 by 20.
+	(SVGElement.prototype as unknown as {getBBox: () => DOMRect}).getBBox =
+		() => ({x: 0, y: 0, width: 100, height: 20}) as DOMRect;
+	Object.defineProperty(document, "fonts", {configurable: true, value: {ready: Promise.resolve()}});
+	container = document.createElement("div");
+	document.body.append(container);
+	root = createRoot(container);
+});
+
+afterEach(() => {
+	act(() => root.unmount());
+	container.remove();
+	document.getElementById("mdl-viewer-styles")?.remove();
+});
+
+describe("selection", () => {
+	it("selects a linked element without following its link", async () => {
+		const onSelect = vi.fn();
+		await mount({viewKey: "context", layoutJson: layout("context", {shop: [0, 0], customer: [0, 400]}), onSelect});
+		// The shop has a container view and the customer a URL: the editor
+		// would draw both as links.
+		expect(container.querySelectorAll("a").length).toBe(0);
+		click(node("s1"));
+		expect(onSelect).toHaveBeenLastCalledWith("shop");
+		click(node("cu"));
+		expect(onSelect).toHaveBeenLastCalledWith("customer");
+		expect(window.location.href).toBe(location);
+	});
+
+	it("selects the element a badge is drawn on, and nothing on the background", async () => {
+		const onSelect = vi.fn();
+		await mount({
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			badges: {orders: {label: "Checked", tone: "success"}},
+			onSelect,
+		});
+		click(container.querySelector(".mdl-overlays g.mdl-badge"));
+		expect(onSelect).toHaveBeenLastCalledWith("orders");
+		click(container.querySelector(".mdl-viewer svg"));
+		expect(onSelect).toHaveBeenLastCalledWith(null);
+	});
+
+	it("moves with the arrow keys and clears with Escape when the keyboard is on the viewer", async () => {
+		const onSelect = vi.fn();
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}), onSelect});
+		const viewer = container.querySelector<HTMLElement>(".mdl-viewer");
+		expect(key(viewer, "ArrowRight").defaultPrevented).toBe(true);
+		expect(onSelect).toHaveBeenLastCalledWith("gateway");
+		key(viewer, "ArrowRight");
+		expect(onSelect).toHaveBeenLastCalledWith("orders");
+		key(viewer, "ArrowLeft");
+		expect(onSelect).toHaveBeenLastCalledWith("gateway");
+		key(viewer, "ArrowLeft");
+		expect(onSelect).toHaveBeenLastCalledWith("r3"); // wraps to the last relationship
+		expect(key(viewer, "Escape").defaultPrevented).toBe(true);
+		expect(onSelect).toHaveBeenLastCalledWith(null);
+	});
+});
+
+describe("keys meant for the page", () => {
+	it("are left alone outside the viewer", async () => {
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
+		const input = document.createElement("input");
+		document.body.append(input);
+		// Every one of these is a shortcut of the editor.
+		for (const name of ["t", "?", "Backspace", "Delete", "ArrowLeft", "Escape", "a"]) {
+			expect(key(input, name).defaultPrevented, name).toBe(false);
+		}
+		expect(key(input, "z", {metaKey: true}).defaultPrevented).toBe(false);
+		expect(key(input, "s", {ctrlKey: true}).defaultPrevented).toBe(false);
+		input.remove();
+	});
+
+	it("are left alone on the viewer when it has no use for them", async () => {
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
+		const viewer = container.querySelector<HTMLElement>(".mdl-viewer");
+		for (const name of ["t", "?", "Backspace", "Tab", "Escape"]) {
+			expect(key(viewer, name).defaultPrevented, name).toBe(false);
+		}
+		expect(key(viewer, "s", {ctrlKey: true}).defaultPrevented).toBe(false);
+	});
+});
+
+describe("the menu", () => {
+	it("opens on the selection from the keyboard and returns the keyboard when closed", async () => {
+		const chosen = vi.fn();
+		await mount({
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			selectedKey: "orders",
+			contextActions: target => [{label: `Rename ${target.key}`, onSelect: () => chosen(target)}],
+		});
+		const viewer = container.querySelector<HTMLElement>(".mdl-viewer");
+		viewer.focus();
+		key(viewer, "F10", {shiftKey: true});
+		const entry = container.querySelector<HTMLButtonElement>(".mdl-menu button");
+		expect(entry.textContent).toBe("Rename orders");
+		expect(document.activeElement).toBe(entry);
+		key(entry, "Escape");
+		expect(container.querySelector(".mdl-menu")).toBeNull();
+		expect(document.activeElement).toBe(viewer);
+
+		key(viewer, "Enter");
+		act(() => container.querySelector<HTMLButtonElement>(".mdl-menu button").click());
+		expect(chosen).toHaveBeenCalledWith({kind: "element", key: "orders"});
+		expect(container.querySelector(".mdl-menu")).toBeNull();
+	});
+
+	it("does not open without actions and closes on a press elsewhere", async () => {
+		const actions = vi.fn(() => [] as {label: string; onSelect: () => void}[]);
+		await mount({
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			contextActions: actions,
+		});
+		const event = new MouseEvent("contextmenu", {bubbles: true, cancelable: true});
+		act(() => { node("or2").dispatchEvent(event); });
+		expect(actions).toHaveBeenCalledWith({kind: "element", key: "orders"});
+		expect(event.defaultPrevented).toBe(false);
+		expect(container.querySelector(".mdl-menu")).toBeNull();
+
+		actions.mockReturnValue([{label: "Ask", onSelect: () => {}}]);
+		act(() => { node("or2").dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true})); });
+		expect(container.querySelector(".mdl-menu")).not.toBeNull();
+		act(() => { document.body.dispatchEvent(new Event("pointerdown", {bubbles: true})); });
+		expect(container.querySelector(".mdl-menu")).toBeNull();
+	});
+});
+
+describe("layouts from the page", () => {
+	it("draws each view from its own layout when the view changes", async () => {
+		const layouts = JSON.stringify({
+			containers: {gateway: {x: 10, y: 20}, orders: {x: 30, y: 440}, db: {x: 500, y: 440}},
+			context: {shop: {x: 700, y: 800}, customer: {x: 700, y: 1200}},
+		});
+		await mount({viewKey: "containers", layoutJson: layouts});
+		expect(position("gw2")).toEqual([10, 20]);
+		const before = drawingNumber();
+		await mount({viewKey: "context", layoutJson: layouts});
+		expect(position("s1")).toEqual([700, 800]);
+		expect(position("cu")).toEqual([700, 1200]);
+		expect(container.querySelectorAll(".mdl-viewer svg").length).toBe(1);
+		// The new view is drawn once, from its own layout, not first from
+		// the layout of the view it replaces.
+		expect(drawingNumber()).toBe(before + 1);
+	});
+
+	it("draws again when the page changes the layout, and not when it hands back what is drawn", async () => {
+		const first = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
+		await mount({layoutJson: layout("containers", first)});
+		const drawn = container.querySelector(".mdl-viewer svg");
+		// The same positions in a new text: nothing to draw.
+		await mount({layoutJson: layout("containers", {...first})});
+		expect(container.querySelector(".mdl-viewer svg")).toBe(drawn);
+		await mount({layoutJson: layout("containers", {...first, db: [900, 400]})});
+		expect(container.querySelector(".mdl-viewer svg")).not.toBe(drawn);
+		expect(position("db")).toEqual([900, 400]);
+	});
+
+	it("lays the view out again when the page takes the layout away", async () => {
+		await mount({layoutJson: layout("containers", {gateway: [5000, 5000], orders: [5000, 5400], db: [5500, 5400]})});
+		expect(position("gw2")).toEqual([5000, 5000]);
+		await mount({layoutJson: "{}"});
+		expect(container.querySelector("[role=alert]")).toBeNull();
+		expect([position("gw2"), position("or2"), position("db")]).toEqual([[0, 0], [400, 0], [800, 0]]);
+	});
+
+	it("reports a layout that is not valid without failing the page", async () => {
+		await mount({layoutJson: "{not json"});
+		expect(container.querySelector("[role=alert]").textContent).toContain("The layout is not valid JSON");
+		expect(container.querySelector(".mdl-viewer svg")).toBeNull();
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
+		expect(container.querySelector("[role=alert]")).toBeNull();
+		expect(position("gw2")).toEqual([0, 0]);
+	});
+
+	it("reports a view the model does not have", async () => {
+		await mount({viewKey: "missing"});
+		expect(container.querySelector("[role=alert]").textContent).toBe('The model has no view with key "missing".');
+	});
+});
+
+describe("proposals", () => {
+	it("shows only the latest proposals when they change quickly", async () => {
+		const base = {layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})};
+		const ghost = (key: string) => ({
+			elements: [{key, name: key, kind: "Container", technology: "Go", parentKey: "shop"}],
+			relationships: [{key: `to-${key}`, sourceKey: "orders", destinationKey: key, description: "Notifies", technology: "gRPC"}],
+		});
+		// Three changes in a row, without waiting for any drawing to finish.
+		act(() => root.render(<ModelViewer {...props({...base, ghostOverlay: ghost("first")})} />));
+		act(() => root.render(<ModelViewer {...props({...base, ghostOverlay: ghost("second")})} />));
+		await mount({...base, ghostOverlay: ghost("third")});
+		expect(container.querySelectorAll(".mdl-viewer svg").length).toBe(1);
+		const ghosts = [...container.querySelectorAll("g.node.mdl-ghost")];
+		expect(ghosts.map(g => g.id.replace(/^g\d+-/, ""))).toEqual(["ghost:third"]);
+		expect(ghosts[0].textContent).toContain("[Container: Go]");
+		expect(container.querySelectorAll("g.edge.mdl-ghost").length).toBe(1);
+		// Saved nodes did not move to make room.
+		expect(position("gw2")).toEqual([0, 0]);
+		expect(position("db")).toEqual([500, 400]);
+	});
+});
+
+describe("the viewer's ref", () => {
+	it("lays the view out again on request and reports the new positions", async () => {
+		const onSaveLayout = vi.fn();
+		const ref = createRef<ModelViewerHandle>();
+		await mount({
+			layoutJson: layout("containers", {gateway: [5000, 5000], orders: [5000, 5400], db: [5500, 5400]}),
+			onSaveLayout,
+		}, ref);
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		const [viewKey, positions] = onSaveLayout.mock.calls[0];
+		expect(viewKey).toBe("containers");
+		expect(positions).toEqual({gateway: {x: 0, y: 0}, orders: {x: 400, y: 0}, db: {x: 800, y: 0}});
+	});
+});
+
+/** mount renders the viewer with the given props and waits for its drawing. */
+async function mount(overrides: Partial<ModelViewerProps>, ref?: React.Ref<ModelViewerHandle>): Promise<void> {
+	await act(async () => {
+		root.render(<ModelViewer ref={ref} {...props(overrides)} />);
+	});
+	// A view without a saved layout is laid out by the layout engine, which
+	// answers after the page has drawn.
+	await act(async () => {
+		await new Promise(resolve => setTimeout(resolve, 50));
+	});
+}
+
+function props(overrides: Partial<ModelViewerProps>): ModelViewerProps {
+	return {modelJson: JSON.stringify(model()), viewKey: "containers", ...overrides};
+}
+
+/** layout returns the layoutJson that places the nodes of one view. */
+function layout(viewKey: string, positions: Record<string, number[]>): string {
+	return JSON.stringify({
+		[viewKey]: Object.fromEntries(Object.entries(positions).map(([name, [x, y]]) => [name, {x, y}])),
+	});
+}
+
+/** node returns the drawn group of the node with the given model ID. */
+function node(id: string): Element {
+	const found = [...container.querySelectorAll("g.node")].find(g => g.id.replace(/^g\d+-/, "") === id);
+	if (!found) {
+		throw new Error(`node ${id} is not drawn`);
+	}
+	return found;
+}
+
+/**
+ * drawingNumber returns the number of the drawing on screen: each drawing
+ * numbers its elements one above the drawing made before it.
+ */
+function drawingNumber(): number {
+	return Number(/^g(\d+)-/.exec(container.querySelector("g.node").id)[1]);
+}
+
+/** position returns where the node with the given model ID is drawn. */
+function position(id: string): number[] {
+	const [, x, y] = /translate\(([-\d.]+),\s*([-\d.]+)\)/.exec(node(id).getAttribute("transform"));
+	return [Number(x), Number(y)];
+}
+
+function click(target: Element): void {
+	act(() => {
+		target.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true}));
+	});
+}
+
+function key(target: Element, name: string, modifiers: KeyboardEventInit = {}): KeyboardEvent {
+	const event = new KeyboardEvent("keydown", {key: name, bubbles: true, cancelable: true, ...modifiers});
+	act(() => {
+		target.dispatchEvent(event);
+	});
+	return event;
+}
+
+// model has a customer with a URL, and a shop system with a gateway, an
+// orders service and a database. The shop has a container view, so the
+// editor links it; the context view shows the shop and the customer.
+function model() {
+	const rel = (id: string, key: string | undefined, sourceId: string, destinationId: string, description: string) => ({
+		id, key, sourceId, destinationId, description, tags: "Relationship", technology: "", interactionStyle: "Synchronous",
+	});
+	return {
+		name: "Shop", description: "", version: "1",
+		model: {
+			enterprise: {name: "Example"},
+			people: [{
+				id: "cu", key: "customer", name: "Customer", tags: "Element,Person", url: "https://example.com/customers",
+				relationships: [rel("r0", "browse", "cu", "s1", "Browses")],
+			}],
+			deploymentNodes: [] as unknown[],
+			softwareSystems: [{
+				id: "s1", key: "shop", name: "Shop", tags: "Element,Software System", containers: [
+					{id: "gw2", key: "gateway", name: "Gateway", tags: "Element,Container", relationships: [
+						rel("r1", "place", "gw2", "or2", "Calls"), rel("r2", "query", "gw2", "or2", "Calls"),
+					]},
+					{id: "or2", key: "orders", name: "Order Service", tags: "Element,Container", relationships: [
+						rel("r3", undefined, "or2", "db", "Reads and writes"),
+					]},
+					{id: "db", name: "Orders Database", tags: "Element,Container"},
+				],
+			}],
+		},
+		views: {
+			componentViews: [] as unknown[], dynamicViews: [] as unknown[], deploymentViews: [] as unknown[],
+			styles: {
+				elements: [{tag: "Container", icon: "https://example.com/icon.png"}],
+				relationships: [] as unknown[],
+			},
+			systemLandscapeViews: [{
+				key: "context", title: "Context", description: "",
+				elements: ["s1", "cu"].map(id => ({id})),
+				relationships: [{id: "r0"}],
+			}],
+			containerViews: [{
+				key: "containers", title: "Containers", description: "", softwareSystemId: "s1",
+				elements: ["gw2", "or2", "db"].map(id => ({id})),
+				relationships: ["r1", "r2", "r3"].map(id => ({id})),
+			}],
+		},
+	};
+}

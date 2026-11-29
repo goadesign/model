@@ -7,15 +7,29 @@ package expr
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"goa.design/goa/v3/eval"
 	goaexpr "goa.design/goa/v3/expr"
 )
 
-// keySeparator separates the key from the endpoints in the text hashed into
-// the ID of a keyed relationship. It cannot appear in a description, so a
-// keyed relationship never gets the ID of an unkeyed one.
-const keySeparator = "\x00"
+const (
+	// keySeparator separates the key from the endpoints in the text hashed
+	// into the ID of a keyed relationship. It cannot appear in a
+	// description, so a keyed relationship never gets the ID of an unkeyed
+	// one.
+	keySeparator = "\x00"
+
+	// layoutEdgePrefix starts the name of the entry that holds the bend
+	// points of a relationship in a saved diagram layout. The name of a node
+	// entry is the key of the node, or its ID when it has no key.
+	layoutEdgePrefix = "e-"
+
+	// layoutDeletedSuffix ends the name of the entry that records that the
+	// bend points of a relationship were removed, after the relationship's
+	// own entry name.
+	layoutDeletedSuffix = "-deleted"
+)
 
 // LegacyIDs returns the IDs the given element or relationship had in earlier
 // versions of the design, in a stable order and without its current ID:
@@ -102,12 +116,18 @@ func knownIDs(element any) []string {
 // idsOf returns the IDs of an element whose ID is the hash of prefix followed
 // by its name: the one for its current name, then one for each previous name.
 func idsOf(prefix string, e *Element) []string {
-	ids := make([]string, 0, 1+len(e.PreviousNames))
-	ids = append(ids, idify(prefix+e.Name))
-	for _, name := range e.PreviousNames {
-		ids = append(ids, idify(prefix+name))
+	names := namesOf(e)
+	ids := make([]string, len(names))
+	for i, name := range names {
+		ids[i] = idify(prefix + name)
 	}
 	return ids
+}
+
+// namesOf returns the current name of the element followed by its previous
+// names.
+func namesOf(e *Element) []string {
+	return append([]string{e.Name}, e.PreviousNames...)
 }
 
 // deploymentPrefixes returns the texts that can precede the name of the given
@@ -129,22 +149,15 @@ func deploymentPrefixes(d *DeploymentNode) []string {
 }
 
 // relationshipIDs returns every ID the relationship has or had: one for each
-// known ID of its source and destination, computed with its key and, when it
-// has a key, also with its description as it was before the key was set.
+// known ID of its source and each known form of its destination, computed
+// with its key and, when it has a key, also with its description as it was
+// before the key was set.
 func relationshipIDs(r *Relationship) []string {
 	sources := []string{r.Source.ID}
 	if src, ok := Registry[r.Source.ID]; ok {
 		sources = knownIDs(src)
 	}
-	// The ID of a relationship whose destination was given as a path is
-	// computed from that path, see Identify.
-	destinations := []string{r.DestinationPath}
-	if r.DestinationPath == "" && r.Destination != nil {
-		destinations = []string{r.Destination.ID}
-		if dest, ok := Registry[r.Destination.ID]; ok {
-			destinations = knownIDs(dest)
-		}
-	}
+	destinations := relationshipDestinations(r)
 	key := r.identityKey()
 	var ids []string
 	for _, src := range sources {
@@ -162,6 +175,52 @@ func relationshipIDs(r *Relationship) []string {
 	return ids
 }
 
+// relationshipDestinations returns the texts that stand or stood for the
+// destination in the text hashed into the ID of the relationship, the
+// current one first. A relationship whose destination was given as an
+// element is hashed with the ID of that element; one whose destination was
+// given as a path is hashed with the path as written (see Identify), so its
+// earlier forms are the same path with the earlier names of the destination
+// and of the parents the path names.
+func relationshipDestinations(r *Relationship) []string {
+	var dest ElementHolder
+	if r.Destination != nil {
+		dest, _ = Registry[r.Destination.ID].(ElementHolder)
+	}
+	if r.DestinationPath == "" {
+		switch {
+		case dest != nil:
+			return knownIDs(dest)
+		case r.Destination != nil:
+			return []string{r.Destination.ID}
+		}
+		return []string{""}
+	}
+	if dest == nil {
+		return []string{r.DestinationPath}
+	}
+	// Walk the path from its last segment, the destination itself, up
+	// through as many parents as the path has segments.
+	segments := strings.Count(r.DestinationPath, "/") + 1
+	paths := []string{""}
+	for holder := dest; holder != nil && segments > 0; holder, segments = Parent(holder), segments-1 {
+		var next []string
+		for _, name := range namesOf(holder.GetElement()) {
+			for _, rest := range paths {
+				if rest == "" {
+					next = append(next, name)
+				} else {
+					next = append(next, name+"/"+rest)
+				}
+			}
+		}
+		paths = next
+	}
+	// The path as written comes first even if it differs from the names
+	// above, which only happens for a path that could not be resolved.
+	return append([]string{r.DestinationPath}, paths...)
+}
+
 // relationshipID computes the ID of a relationship between the elements with
 // the given source ID and destination (an ID or a path). The ID depends on
 // the key when there is one, so that the description can change and several
@@ -173,11 +232,47 @@ func relationshipID(source, destination, description, key string) string {
 	return idify(source + ":" + destination + ":" + description)
 }
 
+// validateCalls makes sure a relationship that lists calls says how they are
+// made, and that the methods it calls exist when its destination is a
+// container defined from a Goa service and the calls are made with gRPC or
+// HTTP. Tools called with MCP are not checked because the Goa design does
+// not list them. validateCalls must run after the destinations of all
+// relationships have been resolved.
+func validateCalls(verr *eval.ValidationErrors) {
+	IterateRelationships(func(r *Relationship) {
+		if len(r.Calls) == 0 {
+			return
+		}
+		if r.Transport == "" {
+			verr.Add(r, "lists calls without a transport, set Transport")
+			return
+		}
+		if r.Transport == TransportMCP || r.Destination == nil {
+			return
+		}
+		c, ok := Registry[r.Destination.ID].(*Container)
+		if !ok || c.ServiceName == "" {
+			return
+		}
+		svc := goaexpr.Root.Service(c.ServiceName)
+		if svc == nil {
+			return
+		}
+		for _, name := range r.Calls {
+			if svc.Method(name) == nil {
+				verr.AddError(r, fmt.Errorf("calls method %q which service %q does not define", name, svc.Name))
+			}
+		}
+	})
+}
+
 // validateKeys makes sure each key identifies exactly one element or
-// relationship of the model. A key set in the design that is already in use,
-// or that equals the ID of another element or relationship, is reported in
-// verr. A derived key that is already in use is removed instead: its element
-// simply has no key, as before keys existed.
+// relationship of the model, and names exactly one entry of a saved layout.
+// A key set in the design is reported in verr when it is already in use,
+// when it equals the ID of another element or relationship, or when the
+// layout entry it names is also the entry of a relationship. A derived key
+// in one of these cases is removed instead: its element simply has no key,
+// as before keys existed.
 func (m *Model) validateKeys(verr *eval.ValidationErrors) {
 	type keyed struct {
 		expr     eval.Expression
@@ -210,26 +305,53 @@ func (m *Model) validateKeys(verr *eval.ValidationErrors) {
 		}
 	}
 	walk(m.DeploymentNodes)
+	// edgeEntries holds, by name, the relationship each layout entry of a
+	// relationship belongs to.
+	edgeEntries := make(map[string]*Relationship)
 	explicit := false
 	IterateRelationships(func(r *Relationship) {
 		if r.Key != "" {
 			all = append(all, keyed{expr: r, key: &r.Key, implicit: &explicit})
 		}
+		token := r.Key
+		if token == "" {
+			token = r.ID
+		}
+		for _, name := range []string{layoutEdgePrefix + token, layoutEdgePrefix + token + layoutDeletedSuffix} {
+			if other, ok := edgeEntries[name]; ok && other != r {
+				verr.Add(r, "key %q is ambiguous in saved layouts with %s, whose entries have the same names", r.Key, other.EvalName())
+				continue
+			}
+			edgeEntries[name] = r
+		}
 	})
+
+	// clash describes why the key cannot be used by its owner, the empty
+	// string if it can.
+	clash := func(k keyed, owners map[string]eval.Expression) string {
+		if owner, ok := owners[*k.key]; ok {
+			return fmt.Sprintf("key %q is already used by %s", *k.key, owner.EvalName())
+		}
+		// Tools address an element by its key, or by its ID when it has no
+		// key: a key equal to the ID of something else would be ambiguous.
+		if other, ok := Registry[*k.key].(eval.Expression); ok && other != k.expr {
+			return fmt.Sprintf("key %q is the ID of %s", *k.key, other.EvalName())
+		}
+		if _, isRelationship := k.expr.(*Relationship); !isRelationship {
+			if r, ok := edgeEntries[*k.key]; ok {
+				return fmt.Sprintf("key %q is ambiguous in saved layouts with the entry of %s", *k.key, r.EvalName())
+			}
+		}
+		return ""
+	}
 
 	owners := make(map[string]eval.Expression)
 	for _, k := range all {
 		if *k.implicit {
 			continue
 		}
-		if owner, ok := owners[*k.key]; ok {
-			verr.Add(k.expr, "key %q is already used by %s", *k.key, owner.EvalName())
-			continue
-		}
-		// Tools address an element by its key, or by its ID when it has no
-		// key: a key equal to the ID of something else would be ambiguous.
-		if other, ok := Registry[*k.key].(eval.Expression); ok && other != k.expr {
-			verr.Add(k.expr, "key %q is the ID of %s", *k.key, other.EvalName())
+		if reason := clash(k, owners); reason != "" {
+			verr.Add(k.expr, "%s", reason)
 			continue
 		}
 		owners[*k.key] = k.expr
@@ -244,37 +366,9 @@ func (m *Model) validateKeys(verr *eval.ValidationErrors) {
 		if !*k.implicit {
 			continue
 		}
-		_, taken := owners[*k.key]
-		other, isID := Registry[*k.key].(eval.Expression)
-		if taken || implicit[*k.key] > 1 || isID && other != k.expr {
+		if implicit[*k.key] > 1 || clash(k, owners) != "" {
 			*k.key = ""
 			*k.implicit = false
 		}
 	}
-}
-
-// validateCalls makes sure the methods a relationship calls exist when its
-// destination is a container defined from a Goa service and the calls are
-// made with gRPC or HTTP. Tools called with MCP are not checked because the
-// Goa design does not list them. validateCalls must run after the
-// destinations of all relationships have been resolved.
-func validateCalls(verr *eval.ValidationErrors) {
-	IterateRelationships(func(r *Relationship) {
-		if len(r.Calls) == 0 || r.Transport == TransportMCP || r.Destination == nil {
-			return
-		}
-		c, ok := Registry[r.Destination.ID].(*Container)
-		if !ok || c.ServiceName == "" {
-			return
-		}
-		svc := goaexpr.Root.Service(c.ServiceName)
-		if svc == nil {
-			return
-		}
-		for _, name := range r.Calls {
-			if svc.Method(name) == nil {
-				verr.AddError(r, fmt.Errorf("calls method %q which service %q does not define", name, svc.Name))
-			}
-		}
-	})
 }

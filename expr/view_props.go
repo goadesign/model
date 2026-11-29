@@ -49,11 +49,15 @@ type (
 		Source      *Element
 		Destination *Element
 		Description string
-		Technology  string
-		Order       string
-		Vertices    []*Vertex
-		Routing     RoutingKind
-		Position    *int
+		// Key is the key of the relationship to show, set with the Key DSL
+		// function. It tells apart relationships between the same elements
+		// that have the same description.
+		Key        string
+		Technology string
+		Order      string
+		Vertices   []*Vertex
+		Routing    RoutingKind
+		Position   *int
 
 		// RelationshipID is computed in finalize.
 		RelationshipID string
@@ -211,8 +215,15 @@ func (v *RelationshipView) Validate() error {
 	found := false
 	IterateRelationships(func(r *Relationship) {
 		if r.Source.ID == v.Source.ID && r.Destination.ID == v.Destination.ID {
-			if v.Description != "" {
+			if v.Key != "" {
+				if r.Key == v.Key {
+					rel = r
+				}
+			} else if v.Description != "" {
 				if r.Description == v.Description {
+					if rel != nil && rel.ID != r.ID {
+						verr.Add(v, "Link: there exists multiple relationships between %q and %q with description %q, specify the relationship key.", v.Source.Name, v.Destination.Name, v.Description)
+					}
 					rel = r
 				}
 			} else {
@@ -226,12 +237,24 @@ func (v *RelationshipView) Validate() error {
 	})
 	if rel == nil {
 		var suffix string
-		if v.Description != "" {
+		if v.Key != "" {
+			suffix = fmt.Sprintf(" with key %q", v.Key)
+		} else if v.Description != "" {
 			suffix = fmt.Sprintf(" with description %q", v.Description)
 		}
 		verr.Add(v, "Link: no relationship between %q and %q%s", v.Source.Name, v.Destination.Name, suffix)
 	}
 	return verr
+}
+
+// matches reports whether r is the relationship the view asks for between
+// its source and destination: the one with its key when it names one, the
+// one with its description otherwise.
+func (v *RelationshipView) matches(r *Relationship) bool {
+	if v.Key != "" {
+		return r.Key == v.Key
+	}
+	return r.Description == v.Description
 }
 
 // reachable returns the IDs of all elements that can be reached by traversing

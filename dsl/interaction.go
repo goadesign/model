@@ -6,6 +6,7 @@
 package dsl
 
 import (
+	"go/token"
 	"slices"
 
 	"goa.design/goa/v3/eval"
@@ -39,6 +40,10 @@ func Transport(protocol string) {
 	}
 	switch protocol {
 	case expr.TransportGRPC, expr.TransportHTTP, expr.TransportMCP:
+		if r.Transport != "" && r.Transport != protocol {
+			eval.ReportError("Transport: protocol already set to %q", r.Transport)
+			return
+		}
 		r.Transport = protocol
 	default:
 		eval.ReportError("Transport: invalid protocol %q, must be %q, %q or %q",
@@ -49,8 +54,9 @@ func Transport(protocol string) {
 // Calls lists the methods of the destination that the source of a
 // relationship invokes. With the "mcp" transport the names are tool names.
 //
-// When the destination is a container defined from a Goa service and the
-// transport is not "mcp", each name must be a method of that service.
+// A relationship that lists calls must set its Transport. When the
+// destination is a container defined from a Goa service and the transport
+// is not "mcp", each name must be a method of that service.
 //
 // Calls must appear in Uses, InteractsWith or Delivers.
 //
@@ -96,7 +102,7 @@ func Calls(first string, names ...string) {
 //	})
 func Publishes(stream string, topics ...string) {
 	if r := streamRelationship("Publishes", stream, topics); r != nil {
-		r.Publishes = mergeStreamTopics(r.Publishes, stream, topics)
+		r.Publishes = mergeStreamTopics("Publishes", r.Publishes, stream, topics)
 	}
 }
 
@@ -116,7 +122,7 @@ func Publishes(stream string, topics ...string) {
 //	})
 func Subscribes(stream string, topics ...string) {
 	if r := streamRelationship("Subscribes", stream, topics); r != nil {
-		r.Subscribes = mergeStreamTopics(r.Subscribes, stream, topics)
+		r.Subscribes = mergeStreamTopics("Subscribes", r.Subscribes, stream, topics)
 	}
 }
 
@@ -136,7 +142,7 @@ func Subscribes(stream string, topics ...string) {
 //	})
 func Dispatches(pool string, jobs ...string) {
 	if r := poolRelationship("Dispatches", pool, jobs); r != nil {
-		r.Dispatches = mergePoolJobs(r.Dispatches, pool, jobs)
+		r.Dispatches = mergePoolJobs("Dispatches", r.Dispatches, pool, jobs)
 	}
 }
 
@@ -156,7 +162,7 @@ func Dispatches(pool string, jobs ...string) {
 //	})
 func Processes(pool string, jobs ...string) {
 	if r := poolRelationship("Processes", pool, jobs); r != nil {
-		r.Processes = mergePoolJobs(r.Processes, pool, jobs)
+		r.Processes = mergePoolJobs("Processes", r.Processes, pool, jobs)
 	}
 }
 
@@ -167,8 +173,8 @@ func Processes(pool string, jobs ...string) {
 //
 // ClientPackage must appear in Uses, InteractsWith or Delivers.
 //
-// ClientPackage takes exactly one argument: the package name, which cannot
-// be empty.
+// ClientPackage takes exactly one argument: the package name, which must be
+// a valid Go package name.
 //
 // Example:
 //
@@ -182,8 +188,12 @@ func ClientPackage(name string) {
 		eval.IncompatibleDSL()
 		return
 	}
-	if name == "" {
-		eval.ReportError("ClientPackage: name cannot be empty")
+	if !token.IsIdentifier(name) || name == "_" {
+		eval.ReportError("ClientPackage: %q is not a valid Go package name", name)
+		return
+	}
+	if r.ClientPackage != "" && r.ClientPackage != name {
+		eval.ReportError("ClientPackage: name already set to %q", r.ClientPackage)
 		return
 	}
 	r.ClientPackage = name
@@ -223,10 +233,16 @@ func namedRelationship(fn, what, name, item string, items []string) *expr.Relati
 }
 
 // mergeStreamTopics adds the topics of the stream to the list, in the entry
-// of that stream if there is one already.
-func mergeStreamTopics(list []*expr.StreamTopics, stream string, topics []string) []*expr.StreamTopics {
+// of that stream if there is one already. Naming topics for a stream that
+// was given without any, or the reverse, is reported for the DSL function
+// fn: no topic means every topic, so the two cannot both hold.
+func mergeStreamTopics(fn string, list []*expr.StreamTopics, stream string, topics []string) []*expr.StreamTopics {
 	for _, st := range list {
 		if st.Stream == stream {
+			if (len(st.Topics) == 0) != (len(topics) == 0) {
+				eval.ReportError("%s: stream %q is given both with all its topics and with some of them", fn, stream)
+				return list
+			}
 			st.Topics = mergeNames(st.Topics, topics)
 			return list
 		}
@@ -235,10 +251,16 @@ func mergeStreamTopics(list []*expr.StreamTopics, stream string, topics []string
 }
 
 // mergePoolJobs adds the jobs of the pool to the list, in the entry of that
-// pool if there is one already.
-func mergePoolJobs(list []*expr.PoolJobs, pool string, jobs []string) []*expr.PoolJobs {
+// pool if there is one already. Naming job types for a pool that was given
+// without any, or the reverse, is reported for the DSL function fn: no job
+// type means every job, so the two cannot both hold.
+func mergePoolJobs(fn string, list []*expr.PoolJobs, pool string, jobs []string) []*expr.PoolJobs {
 	for _, pj := range list {
 		if pj.Pool == pool {
+			if (len(pj.Jobs) == 0) != (len(jobs) == 0) {
+				eval.ReportError("%s: pool %q is given both with all its jobs and with some of them", fn, pool)
+				return list
+			}
 			pj.Jobs = mergeNames(pj.Jobs, jobs)
 			return list
 		}

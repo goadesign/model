@@ -1,21 +1,23 @@
 // This file is the component other pages embed to show one view of a model.
 // It draws the view with the same code as the mdl editor, lets the user pan,
 // zoom, select and move nodes, and reports selection, layout changes and
-// menu choices to the page. It loads no font, image or script: text is drawn
-// and measured with the fonts of the page.
+// menu choices to the page. It loads no font, image or script, never
+// navigates, and handles the keyboard only while the keyboard is on it: the
+// page around it keeps working as before.
 
 import React, {
 	forwardRef,
 	useCallback,
 	useEffect,
 	useImperativeHandle,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
 
 import graphStyles from "../graph-view/graph.css?inline";
-import {buildGraph, buildGraphView, GraphData, restoreViewState, saveViewState} from "../graph-view/graph";
+import {buildGraph, buildGraphView, getZoom, GraphData, setZoomCentered} from "../graph-view/graph";
 import {parseView} from "../parseModel";
 import {
 	Box,
@@ -40,11 +42,17 @@ import {
 } from "./overlays";
 import {MenuAction, ModelViewerHandle, ModelViewerProps, ViewerTarget} from "./types";
 
+/** Model is the parsed JSON model a view is drawn from. */
+type Model = Parameters<typeof parseView>[0];
+
 /** nodeGap separates nodes placed without a saved position from the others. */
 const nodeGap = 80;
 
 /** edgeGap separates relationships drawn between the same two nodes. */
 const edgeGap = 90;
+
+/** zoomStep is the factor one press of + or - zooms by. */
+const zoomStep = 1.2;
 
 /** ghostPrefix starts the ID of every proposed node and edge added to a graph. */
 const ghostPrefix = "ghost:";
@@ -54,7 +62,8 @@ const styleElementID = "mdl-viewer-styles";
 /**
  * viewerStyles holds the rules of the viewer. They all sit under the viewer's
  * root element so that they never style the page around it. Colors come from
- * custom properties a page may set on that element or above it.
+ * custom properties a page may set on that element or above it. Selection
+ * comes last so that it shows on marked and emphasized elements too.
  */
 const viewerStyles = `
 .mdl-viewer {
@@ -63,6 +72,7 @@ const viewerStyles = `
 	--mdl-warning: #b45309;
 	--mdl-neutral: #475569;
 	--mdl-danger: #b91c1c;
+	--mdl-selection: #7e22ce;
 	--mdl-surface: #ffffff;
 	--mdl-text: #0f172a;
 	position: relative;
@@ -72,11 +82,12 @@ const viewerStyles = `
 
 	${graphStyles}
 
+	&:focus-visible { outline: 2px solid var(--mdl-accent); outline-offset: -2px; }
 	& > svg { position: absolute; inset: 0; user-select: none; }
-	& > svg:focus-visible { outline: 2px solid var(--mdl-accent); outline-offset: -2px; }
 
+	.mdl-overlays { cursor: default; }
 	.mdl-badge rect, .mdl-diff-mark rect { stroke: var(--mdl-surface); stroke-width: 2; }
-	.mdl-badge text, .mdl-diff-mark text { fill: #ffffff; }
+	.mdl-badge text, .mdl-diff-mark text { fill: #ffffff; pointer-events: none; }
 	.mdl-tone-neutral rect { fill: var(--mdl-neutral); }
 	.mdl-tone-accent rect { fill: var(--mdl-accent); }
 	.mdl-tone-success rect { fill: var(--mdl-success); }
@@ -95,12 +106,15 @@ const viewerStyles = `
 
 	.node.mdl-highlighted .nodeBorder { stroke: var(--mdl-accent); stroke-width: 6; }
 	.edge.mdl-highlighted path.edge { stroke: var(--mdl-accent); stroke-width: 5; }
-	.edge.mdl-selected path.edge { stroke: #29c229; stroke-width: 4; }
 
 	.node.mdl-ghost { opacity: 0.6; }
 	.node.mdl-ghost .nodeBorder { stroke-dasharray: 10 6; }
 	.edge.mdl-ghost { opacity: 0.6; }
 	.edge.mdl-ghost path.edge { stroke-dasharray: 10 6; }
+
+	.node.selected .nodeBorder { stroke: var(--mdl-selection); stroke-width: 5; }
+	.edge.selected path, .edge.selected rect { stroke: var(--mdl-selection); }
+	.edge.mdl-selected path.edge { stroke: var(--mdl-selection); stroke-width: 5; }
 
 	.mdl-error { margin: 0; padding: 16px; color: var(--mdl-danger); font: 14px/1.4 system-ui, sans-serif; }
 
@@ -138,11 +152,10 @@ const viewerStyles = `
 }
 `;
 
-/** drawnNodes remembers, by view key, the nodes of the view when it was last drawn. */
-const drawnNodes = new Map<string, string>();
-
 /** Drawing is one view drawn in the page, with the names of its nodes and edges. */
 interface Drawing {
+	/** viewKey is the key of the view that is drawn. */
+	viewKey: string;
 	graph: GraphData;
 	/** identities names the nodes and edges of the model; proposals are not in it. */
 	identities: Identities;
@@ -154,6 +167,20 @@ interface Drawing {
 	ghosts: Set<string>;
 	/** saved is the last node positions reported to the page, as JSON. */
 	saved: string;
+}
+
+/**
+ * LayoutSource is the layout the next drawing of a view starts from: what the
+ * page gave, then what the user changed since.
+ */
+interface LayoutSource {
+	viewKey: string;
+	/** incoming is the layout the page last gave for the view. */
+	incoming: SavedLayout | undefined;
+	/** layout is the layout to draw from. */
+	layout: SavedLayout | undefined;
+	/** revision changes each time the view must be drawn again from layout. */
+	revision: number;
 }
 
 /** OpenMenu is the menu shown for a target, at a position inside the viewer. */
@@ -180,20 +207,35 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	const latest = useRef(props);
 	latest.current = props;
 
-	// layouts holds the layout of each view by view key: what the page gave,
-	// then what the user changed since.
-	const layouts = useMemo(() => parseLayouts(layoutJson), [layoutJson]);
+	// selection is the key (or ID) of what is selected, whoever selected it.
+	const selection = useRef<string | null>(selectedKey ?? null);
+	// drawnNodes and transforms remember, by view key, where the nodes of the
+	// view were and how it was zoomed and positioned when this viewer last
+	// removed its drawing.
+	const drawnNodes = useRef(new Map<string, string>());
+	const transforms = useRef(new Map<string, string>());
+
+	const {layouts, error: layoutError} = useMemo(() => parseLayouts(layoutJson), [layoutJson]);
 
 	// A page usually stores the positions it receives and hands them back in
 	// layoutJson. Drawing again for positions that are already on screen
-	// would discard the user's zoom, so the saved layout only counts as new
-	// when it differs from what is drawn. The same goes for proposals given
-	// as a new object with the same content.
-	const drawnLayout = useRef<SavedLayout | undefined>(undefined);
-	if (!drawing.current || !samePositions(layouts[viewKey], nodePositions(drawing.current))) {
-		drawnLayout.current = layouts[viewKey];
+	// would restart the user's work for nothing, so a layout from the page
+	// only causes a new drawing when it differs from what is drawn. A layout
+	// taken away does: the view is then laid out again.
+	const source = useRef<LayoutSource>({viewKey, incoming: layouts[viewKey], layout: layouts[viewKey], revision: 0});
+	const incoming = layouts[viewKey];
+	if (source.current.viewKey !== viewKey) {
+		source.current = {viewKey, incoming, layout: incoming, revision: source.current.revision + 1};
+	} else if (source.current.incoming !== incoming) {
+		source.current.incoming = incoming;
+		const current = drawing.current;
+		if (!(current && current.viewKey === viewKey && samePositions(incoming, nodePositions(current)))) {
+			source.current.layout = incoming;
+			source.current.revision += 1;
+		}
 	}
-	const layout = drawnLayout.current;
+	const revision = source.current.revision;
+	// Proposals given as a new object with the same content are the same.
 	const ghostKey = useMemo(() => JSON.stringify(ghostOverlay ?? null), [ghostOverlay]);
 
 	/** reportLayout tells the page the node positions when they have changed. */
@@ -208,35 +250,84 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			return;
 		}
 		current.saved = serialized;
-		layouts[latest.current.viewKey] = savedLayout(current);
-		latest.current.onSaveLayout?.(latest.current.viewKey, positions);
-	}, [layouts]);
+		if (source.current.viewKey === current.viewKey) {
+			source.current.layout = savedLayout(current);
+		}
+		latest.current.onSaveLayout?.(current.viewKey, positions);
+	}, []);
 
-	// Draw the view whenever the model, the view, the saved layout or the
-	// proposals change.
+	/** select makes key the selection and tells the page. */
+	const select = useCallback((key: string | null) => {
+		selection.current = key;
+		const current = drawing.current;
+		// A page that passes selectedKey draws the selection by passing it back.
+		if (current && latest.current.selectedKey === undefined) {
+			applySelection(current.graph, key === null ? undefined : current.ids.get(key));
+		}
+		latest.current.onSelect?.(key);
+	}, []);
+
+	/** openMenu shows the menu of the given target at a point inside the viewer. */
+	const openMenu = useCallback((target: ViewerTarget, x: number, y: number): boolean => {
+		const actions = latest.current.contextActions?.(target) ?? [];
+		if (actions.length === 0) {
+			setMenu(null);
+			return false;
+		}
+		setMenu({x, y, actions});
+		return true;
+	}, []);
+
+	// Draw the view whenever the model, the view, the layout to draw from or
+	// the proposals change.
 	useEffect(() => {
 		const container = host.current;
 		if (!container) {
 			return;
 		}
 		injectStyles();
+		if (layoutError) {
+			container.querySelector("svg")?.remove();
+			setError(layoutError);
+			return;
+		}
 		let cancelled = false;
-		let cleanup = () => {};
-		void draw(container, modelJson, viewKey, layout, JSON.parse(ghostKey) ?? undefined).then(
+		let dispose = () => {};
+		void draw(container, modelJson, viewKey, source.current.layout, JSON.parse(ghostKey) ?? undefined).then(
 			result => {
 				if (cancelled) {
 					result.dispose();
 					return;
 				}
+				const graph = result.drawing.graph;
+				// Drawing the same nodes at the same places again keeps the
+				// user's zoom. A view that gained, lost or moved nodes is
+				// shown whole so that all of them are visible.
+				const transform = drawnNodes.current.get(viewKey) === placement(graph)
+					? transforms.current.get(viewKey)
+					: undefined;
+				if (transform) {
+					graph.svg.querySelector("g.zoom")?.setAttribute("transform", transform);
+					graph.resize();
+				} else {
+					graph.fitToView();
+				}
 				drawing.current = result.drawing;
-				cleanup = result.dispose;
+				dispose = () => {
+					const current = graph.svg.querySelector("g.zoom")?.getAttribute("transform");
+					if (current) {
+						transforms.current.set(viewKey, current);
+						drawnNodes.current.set(viewKey, placement(graph));
+					}
+					result.dispose();
+				};
 				setError(null);
 				setVersion(count => count + 1);
 			},
 			(failure: unknown) => {
 				if (!cancelled) {
 					drawing.current = null;
-					container.replaceChildren();
+					container.querySelector("svg")?.remove();
 					setError(failure instanceof Error ? failure.message : String(failure));
 				}
 			},
@@ -245,9 +336,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			cancelled = true;
 			drawing.current = null;
 			setMenu(null);
-			cleanup();
+			dispose();
 		};
-	}, [modelJson, viewKey, layout, ghostKey]);
+	}, [modelJson, viewKey, revision, ghostKey, layoutError]);
 
 	// Overlays are redrawn on the current drawing when it or their data change.
 	useEffect(() => {
@@ -260,10 +351,49 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		applyHighlights(current.graph, new Set(
 			[...(highlightedKeys ?? [])].map(key => current.ids.get(key)).filter(Boolean),
 		));
-		applySelection(current.graph, selectedKey ? current.ids.get(selectedKey) : undefined);
+		if (selectedKey !== undefined) {
+			selection.current = selectedKey;
+		}
+		applySelection(current.graph, selection.current === null ? undefined : current.ids.get(selection.current));
 	}, [version, badges, diffMarks, highlightedKeys, selectedKey]);
 
-	// Selection, the menu and layout changes are read from events on the viewer.
+	// The drawing follows the size of the viewer.
+	useEffect(() => {
+		const container = host.current;
+		if (!container || typeof ResizeObserver === "undefined") {
+			return;
+		}
+		let size = {width: container.clientWidth, height: container.clientHeight};
+		const observer = new ResizeObserver(() => {
+			const current = drawing.current;
+			const next = {width: container.clientWidth, height: container.clientHeight};
+			if (current && next.width > 0 && next.height > 0) {
+				// within reports whether the whole drawing shows in a
+				// viewer of the given size.
+				const within = (bounds: {width: number; height: number}) => {
+					const drawn = current.graph.svg.querySelector("g.zoom")?.getBoundingClientRect();
+					const origin = container.getBoundingClientRect();
+					return drawn !== undefined &&
+						drawn.left >= origin.left && drawn.top >= origin.top &&
+						drawn.right <= origin.left + bounds.width && drawn.bottom <= origin.top + bounds.height;
+				};
+				// A drawing made while the viewer had no size could not be
+				// fitted, and one that showed whole should still: fit it.
+				// Otherwise the user zoomed in or moved it: keep that.
+				if (size.width === 0 || size.height === 0 || (within(size) && !within(next))) {
+					current.graph.fitToView();
+				} else {
+					current.graph.resize();
+				}
+			}
+			size = next;
+		});
+		observer.observe(container);
+		return () => observer.disconnect();
+	}, []);
+
+	// Selection, the menu, the keyboard and layout changes are read from
+	// events on the viewer itself, never from the page around it.
 	useEffect(() => {
 		const container = host.current;
 		if (!container) {
@@ -273,48 +403,106 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		let pressed: {x: number; y: number} | undefined;
 		const onPointerDown = (event: PointerEvent) => {
 			pressed = {x: event.clientX, y: event.clientY};
+			// The editor keeps the browser from moving the keyboard to what
+			// is pressed; the viewer takes it so that its keys work.
+			if (event.target instanceof Element && event.target.closest("svg")) {
+				container.focus({preventScroll: true});
+			}
 		};
 		const onClick = (event: MouseEvent) => {
+			if (event.target instanceof Element && event.target.closest(".mdl-menu")) {
+				return;
+			}
 			setMenu(null);
 			if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4) {
 				return;
 			}
 			const target = targetOf(drawing.current, event.target);
-			latest.current.onSelect?.(target ? target.key : null);
+			select(target ? target.key : null);
 		};
 		const onContextMenu = (event: MouseEvent) => {
 			const target = targetOf(drawing.current, event.target);
-			const actions = target ? latest.current.contextActions?.(target) ?? [] : [];
-			if (actions.length === 0) {
+			if (!target) {
 				setMenu(null);
 				return;
 			}
-			event.preventDefault();
-			latest.current.onSelect?.(target.key);
 			const bounds = container.getBoundingClientRect();
-			setMenu({x: event.clientX - bounds.left, y: event.clientY - bounds.top, actions});
+			if (openMenu(target, event.clientX - bounds.left, event.clientY - bounds.top)) {
+				event.preventDefault();
+				select(target.key);
+			}
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
-			// The keyboard opens the menu of the selected element.
-			if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) {
-				return;
-			}
 			const current = drawing.current;
-			const key = latest.current.selectedKey;
-			const id = current && key ? current.ids.get(key) : undefined;
-			if (!current || !key || !id) {
+			const from = event.target instanceof Element ? event.target : null;
+			if (!current || from?.closest("input, textarea, select, [contenteditable], .mdl-menu")) {
 				return;
 			}
-			const node = current.graph.nodesMap.get(id);
-			const element = node?.ref ?? current.graph.edges.find(edge => edge.id === id)?.ref;
-			const actions = latest.current.contextActions?.({kind: node ? "element" : "relationship", key}) ?? [];
-			if (!element || actions.length === 0) {
+			if (event.ctrlKey || event.metaKey || event.altKey) {
 				return;
 			}
+			switch (event.key) {
+				case "ArrowRight":
+				case "ArrowDown":
+				case "ArrowLeft":
+				case "ArrowUp": {
+					const order = [...current.graph.nodes().map(node => node.id), ...current.graph.edges.map(edge => edge.id)]
+						.map(id => current.tokens.get(id));
+					if (order.length === 0) {
+						return;
+					}
+					const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+					const index = selection.current === null ? -1 : order.indexOf(selection.current);
+					const next = index < 0 ? (step > 0 ? 0 : order.length - 1) : (index + step + order.length) % order.length;
+					select(order[next]);
+					break;
+				}
+				case "Enter":
+				case "ContextMenu":
+				case "F10": {
+					if (event.key === "F10" && !event.shiftKey) {
+						return;
+					}
+					const key = selection.current;
+					const id = key === null ? undefined : current.ids.get(key);
+					const node = id === undefined ? undefined : current.graph.nodesMap.get(id);
+					const element = node?.ref ?? current.graph.edges.find(edge => edge.id === id)?.ref;
+					if (!element) {
+						return;
+					}
+					const bounds = container.getBoundingClientRect();
+					const box = element.getBoundingClientRect();
+					const opened = openMenu(
+						{kind: node ? "element" : "relationship", key},
+						box.left + box.width / 2 - bounds.left,
+						box.top + box.height / 2 - bounds.top,
+					);
+					if (!opened) {
+						return;
+					}
+					break;
+				}
+				case "Escape":
+					if (selection.current === null) {
+						return;
+					}
+					select(null);
+					break;
+				case "+":
+				case "=":
+					setZoomCentered(current.graph, Math.min(5, getZoom(current.graph) * zoomStep));
+					break;
+				case "-":
+					setZoomCentered(current.graph, Math.max(0.1, getZoom(current.graph) / zoomStep));
+					break;
+				case "0":
+					current.graph.fitToView();
+					break;
+				default:
+					return;
+			}
+			// Only a key the viewer acted on is kept from the page.
 			event.preventDefault();
-			const bounds = container.getBoundingClientRect();
-			const box = element.getBoundingClientRect();
-			setMenu({x: box.left + box.width / 2 - bounds.left, y: box.top + box.height / 2 - bounds.top, actions});
 		};
 		// Badges and marks follow their node while it moves.
 		let frame = 0;
@@ -326,22 +514,24 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				}
 			});
 		};
-		// A move ends with the pointer released or a key released. The editor
-		// finishes the move while handling the same event, so the positions
-		// are read once it is done.
+		// A move ends with the pointer released. The editor finishes the
+		// move while handling the same event, so the positions are read
+		// once it is done.
 		let pending = 0;
 		const moved = () => {
 			follow();
 			clearTimeout(pending);
 			pending = window.setTimeout(reportLayout, 0);
 		};
+		// Scrolling zooms the drawing under an open menu.
+		const closeMenu = () => setMenu(null);
 		container.addEventListener("pointerdown", onPointerDown);
 		container.addEventListener("click", onClick);
 		container.addEventListener("contextmenu", onContextMenu);
 		container.addEventListener("keydown", onKeyDown);
 		container.addEventListener("pointermove", follow);
 		container.addEventListener("pointerup", moved);
-		container.addEventListener("keyup", moved);
+		container.addEventListener("wheel", closeMenu, {passive: true});
 		return () => {
 			cancelAnimationFrame(frame);
 			clearTimeout(pending);
@@ -351,9 +541,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			container.removeEventListener("keydown", onKeyDown);
 			container.removeEventListener("pointermove", follow);
 			container.removeEventListener("pointerup", moved);
-			container.removeEventListener("keyup", moved);
+			container.removeEventListener("wheel", closeMenu);
 		};
-	}, [reportLayout]);
+	}, [openMenu, reportLayout, select]);
 
 	useImperativeHandle(ref, () => ({
 		exportSVG() {
@@ -363,7 +553,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			}
 			let svg: string;
 			if (current.ghosts.size > 0) {
-				svg = exportDiagram(latest.current.modelJson, latest.current.viewKey, savedLayout(current));
+				svg = exportDiagram(latest.current.modelJson, current.viewKey, savedLayout(current));
 			} else {
 				// The drawing shows the model alone: export it as it is,
 				// without what the page laid over it. The overlays are
@@ -388,6 +578,10 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				return;
 			}
 			await current.graph.autoLayout({direction: current.graph.layoutDirection ?? "DOWN"});
+			// The view may have been drawn again while the layout ran.
+			if (drawing.current !== current) {
+				return;
+			}
 			positionOverlays(current.graph);
 			reportLayout();
 		},
@@ -399,25 +593,68 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	return (
 		<div className="mdl-viewer" ref={host} tabIndex={0} role="group" aria-label={`Diagram ${viewKey}`}>
 			{error && <p className="mdl-error" role="alert">{error}</p>}
-			{menu && <Menu menu={menu} onClose={() => setMenu(null)} />}
+			{menu && (
+				<Menu
+					menu={menu}
+					host={host.current}
+					onClose={restoreFocus => {
+						setMenu(null);
+						if (restoreFocus) {
+							host.current?.focus({preventScroll: true});
+						}
+					}}
+				/>
+			)}
 		</div>
 	);
 });
 
-/** Menu lists the actions of a target and closes once one is chosen or dismissed. */
-function Menu({menu, onClose}: {menu: OpenMenu; onClose: () => void}) {
+/**
+ * Menu lists the actions of a target inside the viewer. It stays within the
+ * viewer, takes the keyboard when it opens and gives it back to the viewer
+ * when an entry is chosen or Escape is pressed, and closes without taking it
+ * back when the user presses anywhere else.
+ */
+function Menu({menu, host, onClose}: {
+	menu: OpenMenu;
+	host: HTMLElement | null;
+	onClose: (restoreFocus: boolean) => void;
+}) {
 	const list = useRef<HTMLUListElement>(null);
+	const [position, setPosition] = useState({left: menu.x, top: menu.y});
+	// The listener below outlives renders; it reads the latest onClose here.
+	const close = useRef(onClose);
+	close.current = onClose;
 
-	// Opening the menu moves the keyboard to its first entry.
+	// Keep the whole menu inside the viewer, then give it the keyboard.
+	useLayoutEffect(() => {
+		const element = list.current;
+		if (!element || !host) {
+			return;
+		}
+		setPosition({
+			left: Math.max(0, Math.min(menu.x, host.clientWidth - element.offsetWidth)),
+			top: Math.max(0, Math.min(menu.y, host.clientHeight - element.offsetHeight)),
+		});
+		element.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+	}, [menu, host]);
+
+	// A press outside the menu closes it.
 	useEffect(() => {
-		list.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
-	}, [menu]);
+		const onPointerDown = (event: PointerEvent) => {
+			if (!(event.target instanceof Node) || !list.current?.contains(event.target)) {
+				close.current(false);
+			}
+		};
+		document.addEventListener("pointerdown", onPointerDown, true);
+		return () => document.removeEventListener("pointerdown", onPointerDown, true);
+	}, []);
 
 	const onKeyDown = (event: React.KeyboardEvent) => {
 		const entries = [...(list.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
 		const index = entries.indexOf(document.activeElement as HTMLButtonElement);
 		if (event.key === "Escape") {
-			onClose();
+			onClose(true);
 		} else if (event.key === "ArrowDown") {
 			entries[(index + 1) % entries.length]?.focus();
 		} else if (event.key === "ArrowUp") {
@@ -434,9 +671,8 @@ function Menu({menu, onClose}: {menu: OpenMenu; onClose: () => void}) {
 			className="mdl-menu"
 			role="menu"
 			ref={list}
-			style={{left: menu.x, top: menu.y}}
+			style={position}
 			onKeyDown={onKeyDown}
-			onClick={event => event.stopPropagation()}
 			onContextMenu={event => event.preventDefault()}
 		>
 			{menu.actions.map((action, index) => (
@@ -446,7 +682,7 @@ function Menu({menu, onClose}: {menu: OpenMenu; onClose: () => void}) {
 						role="menuitem"
 						disabled={action.disabled}
 						onClick={() => {
-							onClose();
+							onClose(true);
 							action.onSelect();
 						}}
 					>
@@ -462,7 +698,8 @@ function Menu({menu, onClose}: {menu: OpenMenu; onClose: () => void}) {
  * draw parses the model, adds the proposals, positions every node and draws
  * the view into container. Nodes with a saved position get it; the others go
  * outside them; with no saved position the whole view is laid out
- * automatically. The returned dispose removes the drawing and its listeners.
+ * automatically. The caller then fits or restores the zoom. The returned
+ * dispose removes the drawing and its listeners.
  */
 async function draw(
 	container: HTMLElement,
@@ -471,19 +708,18 @@ async function draw(
 	saved: SavedLayout | undefined,
 	ghostOverlay: ModelViewerProps["ghostOverlay"],
 ): Promise<{drawing: Drawing; dispose: () => void}> {
-	let model: Parameters<typeof parseView>[0];
-	try {
-		model = JSON.parse(modelJson);
-	} catch (failure) {
-		throw new Error(`The model is not valid JSON: ${failure instanceof Error ? failure.message : failure}`);
-	}
-	const graph = parseView(model, {}, viewKey);
+	const graph = parseView(readModel(modelJson), {}, viewKey);
 	if (!graph) {
 		throw new Error(`The model has no view with key "${viewKey}".`);
 	}
 	// The page receives every layout change as it happens, so nothing is
-	// ever left unsaved in the drawing.
+	// ever left unsaved in the drawing; it handles the keyboard on the
+	// viewer itself; and a click selects, it never follows a link.
 	graph.confirmLeave = false;
+	graph.pageShortcuts = false;
+	for (const node of graph.nodes()) {
+		node.link = undefined;
+	}
 	const identities = graph.identities;
 	const ids = new Map<string, string>();
 	const tokens = new Map<string, string>();
@@ -534,30 +770,40 @@ async function draw(
 	}
 
 	const view = buildGraph(graph, () => {}, "pan");
-	container.replaceChildren(view.svg);
+	container.querySelector("svg")?.remove();
+	container.prepend(view.svg);
 	markGhosts(graph, ghosts);
 	if (placedIDs.length === 0 && graph.nodes().length > 0) {
 		await graph.autoLayout({direction: graph.layoutDirection ?? "DOWN"});
 	}
-	// Drawing the same nodes again keeps the user's zoom; a view that gained
-	// or lost nodes is shown whole so that the new ones are visible.
-	const nodes = graph.nodes().map(node => node.id).join("\n");
-	if (drawnNodes.get(viewKey) !== nodes || !restoreViewState(graph)) {
-		graph.fitToView();
-	}
-	drawnNodes.set(viewKey, nodes);
 
-	const drawing: Drawing = {graph, identities, ids, tokens, ghosts, saved: ""};
+	const drawing: Drawing = {viewKey, graph, identities, ids, tokens, ghosts, saved: ""};
 	drawing.saved = JSON.stringify(nodePositions(drawing));
-
 	return {
 		drawing,
 		dispose() {
-			saveViewState(graph);
 			(view.svg as unknown as {__cursorInteractionCleanup?: () => void}).__cursorInteractionCleanup?.();
 			view.svg.remove();
 		},
 	};
+}
+
+/**
+ * readModel parses the JSON model and removes the icons of its element
+ * styles: an icon is an image loaded from a URL, and the viewer loads
+ * nothing from outside the page.
+ */
+function readModel(modelJson: string): Model {
+	let model: Model;
+	try {
+		model = JSON.parse(modelJson);
+	} catch (failure) {
+		throw new Error(`The model is not valid JSON: ${failure instanceof Error ? failure.message : failure}`);
+	}
+	for (const style of model?.views?.styles?.elements ?? []) {
+		delete style.icon;
+	}
+	return model;
 }
 
 /**
@@ -568,7 +814,7 @@ async function draw(
  * follow, for example a relationship crossing a label.
  */
 function exportDiagram(modelJson: string, viewKey: string, layout: SavedLayout): string {
-	const graph = parseView(JSON.parse(modelJson), {[viewKey]: layout}, viewKey);
+	const graph = parseView(readModel(modelJson), {[viewKey]: layout}, viewKey);
 	// A diagram must be in the page for its text to be measured.
 	const stage = document.createElement("div");
 	stage.style.cssText = "position:absolute;left:-100000px;top:0;width:10px;height:10px;overflow:hidden;visibility:hidden";
@@ -583,7 +829,8 @@ function exportDiagram(modelJson: string, viewKey: string, layout: SavedLayout):
 
 /**
  * addGhosts adds the proposed elements and relationships to the graph and
- * returns their graph IDs. A proposed relationship whose source or
+ * returns their graph IDs. A proposed element whose parent is drawn as a
+ * boundary is drawn inside it. A proposed relationship whose source or
  * destination is unknown is left out.
  */
 function addGhosts(
@@ -598,7 +845,10 @@ function addGhosts(
 			continue; // already in the model
 		}
 		const id = ghostPrefix + element.key;
-		graph.addNode(id, element.name, element.kind ?? "", element.description ?? "", {});
+		const kind = [element.kind, element.technology].filter(Boolean).join(": ");
+		graph.addNode(id, element.name, kind, element.description ?? "", {});
+		const boundary = element.parentKey === undefined ? undefined : graph.groupsMap.get(ids.get(element.parentKey));
+		boundary?.nodes.push(graph.nodesMap.get(id));
 		ids.set(element.key, id);
 		tokens.set(id, element.key);
 		ghosts.add(id);
@@ -610,12 +860,19 @@ function addGhosts(
 			continue;
 		}
 		const id = ghostPrefix + relationship.key;
-		graph.addEdge(id, source, destination, relationship.description ?? "", undefined, {});
+		const description = relationship.description ?? "";
+		const label = relationship.technology ? `${description}\n[${relationship.technology}]` : description;
+		graph.addEdge(id, source, destination, label, undefined, {});
 		ids.set(relationship.key, id);
 		tokens.set(id, relationship.key);
 		ghosts.add(id);
 	}
 	return ghosts;
+}
+
+/** placement lists the nodes of the graph with their positions, as text to compare. */
+function placement(graph: GraphData): string {
+	return graph.nodes().map(node => `${node.id} ${node.x} ${node.y}`).join("\n");
 }
 
 /** nodePositions returns the position of every node of the model, by key (or ID). */
@@ -629,12 +886,17 @@ function nodePositions(drawing: Drawing): Record<string, Position> {
 	return positions;
 }
 
-/** samePositions reports whether the saved layout places every node where it is drawn. */
+/**
+ * samePositions reports whether the saved layout places every drawn node
+ * where it is drawn. A drawing without nodes, or no saved layout, is never
+ * the same: there is nothing to compare.
+ */
 function samePositions(saved: SavedLayout | undefined, drawn: Record<string, Position>): boolean {
-	if (!saved) {
+	const entries = Object.entries(drawn);
+	if (!saved || entries.length === 0) {
 		return false;
 	}
-	return Object.entries(drawn).every(([key, position]) => {
+	return entries.every(([key, position]) => {
 		const entry = saved[key] as Position | undefined;
 		return entry !== undefined && entry.x === position.x && entry.y === position.y;
 	});
@@ -651,18 +913,22 @@ function savedLayout(drawing: Drawing): SavedLayout {
 	return tokenLayout(layout, drawing.identities);
 }
 
-/** targetOf returns the element or relationship drawn at the given event target, if any. */
+/**
+ * targetOf returns the element or relationship drawn at the given event
+ * target, if any. A badge or mark stands for the element it is drawn on.
+ */
 function targetOf(drawing: Drawing | null, target: EventTarget | null): ViewerTarget | undefined {
 	if (!drawing || !(target instanceof Element)) {
 		return undefined;
 	}
-	const group = target.closest("g.node, g.edge");
-	const id = group?.id.slice(drawing.graph.idPrefix.length);
+	const pill = target.closest<SVGGElement>("g[data-node]");
+	const group = pill ? null : target.closest("g.node, g.edge");
+	const id = pill ? pill.dataset.node : group?.id.slice(drawing.graph.idPrefix.length);
 	const key = id === undefined ? undefined : drawing.tokens.get(id);
 	if (key === undefined) {
 		return undefined;
 	}
-	return {kind: group.classList.contains("node") ? "element" : "relationship", key};
+	return {kind: pill || group.classList.contains("node") ? "element" : "relationship", key};
 }
 
 /** byID returns the given values by graph ID from values by key (or ID), dropping unknown names. */
@@ -677,16 +943,24 @@ function byID<T>(drawing: Drawing, values: Record<string, T> | undefined): Map<s
 	return result;
 }
 
-/** parseLayouts reads the saved layouts of all views; no text means none is saved. */
-function parseLayouts(layoutJson: string | undefined): Record<string, SavedLayout> {
+/**
+ * parseLayouts reads the saved layouts of all views; no text means none is
+ * saved. Text that does not hold an object of layouts is reported in error.
+ */
+function parseLayouts(layoutJson: string | undefined): {layouts: Record<string, SavedLayout>; error?: string} {
 	if (!layoutJson) {
-		return {};
+		return {layouts: {}};
 	}
-	const layouts = JSON.parse(layoutJson);
+	let layouts: unknown;
+	try {
+		layouts = JSON.parse(layoutJson);
+	} catch (failure) {
+		return {layouts: {}, error: `The layout is not valid JSON: ${failure instanceof Error ? failure.message : failure}`};
+	}
 	if (typeof layouts !== "object" || layouts === null || Array.isArray(layouts)) {
-		throw new Error("layoutJson must hold an object of layouts by view key");
+		return {layouts: {}, error: "The layout must be an object holding the layout of each view by view key."};
 	}
-	return layouts;
+	return {layouts: layouts as Record<string, SavedLayout>};
 }
 
 /** injectStyles adds the viewer's rules to the page once. */

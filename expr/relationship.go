@@ -2,6 +2,7 @@ package expr
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 )
 
@@ -118,6 +119,16 @@ func (r *Relationship) EvalName() string {
 	return fmt.Sprintf("relationship %q [%s -> %s]", r.Description, src, dest)
 }
 
+// EvalDestination returns the name of the destination for error messages:
+// the name of the element when the relationship was given one, the path it
+// was given otherwise.
+func (r *Relationship) EvalDestination() string {
+	if r.Destination != nil {
+		return r.Destination.Name
+	}
+	return r.DestinationPath
+}
+
 // Finalize computes the destination and adds the "Relationship" tag.
 func (r *Relationship) Finalize() {
 	// prefix tags
@@ -147,6 +158,40 @@ func (r *Relationship) Dup(newSrc, newDest *Element) *Relationship {
 	return dup
 }
 
+// MergeTags adds the given tags. It skips tags already present in e.Tags.
+func (r *Relationship) MergeTags(tags ...string) {
+	r.Tags = mergeTags(r.Tags, tags)
+}
+
+// Conflict tells how r and other differ when the design declares both and
+// they have the same ID, that is the same source, destination and key (or
+// description without a key). It returns the empty string when they describe
+// the same relationship, which is valid: the same design may be evaluated
+// through several packages. A relationship declared a second time with
+// another description, or with other calls, events or jobs, is a mistake:
+// one of the two would be dropped silently.
+//
+// Technology, interaction style, tags and URL are not compared: a second
+// declaration that differs only by them has always been ignored.
+func (r *Relationship) Conflict(other *Relationship) string {
+	switch {
+	case r.Key != other.Key:
+		// Same ID with different keys cannot happen; guard anyway.
+		return fmt.Sprintf("it has the ID of the relationship with key %q", r.Key)
+	case r.Description != other.Description:
+		return fmt.Sprintf("key %q is already used by the relationship with description %q", r.Key, r.Description)
+	case r.Transport != other.Transport,
+		r.ClientPackage != other.ClientPackage,
+		!reflect.DeepEqual(r.Calls, other.Calls),
+		!reflect.DeepEqual(r.Publishes, other.Publishes),
+		!reflect.DeepEqual(r.Subscribes, other.Subscribes),
+		!reflect.DeepEqual(r.Dispatches, other.Dispatches),
+		!reflect.DeepEqual(r.Processes, other.Processes):
+		return "the same relationship is already declared with a different transport, calls, events, jobs or client package: give each a different key"
+	}
+	return ""
+}
+
 // identityKey returns the key that takes part in the relationship ID: the
 // relationship's own key, or the key of the relationship it was duplicated
 // from.
@@ -155,9 +200,4 @@ func (r *Relationship) identityKey() string {
 		return r.Key
 	}
 	return r.derivedKey
-}
-
-// MergeTags adds the given tags. It skips tags already present in e.Tags.
-func (r *Relationship) MergeTags(tags ...string) {
-	r.Tags = mergeTags(r.Tags, tags)
 }

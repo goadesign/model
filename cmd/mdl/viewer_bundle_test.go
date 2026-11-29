@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,6 +23,10 @@ func TestViewerBundleWritesViewerAndManifest(t *testing.T) {
 
 	module, err := os.ReadFile(filepath.Join(out, "model-viewer.js"))
 	require.NoError(t, err)
+	// The notice names the license of the layout engine; a page that
+	// bundles the module again keeps comments that start this way.
+	assert.True(t, strings.HasPrefix(string(module), "/*!"), "license notice")
+	assert.Contains(t, string(module[:400]), "Eclipse Public License 2.0")
 	assert.Contains(t, string(module), `from"react"`)
 	assert.Contains(t, string(module), "as ModelViewer}")
 	// The viewer is shown by pages that load no font and run no generated code.

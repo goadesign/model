@@ -301,6 +301,62 @@ func TestInvalidKeys(t *testing.T) {
 			want: `key "` + ordersID + `" is the ID of container "Orders"`,
 		},
 		{
+			name:   "leading space",
+			design: func() { Person("Customer", func() { Key(" customer") }) },
+			want:   `key " customer" cannot start or end with a space`,
+		},
+		{
+			name:   "control character",
+			design: func() { Person("Customer", func() { Key("cus\ttomer") }) },
+			want:   "cannot contain control characters",
+		},
+		{
+			// A saved layout holds the bend points of a relationship under
+			// "e-" followed by its key: an element with that key would
+			// share the entry.
+			name: "element key equal to the layout entry of a relationship",
+			design: func() {
+				SoftwareSystem("Shop", func() { Key("e-buy") })
+				Person("Customer", func() { Uses("Shop", "Buys from", func() { Key("buy") }) })
+			},
+			want: `key "e-buy" is ambiguous in saved layouts with the entry of relationship "Buys from"`,
+		},
+		{
+			// The entry "e-buy-deleted" records that the bend points of
+			// "buy" were removed; it is also the entry of "buy-deleted".
+			name: "relationship key equal to the deleted entry of another",
+			design: func() {
+				SoftwareSystem("Shop")
+				Person("Customer", func() {
+					Uses("Shop", "Buys from", func() { Key("buy") })
+					Uses("Shop", "Returns to", func() { Key("buy-deleted") })
+				})
+			},
+			want: "is ambiguous in saved layouts",
+		},
+		{
+			name: "same relationship key with another description",
+			design: func() {
+				SoftwareSystem("Shop")
+				Person("Customer", func() {
+					Uses("Shop", "Buys from", func() { Key("buy") })
+					Uses("Shop", "Purchases from", func() { Key("buy") })
+				})
+			},
+			want: `key "buy" is already used by the relationship with description "Buys from"`,
+		},
+		{
+			name: "same relationship declared with other details",
+			design: func() {
+				SoftwareSystem("Shop")
+				Person("Customer", func() {
+					Uses("Shop", "Buys from", func() { Publishes("orders") })
+					Uses("Shop", "Buys from", func() { Publishes("returns") })
+				})
+			},
+			want: "already declared with a different transport, calls, events, jobs or client package",
+		},
+		{
 			name:   "outside an element or relationship",
 			design: func() { Key("design") },
 			want:   "invalid use of <unknown> in root",
@@ -413,7 +469,15 @@ func TestInvalidRelationshipDetails(t *testing.T) {
 		{"empty topic", func() { Subscribes("events", "") }, "topic cannot be empty"},
 		{"empty pool", func() { Dispatches("") }, "pool name cannot be empty"},
 		{"empty job", func() { Processes("jobs", "") }, "job type cannot be empty"},
-		{"empty client package", func() { ClientPackage("") }, "name cannot be empty"},
+		{"empty client package", func() { ClientPackage("") }, `"" is not a valid Go package name`},
+		{"client package that is not a Go name", func() { ClientPackage("orders-grpc") }, `"orders-grpc" is not a valid Go package name`},
+		{"two client packages", func() { ClientPackage("a"); ClientPackage("b") }, `name already set to "a"`},
+		{"two transports", func() { Transport("grpc"); Transport("http") }, `protocol already set to "grpc"`},
+		{"calls without transport", func() { Calls("create_order") }, "lists calls without a transport"},
+		{"all topics then some", func() { Publishes("events"); Publishes("events", "placed") }, `stream "events" is given both with all its topics and with some of them`},
+		{"some topics then all", func() { Subscribes("events", "placed"); Subscribes("events") }, `stream "events" is given both with all its topics and with some of them`},
+		{"all jobs then some", func() { Dispatches("jobs"); Dispatches("jobs", "refund") }, `pool "jobs" is given both with all its jobs and with some of them`},
+		{"some jobs then all", func() { Processes("jobs", "refund"); Processes("jobs") }, `pool "jobs" is given both with all its jobs and with some of them`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -456,7 +520,7 @@ func TestKeyedDesignKeepsViewsAndInstances(t *testing.T) {
 			})
 		})
 		Views(func() {
-			DynamicView(shop, "flow", func() { Link(gateway, orders, "Calls") })
+			DynamicView(shop, "flow", func() { Link(gateway, orders, "Calls", func() { Key("read") }) })
 			DeploymentView(shop, "Live", "deployment", func() { AddAll() })
 		})
 	})
@@ -560,4 +624,146 @@ func walk(d *mdl.Design, visit func(name, id, key string)) {
 		}
 	}
 	nodes(d.Model.DeploymentNodes)
+}
+
+// TestElementKeyMayStartLikeALayoutEntry checks that only a real clash with
+// the layout entry of a relationship is refused: "e-commerce" is a key like
+// any other.
+func TestElementKeyMayStartLikeALayoutEntry(t *testing.T) {
+	d := run(t, func() {
+		SoftwareSystem("Shop", func() { Key("e-commerce") })
+		Person("Customer", func() { Uses("Shop", "Buys from", func() { Key("buy") }) })
+	})
+	assert.Equal(t, "e-commerce", d.Model.Systems[0].Key)
+}
+
+// TestGoaServiceContainerName checks that a container defined from a Goa
+// service can show another name while it keeps the service name and key.
+func TestGoaServiceContainerName(t *testing.T) {
+	d := run(t, func() {
+		intake := goaService("intake")
+		SoftwareSystem("Incidents", func() {
+			Container(intake, "Incident Intake", func() { Tag("edge") })
+		})
+	})
+	c := d.Model.Systems[0].Containers[0]
+	assert.Equal(t, "Incident Intake", c.Name)
+	assert.Equal(t, "intake", c.ServiceName)
+	assert.Equal(t, "intake", c.Key)
+	assert.Contains(t, c.Tags, "edge")
+
+	var missing *goaexpr.ServiceExpr
+	err := runInvalid(t, func() { SoftwareSystem("Incidents", func() { Container(missing) }) })
+	assert.ErrorContains(t, err, "Goa service is nil")
+	err = runInvalid(t, func() {
+		intake := goaService("intake")
+		SoftwareSystem("Incidents", func() { Container(intake, "") })
+	})
+	assert.ErrorContains(t, err, "name cannot be empty")
+}
+
+// TestURLRefusesSchemesThatRunCode checks that the URL of an element, which
+// diagrams turn into a link, cannot carry code.
+func TestURLRefusesSchemesThatRunCode(t *testing.T) {
+	for _, u := range []string{"javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<script>1</script>", "vbscript:x"} {
+		err := runInvalid(t, func() { Person("Customer", func() { URL(u) }) })
+		assert.ErrorContains(t, err, "is not allowed", u)
+	}
+	d := run(t, func() {
+		Person("Customer", func() { URL("https://example.com/customers") })
+		Person("Staff", func() { URL("mailto:staff@example.com") })
+		Person("Auditor", func() { URL("docs/auditor.html") })
+	})
+	assert.Equal(t, "https://example.com/customers", d.Model.People[0].URL)
+	assert.Equal(t, "mailto:staff@example.com", d.Model.People[1].URL)
+	assert.Equal(t, "docs/auditor.html", d.Model.People[2].URL)
+}
+
+// TestRelationshipLegacyIDsFollowRenamedPath checks that a relationship
+// whose destination is given as a path lists the IDs it had when the path
+// named the destination, or its parent, by an earlier name.
+func TestRelationshipLegacyIDsFollowRenamedPath(t *testing.T) {
+	before := run(t, func() {
+		SoftwareSystem("Store", func() {
+			Container("Orders")
+			Container("Gateway", func() { Uses("Orders", "Places orders") })
+		})
+		Person("Customer", func() { Uses("Store/Orders", "Tracks") })
+	})
+	after := run(t, func() {
+		SoftwareSystem("Shop", func() {
+			PreviousNames("Store")
+			Container("Order Service", func() { PreviousNames("Orders") })
+			Container("Gateway", func() { Uses("Order Service", "Places orders") })
+		})
+		Person("Customer", func() { Uses("Shop/Order Service", "Tracks") })
+	})
+	oldSibling := before.Model.Systems[0].Containers[1].Relationships[0]
+	newSibling := after.Model.Systems[0].Containers[1].Relationships[0]
+	assert.NotEqual(t, oldSibling.ID, newSibling.ID)
+	assert.Contains(t, newSibling.LegacyIDs, oldSibling.ID, "sibling path under a renamed system")
+
+	oldFull := before.Model.People[0].Relationships[0]
+	newFull := after.Model.People[0].Relationships[0]
+	assert.NotEqual(t, oldFull.ID, newFull.ID)
+	assert.Contains(t, newFull.LegacyIDs, oldFull.ID, "full path with both segments renamed")
+}
+
+// TestLinkNamesARelationshipByKey checks that a dynamic view can show one of
+// several relationships that share a description, and that leaving the
+// choice open is reported.
+func TestLinkNamesARelationshipByKey(t *testing.T) {
+	design := func(link func()) func() {
+		return func() {
+			var gateway, orders *expr.Container
+			shop := SoftwareSystem("Shop", func() {
+				orders = Container("Orders")
+				gateway = Container("Gateway", func() {
+					Uses(orders, "Calls", func() { Key("read") })
+					Uses(orders, "Calls", func() { Key("write") })
+				})
+			})
+			Views(func() {
+				DynamicView(shop, "flow", func() { Link(gateway, orders, "Calls", link) })
+			})
+		}
+	}
+	for _, key := range []string{"read", "write"} {
+		d := run(t, design(func() { Key(key) }))
+		var want string
+		for _, r := range d.Model.Systems[0].Containers[1].Relationships {
+			if r.Key == key {
+				want = r.ID
+			}
+		}
+		// The link comes first; views then add the other relationships
+		// between the elements they show.
+		require.NotEmpty(t, d.Views.DynamicViews[0].RelationshipViews)
+		assert.Equal(t, want, d.Views.DynamicViews[0].RelationshipViews[0].ID, key)
+	}
+	err := runInvalid(t, design(func() {}))
+	assert.ErrorContains(t, err, `multiple relationships between "Gateway" and "Orders" with description "Calls", specify the relationship key`)
+	err = runInvalid(t, design(func() { Key("delete") }))
+	assert.ErrorContains(t, err, `could not find relationship with key "delete" [Gateway -> Orders] to add to view "flow"`)
+}
+
+// TestImpliedRelationshipsKeepKeyedRelationshipsApart checks that each of
+// two relationships that share a description gets its implied relationships.
+func TestImpliedRelationshipsKeepKeyedRelationshipsApart(t *testing.T) {
+	d := run(t, func() {
+		AddImpliedRelationships()
+		SoftwareSystem("Shop", func() { Container("Orders") })
+		Person("Customer", func() {
+			Uses("Shop/Orders", "Uses", func() { Key("read") })
+			Uses("Shop/Orders", "Uses", func() { Key("write") })
+		})
+	})
+	var toSystem []string
+	for _, r := range d.Model.People[0].Relationships {
+		if r.DestinationID == d.Model.Systems[0].ID {
+			toSystem = append(toSystem, r.ID)
+		}
+	}
+	require.Len(t, toSystem, 2, "one implied relationship to the system per keyed relationship")
+	assert.NotEqual(t, toSystem[0], toSystem[1])
 }

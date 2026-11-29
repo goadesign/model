@@ -4,6 +4,8 @@ package dsl
 
 import (
 	"slices"
+	"strings"
+	"unicode"
 
 	"goa.design/goa/v3/eval"
 	"goa.design/model/expr"
@@ -28,9 +30,12 @@ import (
 // else the container has no key.
 //
 // Key may appear in Person, SoftwareSystem, Container, Component,
-// DeploymentNode, Uses, InteractsWith or Delivers.
+// DeploymentNode, Uses, InteractsWith or Delivers. It may also appear in the
+// Link of a dynamic view, where it names the relationship to show when
+// several relationships between the two elements have the same description.
 //
-// Key takes exactly one argument: the key, which cannot be empty.
+// Key takes exactly one argument: the key. It cannot be empty, start or end
+// with a space, or contain control characters.
 //
 // Example:
 //
@@ -49,6 +54,14 @@ func Key(key string) {
 		eval.ReportError("Key: key cannot be empty")
 		return
 	}
+	if strings.TrimSpace(key) != key {
+		eval.ReportError("Key: key %q cannot start or end with a space", key)
+		return
+	}
+	if strings.ContainsFunc(key, unicode.IsControl) {
+		eval.ReportError("Key: key %q cannot contain control characters", key)
+		return
+	}
 	switch e := eval.Current().(type) {
 	case *expr.Person:
 		setKey(e.Element, key)
@@ -61,6 +74,12 @@ func Key(key string) {
 	case *expr.DeploymentNode:
 		setKey(e.Element, key)
 	case *expr.Relationship:
+		if e.Key != "" && e.Key != key {
+			eval.ReportError("Key: key already set to %q", e.Key)
+			return
+		}
+		e.Key = key
+	case *expr.RelationshipView:
 		if e.Key != "" && e.Key != key {
 			eval.ReportError("Key: key already set to %q", e.Key)
 			return

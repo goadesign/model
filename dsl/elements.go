@@ -89,12 +89,17 @@ func SoftwareSystem(name string, args ...any) *expr.SoftwareSystem {
 //
 // Container also accepts a Goa service as argument in which case the name and
 // description are taken from the service and the technology is set to "Go and
-// Goa v3". The container then has the service name as key (see Key) and the
-// generated JSON records the service name.
+// Goa v3". The service may be followed by the name to show in place of the
+// service name. The container then has the service name as key (see Key) and
+// the generated JSON records the service name, whatever name is shown.
 //
 //	Container(Service)
 //
 //	Container(Service, func())
+//
+//	Container(Service, "<name>")
+//
+//	Container(Service, "<name>", func())
 //
 // Example:
 //
@@ -140,18 +145,33 @@ func Container(args ...any) *expr.Container {
 			return nil
 		}
 	case *goaexpr.ServiceExpr:
+		if a == nil {
+			eval.ReportError("Container: Goa service is nil")
+			return nil
+		}
 		name = a.Name
 		serviceName = a.Name
 		description = a.Description
 		technology = "Go and Goa v3"
-		if len(args) > 1 {
-			if d, ok := args[1].(func()); ok {
-				dsl = d
-			} else {
-				eval.InvalidArgError("DSL function", args[1])
+		rest := args[1:]
+		if len(rest) > 0 {
+			if n, ok := rest[0].(string); ok {
+				if n == "" {
+					eval.ReportError("Container: name cannot be empty")
+					return nil
+				}
+				name = n
+				rest = rest[1:]
 			}
 		}
-		if len(args) > 2 {
+		if len(rest) > 0 {
+			if d, ok := rest[0].(func()); ok {
+				dsl = d
+			} else {
+				eval.InvalidArgError("name or DSL function", rest[0])
+			}
+		}
+		if len(rest) > 1 {
 			eval.ReportError("Container: too many arguments")
 		}
 	default:

@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"net/url"
+	"strings"
 
 	"goa.design/goa/v3/eval"
 	"goa.design/model/expr"
@@ -147,6 +148,10 @@ func AddImpliedRelationships() {
 	}
 }
 
+// scriptSchemes lists the URL schemes that make a browser run or render
+// content given in the URL itself rather than open a location.
+var scriptSchemes = map[string]bool{"javascript": true, "data": true, "vbscript": true}
+
 // Tag defines a set of tags on the given element. Tags are used in views to
 // identify group of elements that should be rendered together for example.
 //
@@ -183,7 +188,8 @@ func Tag(first string, t ...string) {
 // URL may appear in Person, SoftwareSystem, Container, Component,
 // DeploymentNode, InfrastructureNode or HealthCheck.
 //
-// URL takes exactly one argument: a valid URL.
+// URL takes exactly one argument: a valid URL. URLs with the "javascript",
+// "data" or "vbscript" scheme are refused.
 //
 // Example:
 //
@@ -193,8 +199,13 @@ func Tag(first string, t ...string) {
 //	    })
 //	})
 func URL(u string) {
-	if _, err := url.Parse(u); err != nil {
+	parsed, err := url.Parse(u)
+	if err != nil {
 		eval.ReportError("URL: invalid value %q: %s", u, err.Error())
+	} else if scriptSchemes[strings.ToLower(parsed.Scheme)] {
+		// Diagrams turn the URL of an element into a link: a URL that runs
+		// code would run it in the page of whoever follows the link.
+		eval.ReportError("URL: invalid value %q: scheme %q is not allowed", u, parsed.Scheme)
 	}
 	switch e := eval.Current().(type) {
 	case *expr.Person:

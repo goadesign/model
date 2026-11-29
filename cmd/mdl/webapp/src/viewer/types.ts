@@ -27,8 +27,15 @@ export interface ModelGhostElement {
 	name: string;
 	/** kind is drawn under the name, for example "Container". */
 	kind?: string;
+	/** technology is drawn after the kind, for example "Go". */
+	technology?: string;
 	/** description is drawn under the kind. */
 	description?: string;
+	/**
+	 * parentKey is the key or ID of the element the ghost belongs to. When
+	 * the view draws that element as a boundary the ghost is drawn inside.
+	 */
+	parentKey?: string;
 }
 
 /** ModelGhostRelationship is a relationship that is not in the model, drawn as a proposal. */
@@ -41,6 +48,8 @@ export interface ModelGhostRelationship {
 	destinationKey: string;
 	/** description is the label drawn on the relationship. */
 	description?: string;
+	/** technology is drawn under the description, for example "gRPC". */
+	technology?: string;
 }
 
 /** ViewerTarget names the element or relationship an interaction is about. */
@@ -60,7 +69,17 @@ export interface MenuAction {
 	disabled?: boolean;
 }
 
-/** ModelViewerProps are the inputs and events of the ModelViewer component. */
+/**
+ * ModelViewerProps are the inputs and events of the ModelViewer component.
+ *
+ * The viewer draws neither the icons of element styles nor the links of
+ * elements: it loads nothing from outside the page and never navigates.
+ *
+ * With the keyboard on the viewer, the arrow keys move the selection from
+ * one element or relationship to the next, Enter, the Menu key or Shift+F10
+ * open the menu of the selection, Escape clears it, and +, - and 0 zoom in,
+ * zoom out and show the whole diagram.
+ */
 export interface ModelViewerProps {
 	/** modelJson is the JSON model produced by the mdl tool or by RunDSL. */
 	modelJson: string;

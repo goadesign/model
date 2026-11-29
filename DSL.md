@@ -60,6 +60,7 @@ var _ = Design("[name]", "[description]", func() {
             Transport("grpc" /* or "http" or "mcp" */)
 
             // Calls lists the destination methods (tools with "mcp") invoked.
+            // A relationship that lists calls must set its Transport.
             Calls("<method>", "[method]") // as many methods as needed
 
             // Publishes and Subscribes list the topics of an event stream
@@ -129,8 +130,10 @@ var _ = Design("[name]", "[description]", func() {
 
         // Container may also refer to a Goa service in which case the name
         // and description are taken from the given service definition and
-        // the technology is set to "Go and Goa v3".
-        var Container = Container(GoaService, func() {
+        // the technology is set to "Go and Goa v3". The service may be
+        // followed by the name to show instead of the service name. The
+        // container has the service name as key unless Key sets another one.
+        var Container = Container(GoaService, "[name]", func() {
             // ... see above
 
             // Component defines a component within a container.
@@ -424,6 +427,11 @@ var _ = Design("[name]", "[description]", func() {
 
             // Set of relationships that make up dynamic diagram.
             Link(Source, Destination, func() {
+
+                // Key names the relationship to show when several
+                // relationships between the two elements have the same
+                // description.
+                Key("<key>")
 
                 // Vertices lists the x and y coordinate of the vertices used to
                 // render the relationship. The number of arguments must be even.

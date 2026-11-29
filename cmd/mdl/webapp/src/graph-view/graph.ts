@@ -159,6 +159,13 @@ export class GraphData {
 	 * as it happens turns it off.
 	 */
 	confirmLeave = true;
+	/**
+	 * pageShortcuts makes the editor handle its keyboard shortcuts wherever
+	 * the keyboard is in the page, which suits a page that only shows the
+	 * editor. A page that shows a diagram among other content turns it off
+	 * and handles the keys it wants on the diagram itself.
+	 */
+	pageShortcuts = true;
 	colorToVarMap: Map<string, string> = new Map(); // For CSS custom properties theming
 	/**
 	 * svg is the element this graph draws into. Each graph has its own element,
@@ -965,6 +972,15 @@ export class GraphData {
 	}
 
 	// Fit the entire graph to the current viewport
+	/**
+	 * resize adapts the drawing to the current size of the element that
+	 * contains it, keeping the zoom and position. Pages call it when that
+	 * element changes size.
+	 */
+	resize() {
+		updatePanning(this)
+	}
+
 	fitToView() {
 		const contentBounds = this.calculateContentBounds()
 		
@@ -1876,14 +1892,18 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 			{ element, event: 'mousedown', handler: onMouseDownHandler as any },
 			{ element, event: 'touchstart', handler: onMouseDownHandler as any }
 		)
+		// A drag in progress listens on the document until the button is
+		// released: the cleanup must end it too.
+		return removeListeners
 	}
 
-	addDnd(svg)
+	const endDrag = addDnd(svg)
 	svg.addEventListener('click', onClick)
 	eventListeners.push({ element: svg, event: 'click', handler: onClick })
 	
 	// Return cleanup function
 	return () => {
+		endDrag()
 		eventListeners.forEach(({ element, event, handler }) => {
 			element.removeEventListener(event, handler)
 		})
@@ -2048,8 +2068,10 @@ export function addCursorInteraction(data: GraphData, dragMode: 'pan' | 'select'
 				break
 		}
 	}
-	window.addEventListener('keydown', keyDownHandler)
-	eventListeners.push({ element: window, event: 'keydown', handler: keyDownHandler })
+	if (data.pageShortcuts) {
+		window.addEventListener('keydown', keyDownHandler)
+		eventListeners.push({ element: window, event: 'keydown', handler: keyDownHandler })
+	}
 
 	// Custom cursor interaction with pan-first behavior
 	const customInteractionCleanup = addCustomCursorInteraction(data, {
@@ -2307,7 +2329,9 @@ export function restoreViewState(data: GraphData): boolean {
 	// Restore zoom and transform
 	const zoomGroup = data.svg.querySelector('g.zoom') as SVGGElement;
 	if (zoomGroup) {
-		zoomGroup.setAttribute('transform', `scale(${state.zoom}) translate(${state.transform.x}, ${state.transform.y})`);
+		// The position is in page units: it comes before the zoom, as
+		// fitToView and the pan and zoom handlers write it.
+		zoomGroup.setAttribute('transform', `translate(${state.transform.x}, ${state.transform.y}) scale(${state.zoom})`);
 		updatePanning(data);
 	}
 	

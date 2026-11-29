@@ -339,7 +339,11 @@ func addrel(src *expr.Element, dest any, desc string, args ...any) error {
 	expr.Identify(rel)
 	for _, r := range src.Relationships {
 		if r.ID == rel.ID {
-			// relationship could have been imported from another DSL, valid to have duplicates
+			// The relationship could have been imported from another DSL:
+			// declaring it again is valid as long as it says the same thing.
+			if conflict := r.Conflict(rel); conflict != "" {
+				return fmt.Errorf("relationship %q to %q: %s", desc, rel.EvalDestination(), conflict)
+			}
 			return nil
 		}
 	}

@@ -26,6 +26,15 @@ import type {ForwardRefExoticComponent, RefAttributes} from "react";
 export declare const ModelViewer: ForwardRefExoticComponent<ModelViewerProps & RefAttributes<ModelViewerHandle>>;
 `;
 
+// notice names the licenses of what the module contains and where the
+// source of the layout engine is, as its license requires.
+const notice = `/*!
+ * Model viewer, from goa.design/model (MIT License).
+ * Includes elkjs, the Eclipse Layout Kernel for JavaScript, under the
+ * Eclipse Public License 2.0 (see LICENSE.elk.txt). Source:
+ * https://github.com/kieler/elkjs
+ */`;
+
 // ViewerFiles writes the files that accompany the module.
 class ViewerFiles {
 	apply(compiler) {
@@ -70,6 +79,15 @@ module.exports = {
 	plugins: [
 		new webpack.optimize.LimitChunkCountPlugin({maxChunks: 1}),
 		new ViewerFiles(),
+		// The notice is added after the module is minified so that it stays
+		// in the file, and starts with "/*!" so that a page that bundles the
+		// module again keeps it.
+		new webpack.BannerPlugin({
+			banner: notice,
+			raw: true,
+			stage: webpack.Compilation.PROCESS_ASSETS_STAGE_REPORT,
+			include: /model-viewer\.js$/,
+		}),
 	],
 	performance: {hints: false},
 };

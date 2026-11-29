@@ -226,11 +226,13 @@ func (vs *Views) Validate() error {
 				destID = dci.ContainerID
 			}
 
+			matches := 0
 			IterateRelationships(func(r *Relationship) {
 				if r.Destination == nil {
 					return // a validation error was already created in model.Validate
 				}
-				if r.Source.ID == srcID && r.Destination.ID == destID && r.Description == desc {
+				if r.Source.ID == srcID && r.Destination.ID == destID && rv.matches(r) {
+					matches++
 					if srcIsCI && destIsCI {
 						rci := r.Dup(sci.Element, dci.Element)
 						rci.LinkedRelationshipID = r.ID
@@ -241,7 +243,14 @@ func (vs *Views) Validate() error {
 				}
 			})
 			if rv.RelationshipID == "" {
-				verr.Add(rv, "could not find relationship %q [%s -> %s] to add to view %q", desc, rv.Source.Name, rv.Destination.Name, v.Key)
+				if rv.Key != "" {
+					verr.Add(rv, "could not find relationship with key %q [%s -> %s] to add to view %q", rv.Key, rv.Source.Name, rv.Destination.Name, v.Key)
+				} else {
+					verr.Add(rv, "could not find relationship %q [%s -> %s] to add to view %q", desc, rv.Source.Name, rv.Destination.Name, v.Key)
+				}
+			}
+			if matches > 1 {
+				verr.Add(rv, "Link: there exists multiple relationships between %q and %q with description %q, specify the relationship key.", rv.Source.Name, rv.Destination.Name, desc)
 			}
 		}
 		for _, selector := range v.SelectedRelationships {
