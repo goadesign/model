@@ -518,7 +518,7 @@ func TestInvalidRelationshipDetails(t *testing.T) {
 		{"empty stream", func() { Publishes("") }, "stream name cannot be empty"},
 		{"empty topic", func() { Subscribes("events", "") }, "topic cannot be empty"},
 		{"empty pool", func() { Dispatches("") }, "pool name cannot be empty"},
-		{"empty job", func() { Processes("jobs", "") }, "job type cannot be empty"},
+		{"empty job", func() { Processes("jobs", "") }, "job name cannot be empty"},
 		{"two transports", func() { Transport("grpc"); Transport("http") }, `protocol already set to "grpc"`},
 		{"all topics then some", func() { Publishes("events"); Publishes("events", "placed") }, `stream "events" is given both with all its topics and with some of them`},
 		{"some topics then all", func() { Subscribes("events", "placed"); Subscribes("events") }, `stream "events" is given both with all its topics and with some of them`},
@@ -817,6 +817,43 @@ func TestLinkAcceptsARelationshipDeclaredTwice(t *testing.T) {
 		})
 	})
 	require.NotEmpty(t, d.Views.DynamicViews[0].RelationshipViews)
+}
+
+// TestInstancesGetOneCopyOfARelationshipDeclaredTwice checks that a
+// deployment view which links two container instances copies the
+// relationship of their containers onto the instance once, even when the
+// design declares that relationship both by element and by path.
+func TestInstancesGetOneCopyOfARelationshipDeclaredTwice(t *testing.T) {
+	d := run(t, func() {
+		var gateway, orders *expr.Container
+		var gatewayInstance, ordersInstance *expr.ContainerInstance
+		shop := SoftwareSystem("Shop", func() {
+			orders = Container("Orders")
+			gateway = Container("Gateway", func() {
+				Uses(orders, "Calls")
+				Uses("Shop/Orders", "Calls")
+			})
+		})
+		DeploymentEnvironment("Live", func() {
+			DeploymentNode("Cloud", func() {
+				gatewayInstance = ContainerInstance(gateway)
+				ordersInstance = ContainerInstance(orders)
+			})
+		})
+		Views(func() {
+			DeploymentView(shop, "Live", "deployment", func() {
+				AddAll()
+				Link(gatewayInstance, ordersInstance, "Calls")
+			})
+		})
+	})
+	var copies []string
+	for _, instance := range d.Model.DeploymentNodes[0].ContainerInstances {
+		for _, r := range instance.Relationships {
+			copies = append(copies, r.ID)
+		}
+	}
+	assert.Len(t, copies, 1)
 }
 
 // TestImpliedRelationshipsKeepKeyedRelationshipsApart checks that each of

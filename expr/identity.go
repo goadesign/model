@@ -48,14 +48,6 @@ func KeyFormatError(key string) string {
 	return ""
 }
 
-// callsMethods reports whether the names a relationship with the given
-// transport calls are methods of its destination: they are when it names no
-// transport, or one a Goa service serves its methods with, whatever the
-// letter case.
-func callsMethods(transport string) bool {
-	return transport == "" || strings.EqualFold(transport, "grpc") || strings.EqualFold(transport, "http")
-}
-
 // LegacyIDs returns the IDs the given element or relationship had in earlier
 // versions of the design, in a stable order and without its current ID:
 //
@@ -286,6 +278,14 @@ func validateCalls(verr *eval.ValidationErrors) {
 			}
 		}
 	})
+}
+
+// callsMethods reports whether the names a relationship with the given
+// transport calls are methods of its destination: they are when it names no
+// transport, or one a Goa service serves its methods with, whatever the
+// letter case.
+func callsMethods(transport string) bool {
+	return transport == "" || strings.EqualFold(transport, "grpc") || strings.EqualFold(transport, "http")
 }
 
 // validateKeys makes sure each key identifies exactly one element or

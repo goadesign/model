@@ -1,7 +1,11 @@
 // This file draws what a page lays over a diagram: badges, difference marks,
-// emphasis and selection. Each function redraws its overlay from scratch on
-// a drawn graph, so calling it again with other data replaces what it drew
-// before.
+// emphasis, selection and the look of proposals. Each function redraws its
+// overlay from scratch on a drawn graph, so calling it again with other data
+// replaces what it drew before.
+//
+// Nodes and relationships are styled by different functions because the
+// editor draws a relationship again, as a new element, each time one of its
+// nodes moves: styleRelationships runs again then, and leaves nodes alone.
 //
 // Badges and difference marks are drawn in a layer of their own, above the
 // nodes, and never inside a node: the size of a node is measured from what
@@ -18,6 +22,21 @@ const diffLabels: Record<DiffMark, string> = {
 	changed: "~ Changed",
 	removed: "− Removed",
 };
+
+/** diffClasses lists the class a node or relationship gets for each difference. */
+const diffClasses = Object.keys(diffLabels).map(mark => `mdl-diff-${mark}`);
+
+/** RelationshipStyles is what a page lays over the relationships of a diagram, by graph ID. */
+export interface RelationshipStyles {
+	/** proposed lists the relationships that are proposals rather than part of the model. */
+	proposed: ReadonlySet<string>;
+	/** marks holds the difference of each marked relationship. */
+	marks: ReadonlyMap<string, DiffMark>;
+	/** highlighted lists the relationships to emphasize. */
+	highlighted: ReadonlySet<string>;
+	/** selected is the selected relationship, if one is. */
+	selected?: string;
+}
 
 const layerClass = "mdl-overlays";
 const pillHeight = 26;
@@ -44,34 +63,20 @@ export function applyBadges(graph: GraphData, badges: Map<string, Badge>): void 
 }
 
 /**
- * applyDiffMarks labels each marked node at its top left corner and tags
- * marked nodes and edges with a class per difference.
+ * applyDiffMarks labels each marked node at its top left corner and tags it
+ * with a class per difference.
  */
-export function applyDiffMarks(graph: GraphData, marks: Map<string, DiffMark>): void {
+export function applyDiffMarks(graph: GraphData, marks: ReadonlyMap<string, DiffMark>): void {
 	const layer = overlayLayer(graph);
 	removeAll(layer, "g.mdl-diff-mark");
-	const classes = Object.keys(diffLabels).map(mark => `mdl-diff-${mark}`);
 	for (const node of graph.nodes()) {
-		node.ref.classList.remove(...classes);
+		node.ref.classList.remove(...diffClasses);
 		const mark = marks.get(node.id);
 		if (!mark) {
 			continue;
 		}
 		node.ref.classList.add(`mdl-diff-${mark}`);
 		layer.append(drawPill(diffLabels[mark], node.id, "left", "mdl-diff-mark", `mdl-diff-mark-${mark}`));
-	}
-	for (const edge of graph.edges) {
-		edge.ref.classList.remove(...classes);
-		removeAll(edge.ref, "title.mdl-diff-title");
-		const mark = marks.get(edge.id);
-		if (!mark) {
-			continue;
-		}
-		edge.ref.classList.add(`mdl-diff-${mark}`);
-		// A title takes no room, so it does not change the size of the edge.
-		const title = create.element("title", {}, "mdl-diff-title");
-		title.textContent = diffLabels[mark];
-		edge.ref.append(title);
 	}
 	positionOverlays(graph);
 }
@@ -105,35 +110,53 @@ export function removeOverlayLayer(graph: GraphData): void {
 	graph.svg.querySelector(`g.${layerClass}`)?.remove();
 }
 
-/** applyHighlights emphasizes the given nodes and edges and no others. */
+/** applyHighlights emphasizes the given nodes and no others. */
 export function applyHighlights(graph: GraphData, ids: ReadonlySet<string>): void {
 	for (const node of graph.nodes()) {
 		node.ref.classList.toggle("mdl-highlighted", ids.has(node.id));
 	}
-	for (const edge of graph.edges) {
-		edge.ref.classList.toggle("mdl-highlighted", ids.has(edge.id));
-	}
 }
 
-/** applySelection shows the node or edge with the given ID as the only selection. */
+/** applySelection shows the node with the given ID, if any, as the only selected node. */
 export function applySelection(graph: GraphData, id: string | undefined): void {
 	for (const node of graph.nodes()) {
 		if (Boolean(node.selected) !== (node.id === id)) {
 			graph.setNodeSelected(node, node.id === id);
 		}
 	}
-	for (const edge of graph.edges) {
-		edge.ref.classList.toggle("mdl-selected", edge.id === id);
-	}
 }
 
-/** markProposed tags the nodes and edges that are proposals rather than part of the model. */
+/** markProposed tags the nodes that are proposals rather than part of the model. */
 export function markProposed(graph: GraphData, ids: ReadonlySet<string>): void {
 	for (const node of graph.nodes()) {
 		node.ref.classList.toggle("mdl-proposed", ids.has(node.id));
 	}
+}
+
+/**
+ * styleRelationships tags every relationship of the graph for what the page
+ * lays over it: the look of a proposal, a difference, emphasis and
+ * selection. The editor draws a relationship again, without any of these,
+ * each time one of its nodes moves and each time the view is laid out, so
+ * callers run it again then. It touches no node: nodes the user selected
+ * together stay selected.
+ */
+export function styleRelationships(graph: GraphData, styles: RelationshipStyles): void {
 	for (const edge of graph.edges) {
-		edge.ref.classList.toggle("mdl-proposed", ids.has(edge.id));
+		const classes = edge.ref.classList;
+		classes.toggle("mdl-proposed", styles.proposed.has(edge.id));
+		classes.toggle("mdl-highlighted", styles.highlighted.has(edge.id));
+		classes.toggle("mdl-selected", edge.id === styles.selected);
+		const mark = styles.marks.get(edge.id);
+		classes.remove(...diffClasses);
+		removeAll(edge.ref, "title.mdl-diff-title");
+		if (mark) {
+			classes.add(`mdl-diff-${mark}`);
+			// A title takes no room, so it does not change the size of the edge.
+			const title = create.element("title", {}, "mdl-diff-title");
+			title.textContent = diffLabels[mark];
+			edge.ref.append(title);
+		}
 	}
 }
 

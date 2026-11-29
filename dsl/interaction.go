@@ -7,7 +7,7 @@
 // Publishes, Subscribes, Dispatches and Processes use the vocabulary of
 // Pulse (https://github.com/goadesign/pulse), the Goa library for event
 // streams and worker pools: a stream carries events under topics, and a pool
-// hands jobs of given types to workers. In all four the source of the
+// hands jobs to workers. In all four the source of the
 // relationship is the element that publishes, consumes, hands over or runs,
 // and the destination is the element the events or jobs go to or come from.
 package dsl
@@ -142,9 +142,11 @@ func Subscribes(stream string, topics ...string) {
 //
 // Dispatches must appear in Uses, InteractsWith or Delivers.
 //
-// Dispatches takes the name of the pool followed by zero or more job types;
-// no job type means all the jobs of the pool. It may appear multiple times
-// in the same expression: job types given for the same pool accumulate.
+// Dispatches takes the name of the pool followed by zero or more names for
+// the kinds of jobs concerned; no name means all the jobs of the pool. The
+// names are the design's own: Pulse itself knows a job by its key and
+// payload. Dispatches may appear multiple times in the same expression: names
+// given for the same pool accumulate.
 //
 // Example:
 //
@@ -162,9 +164,11 @@ func Dispatches(pool string, jobs ...string) {
 //
 // Processes must appear in Uses, InteractsWith or Delivers.
 //
-// Processes takes the name of the pool followed by zero or more job types;
-// no job type means all the jobs of the pool. It may appear multiple times
-// in the same expression: job types given for the same pool accumulate.
+// Processes takes the name of the pool followed by zero or more names for
+// the kinds of jobs concerned; no name means all the jobs of the pool. The
+// names are the design's own: Pulse itself knows a job by its key and
+// payload. Processes may appear multiple times in the same expression: names
+// given for the same pool accumulate.
 //
 // Example:
 //
@@ -188,7 +192,7 @@ func streamRelationship(fn, stream string, topics []string) *expr.Relationship {
 // pool and jobs are valid arguments for the DSL function fn, and reports the
 // problem and returns nil otherwise.
 func poolRelationship(fn, pool string, jobs []string) *expr.Relationship {
-	return namedRelationship(fn, "pool", pool, "job type", jobs)
+	return namedRelationship(fn, "pool", pool, "job name", jobs)
 }
 
 // namedRelationship returns the relationship being defined when name and
@@ -229,9 +233,9 @@ func mergeStreamTopics(fn string, list []*expr.StreamTopics, stream string, topi
 }
 
 // mergePoolJobs adds the jobs of the pool to the list, in the entry of that
-// pool if there is one already. Naming job types for a pool that was given
-// without any, or the reverse, is reported for the DSL function fn: no job
-// type means every job, so the two cannot both hold.
+// pool if there is one already. Naming jobs for a pool that was given
+// without any, or the reverse, is reported for the DSL function fn: no name
+// means every job, so the two cannot both hold.
 func mergePoolJobs(fn string, list []*expr.PoolJobs, pool string, jobs []string) []*expr.PoolJobs {
 	for _, pj := range list {
 		if pj.Pool == pool {

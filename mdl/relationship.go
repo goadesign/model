@@ -69,7 +69,8 @@ type (
 	PoolJobs struct {
 		// Pool is the name of the worker pool.
 		Pool string `json:"pool"`
-		// Jobs lists the job types of the pool, all of them when empty.
+		// Jobs names the kinds of jobs concerned, as the design calls them;
+		// all the jobs of the pool when empty.
 		Jobs []string `json:"jobs,omitempty"`
 	}
 

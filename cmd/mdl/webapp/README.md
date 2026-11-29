@@ -202,12 +202,16 @@ follows the link of an element. It handles the keyboard only while the
 keyboard is on it, and leaves every key it has no use for to the page.
 
 - **Layout.** `layoutJson` holds the saved layout of each view by view key:
-  the position of each node and the routes the user gave relationships.
+  the position of each node and the routes of relationships, shaped by the
+  user or computed when the layout was reset.
   Nodes with a saved position are drawn there and never move by themselves;
   nodes without one are placed just outside them; with no saved position the
-  whole view is laid out automatically. `onSaveLayout` receives the layout of
-  the view each time the user changes it or it is reset: store it as given
-  and hand it back under the view key. It is the layout the `mdl` editor
+  whole view is laid out automatically. Relationships between the same two
+  nodes are bent apart; these bend points follow the nodes and are not saved
+  until the user moves them. `onSaveLayout` receives the layout of the view
+  each time the user changes it or it is reset: store it as given and hand
+  it back under the view key. A layout from the page is drawn when it
+  differs from what the viewer shows. It is the layout the `mdl` editor
   keeps in the SVG files it saves, which `mdl serve` also answers at
   `/data/layout.json`, so a layout made in the editor can be given to the
   viewer. A position saved under a key survives renames of that element;
@@ -244,9 +248,10 @@ What the viewer needs from the page:
 - **Font.** Diagram text asks for Inter and falls back to the system
   sans-serif font. Unlike the editor, the viewer does not carry Inter: load
   it in the page, before the viewer is shown, for diagrams that look like
-  the ones `mdl` writes. Text is measured when a diagram is drawn, so a font
-  that arrives later does not change the size of what is already drawn. The
-  SVG `exportSVG()` returns names Inter without embedding it.
+  the ones `mdl` writes. The size of a text is measured once per page, so a
+  font that arrives after the first diagram is drawn changes the size of
+  nothing, in that diagram or in later ones. The SVG `exportSVG()` returns
+  names Inter without embedding it.
 - **Links.** The viewer does not follow the URL of an element. The page
   learns what was selected from `onSelect` and can open the URL it finds in
   the model, or offer it in the menu through `contextActions`.

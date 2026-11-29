@@ -80,7 +80,8 @@ type (
 	PoolJobs struct {
 		// Pool is the name of the worker pool.
 		Pool string
-		// Jobs lists the job types of the pool, empty means all of them.
+		// Jobs names the kinds of jobs concerned, as the design calls them;
+		// empty means all the jobs of the pool.
 		Jobs []string
 	}
 

@@ -62,10 +62,13 @@ export interface ViewerTarget {
 
 /**
  * ViewLayout is the saved layout of one view: the position {x, y} of each
- * node under its key (or ID), and the route of each relationship the user
- * shaped under "e-" followed by its key (or ID). The mdl editor saves the
- * same object in the SVG files it writes. A page stores what onSaveLayout
- * hands it and gives it back in layoutJson without looking inside.
+ * node under its key (or ID), and the route of each relationship that has
+ * one, shaped by the user or computed when the layout was reset, under "e-"
+ * followed by its key (or ID). The bend points the viewer adds by itself to
+ * keep apart relationships between the same two nodes are not in it. The
+ * mdl editor saves the same object in the SVG files it writes. A page
+ * stores what onSaveLayout hands it and gives it back in layoutJson without
+ * looking inside.
  */
 export type ViewLayout = Record<string, unknown>;
 

@@ -340,6 +340,99 @@ describe("the size of the viewer", () => {
 	});
 });
 
+describe("moving nodes with the pointer", () => {
+	const saved = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
+	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
+	const mouse = (target: EventTarget, type: string, x: number, y: number, shiftKey = false) =>
+		target.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, shiftKey}));
+	/** classes returns what the page laid over the relationship with the given model ID. */
+	const classes = (id: string) => {
+		const edge = [...container.querySelectorAll("g.edge")].find(g => g.id.replace(/^g\d+-/, "") === id);
+		return [...edge.classList].filter(name => name.startsWith("mdl-"));
+	};
+	const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); });
+
+	it("reports a move that ends outside the viewer, and keeps relationships styled while it lasts", async () => {
+		const onSaveLayout = vi.fn();
+		await mount({layoutJson: layout("containers", saved), onSaveLayout, highlightedKeys: new Set(["place"]), diffMarks: {query: "added"}});
+		// The browser sends pointer events to the page and mouse events to
+		// the editor, which follows the drag over the whole document.
+		act(() => {
+			viewer().dispatchEvent(new Event("pointerdown", {bubbles: true}));
+			mouse(node("gw2"), "mousedown", 10, 10);
+			mouse(document, "mousemove", 60, 40);
+			mouse(document, "mousemove", 110, 70);
+			document.body.dispatchEvent(new Event("pointermove", {bubbles: true}));
+		});
+		await settle();
+		// Still held: the relationships of the moving node were drawn again.
+		expect(position("gw2")).not.toEqual([0, 0]);
+		expect({place: classes("r1"), query: classes("r2")}).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"]});
+		expect(onSaveLayout).not.toHaveBeenCalled();
+		// Released over the page, outside the viewer.
+		act(() => {
+			mouse(document, "mouseup", 110, 70);
+			document.body.dispatchEvent(new Event("pointerup", {bubbles: true}));
+		});
+		await settle();
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		const [x, y] = position("gw2");
+		expect(onSaveLayout.mock.calls[0][1].gateway).toEqual({x, y});
+		expect({place: classes("r1"), query: classes("r2")}).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"]});
+	});
+
+	it("keeps the nodes the user selected together selected when the pointer is released", async () => {
+		await mount({layoutJson: layout("containers", saved), badges: {gateway: {label: "Checked", tone: "success"}}});
+		const svg = container.querySelector("svg");
+		// Shift and a drag over empty space select every node under the box.
+		act(() => {
+			viewer().dispatchEvent(new Event("pointerdown", {bubbles: true}));
+			mouse(svg, "mousedown", -5000, -5000, true);
+			mouse(document, "mousemove", 0, 0, true);
+			mouse(document, "mousemove", 5000, 5000, true);
+			mouse(document, "mouseup", 5000, 5000, true);
+			document.body.dispatchEvent(new Event("pointerup", {bubbles: true}));
+		});
+		await settle();
+		const selected = [...container.querySelectorAll("g.node.selected")].map(g => g.id.replace(/^g\d+-/, ""));
+		expect(selected.sort()).toEqual(["db", "gw2", "or2"]);
+	});
+});
+
+describe("a layout from the page", () => {
+	const positions = {gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400}};
+	const route = (id: string) => [...container.querySelectorAll("g.edge")]
+		.find(g => g.id.replace(/^g\d+-/, "") === id).querySelector("path.edge").getAttribute("d");
+	/** segments counts the straight parts of the route of a relationship. */
+	const segments = (id: string) => (route(id).match(/L/g) ?? []).length;
+
+	it("is drawn when it changes only a route, and not when it says what is drawn", async () => {
+		await mount({layoutJson: JSON.stringify({containers: {...positions, "e-place": [{x: 150, y: 200}]}})});
+		const first = drawingNumber();
+		const routed = route("r1");
+		// The same layout written another way: nothing to draw.
+		await mount({layoutJson: JSON.stringify({containers: {"e-place": [{y: 200, x: 150}], db: positions.db, orders: positions.orders, gateway: positions.gateway}})});
+		expect(drawingNumber()).toBe(first);
+		// The page takes the route away and moves no node.
+		await mount({layoutJson: JSON.stringify({containers: positions})});
+		expect(drawingNumber()).toBeGreaterThan(first);
+		expect(route("r1")).not.toBe(routed);
+	});
+
+	it("bends a relationship away from one the user routed between the same nodes", async () => {
+		// "place" and "query" both go from the gateway to orders.
+		await mount({layoutJson: JSON.stringify({containers: {...positions, "e-place": [{x: 150, y: 200}]}})});
+		expect(segments("r2")).toBe(2);
+		expect(segments("r3")).toBe(1); // alone between its nodes: straight
+	});
+
+	it("leaves straight a relationship whose bend point the user removed", async () => {
+		await mount({layoutJson: JSON.stringify({containers: {...positions, "e-query-deleted": true}})});
+		expect(segments("r2")).toBe(1);
+		expect(segments("r1")).toBe(2);
+	});
+});
+
 describe("the viewer's ref", () => {
 	it("lays the view out again on request and reports the new positions", async () => {
 		const onSaveLayout = vi.fn();

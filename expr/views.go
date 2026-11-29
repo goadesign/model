@@ -2,6 +2,7 @@ package expr
 
 import (
 	"fmt"
+	"slices"
 
 	"goa.design/goa/v3/eval"
 )
@@ -245,7 +246,11 @@ func (vs *Views) Validate() error {
 					if srcIsCI && destIsCI {
 						rci := r.Dup(sci.Element, dci.Element)
 						rci.LinkedRelationshipID = r.ID
-						sci.Relationships = append(sci.Relationships, rci)
+						// The instance has the copy already when the design
+						// declares the relationship twice.
+						if !slices.ContainsFunc(sci.Relationships, func(o *Relationship) bool { return o.ID == rci.ID }) {
+							sci.Relationships = append(sci.Relationships, rci)
+						}
 						r = rci
 					}
 					rv.RelationshipID = r.ID
