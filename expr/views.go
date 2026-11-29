@@ -226,13 +226,22 @@ func (vs *Views) Validate() error {
 				destID = dci.ContainerID
 			}
 
-			matches := 0
+			// A design may declare one relationship several times, by
+			// element and by path for example: these all match and any of
+			// them will do. Matches with different keys are different
+			// relationships and the link must say which one it shows.
+			var first *Relationship
+			ambiguous := false
 			IterateRelationships(func(r *Relationship) {
 				if r.Destination == nil {
 					return // a validation error was already created in model.Validate
 				}
 				if r.Source.ID == srcID && r.Destination.ID == destID && rv.matches(r) {
-					matches++
+					if first == nil {
+						first = r
+					} else if r.Key != first.Key {
+						ambiguous = true
+					}
 					if srcIsCI && destIsCI {
 						rci := r.Dup(sci.Element, dci.Element)
 						rci.LinkedRelationshipID = r.ID
@@ -249,7 +258,7 @@ func (vs *Views) Validate() error {
 					verr.Add(rv, "could not find relationship %q [%s -> %s] to add to view %q", desc, rv.Source.Name, rv.Destination.Name, v.Key)
 				}
 			}
-			if matches > 1 {
+			if ambiguous {
 				verr.Add(rv, "Link: there exists multiple relationships between %q and %q with description %q, specify the relationship key.", rv.Source.Name, rv.Destination.Name, desc)
 			}
 		}

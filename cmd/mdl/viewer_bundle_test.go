@@ -44,6 +44,7 @@ func TestViewerBundleWritesViewerAndManifest(t *testing.T) {
 
 	raw, err := os.ReadFile(filepath.Join(out, "manifest.json"))
 	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"modelVersion"`)
 	var manifest viewerManifest
 	require.NoError(t, json.Unmarshal(raw, &manifest))
 	sum := sha256.Sum256(module)

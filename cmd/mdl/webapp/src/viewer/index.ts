@@ -9,9 +9,10 @@ export type {
 	BadgeTone,
 	DiffMark,
 	MenuAction,
-	ModelGhostElement,
-	ModelGhostRelationship,
+	ProposedElement,
+	ProposedRelationship,
 	ModelViewerHandle,
 	ModelViewerProps,
 	ViewerTarget,
+	ViewLayout,
 } from "./types";

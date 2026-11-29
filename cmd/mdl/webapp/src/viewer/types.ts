@@ -4,7 +4,7 @@
 // vocabulary of the model: nothing here knows what the page does with it.
 
 /** BadgeTone is the visual weight of a badge. */
-export type BadgeTone = "neutral" | "accent" | "success" | "warning";
+export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger";
 
 /** Badge is a short label drawn on an element. */
 export interface Badge {
@@ -19,9 +19,9 @@ export interface Badge {
 /** DiffMark says how an element or relationship differs from an earlier model. */
 export type DiffMark = "added" | "changed" | "removed";
 
-/** ModelGhostElement is an element that is not in the model, drawn as a proposal. */
-export interface ModelGhostElement {
-	/** key names the ghost in the other props, like the key of a real element. */
+/** ProposedElement is an element that is not in the model, drawn as a proposal. */
+export interface ProposedElement {
+	/** key names the proposed element in the other props, like the key of a real element. */
 	key: string;
 	/** name is the title drawn in the box. */
 	name: string;
@@ -32,19 +32,20 @@ export interface ModelGhostElement {
 	/** description is drawn under the kind. */
 	description?: string;
 	/**
-	 * parentKey is the key or ID of the element the ghost belongs to. When
-	 * the view draws that element as a boundary the ghost is drawn inside.
+	 * parentKey is the key or ID of the element the proposed element belongs
+	 * to. When the view draws that element as a boundary the proposed
+	 * element is drawn inside.
 	 */
 	parentKey?: string;
 }
 
-/** ModelGhostRelationship is a relationship that is not in the model, drawn as a proposal. */
-export interface ModelGhostRelationship {
-	/** key names the ghost in the other props, like the key of a real relationship. */
+/** ProposedRelationship is a relationship that is not in the model, drawn as a proposal. */
+export interface ProposedRelationship {
+	/** key names the proposed relationship in the other props, like the key of a real relationship. */
 	key: string;
-	/** sourceKey is the key or ID of the element, real or ghost, the relationship starts from. */
+	/** sourceKey is the key or ID of the element, real or proposed, the relationship starts from. */
 	sourceKey: string;
-	/** destinationKey is the key or ID of the element, real or ghost, it points to. */
+	/** destinationKey is the key or ID of the element, real or proposed, it points to. */
 	destinationKey: string;
 	/** description is the label drawn on the relationship. */
 	description?: string;
@@ -59,6 +60,15 @@ export interface ViewerTarget {
 	key: string;
 }
 
+/**
+ * ViewLayout is the saved layout of one view: the position {x, y} of each
+ * node under its key (or ID), and the route of each relationship the user
+ * shaped under "e-" followed by its key (or ID). The mdl editor saves the
+ * same object in the SVG files it writes. A page stores what onSaveLayout
+ * hands it and gives it back in layoutJson without looking inside.
+ */
+export type ViewLayout = Record<string, unknown>;
+
 /** MenuAction is one entry of the menu opened on an element or relationship. */
 export interface MenuAction {
 	/** label is the text of the entry. */
@@ -72,8 +82,9 @@ export interface MenuAction {
 /**
  * ModelViewerProps are the inputs and events of the ModelViewer component.
  *
- * The viewer draws neither the icons of element styles nor the links of
- * elements: it loads nothing from outside the page and never navigates.
+ * A click on an element selects it: the viewer never follows the link of
+ * an element. The only thing it loads from outside the page is the icons
+ * of element styles, which the icons prop turns off.
  *
  * With the keyboard on the viewer, the arrow keys move the selection from
  * one element or relationship to the next, Enter, the Menu key or Shift+F10
@@ -84,20 +95,31 @@ export interface ModelViewerProps {
 	/** modelJson is the JSON model produced by the mdl tool or by RunDSL. */
 	modelJson: string;
 	/**
-	 * layoutJson is a JSON object holding, by view key, the saved position of
-	 * each node by its key (or ID). Nodes without a saved position are placed
-	 * outside the saved ones, which never move; with no saved position at all
-	 * the whole view is laid out automatically.
+	 * layoutJson is a JSON object holding the ViewLayout of each view by view
+	 * key. Nodes without a saved position are placed outside the saved ones,
+	 * which never move; with no saved position at all the whole view is laid
+	 * out automatically.
 	 */
 	layoutJson?: string;
 	/** viewKey is the key of the view to show. */
 	viewKey: string;
+	/**
+	 * icons tells whether to draw the icons of element styles, which are
+	 * images loaded from the URLs the design gives. They are drawn unless
+	 * icons is false; a page that must not load images from other sites
+	 * sets it to false.
+	 */
+	icons?: boolean;
 	/** badges holds the badge of each element, by key (or ID). */
 	badges?: Record<string, Badge>;
 	/** diffMarks marks elements and relationships as added, changed or removed, by key (or ID). */
 	diffMarks?: Record<string, DiffMark>;
-	/** ghostOverlay lists proposed elements and relationships to draw with the model. */
-	ghostOverlay?: {elements: ModelGhostElement[]; relationships: ModelGhostRelationship[]};
+	/**
+	 * proposed lists elements and relationships that are not in the model,
+	 * to draw with it as proposals. They are not part of the saved layout
+	 * or of the exported SVG.
+	 */
+	proposed?: {elements: ProposedElement[]; relationships: ProposedRelationship[]};
 	/** highlightedKeys lists the elements and relationships to emphasize, by key (or ID). */
 	highlightedKeys?: ReadonlySet<string>;
 	/** selectedKey is the selected element or relationship, by key (or ID). */
@@ -107,12 +129,11 @@ export interface ModelViewerProps {
 	/** onSelect receives the key (or ID) of what the user selected, null when nothing is. */
 	onSelect?: (key: string | null) => void;
 	/**
-	 * onSaveLayout receives the position of every node of the view, by key
-	 * (or ID), each time the user moves nodes or resets the layout.
+	 * onSaveLayout receives the layout of the view each time the user moves
+	 * nodes, shapes a relationship or resets the layout. It is the value
+	 * layoutJson holds for that view: store it as given.
 	 */
-	onSaveLayout?: (viewKey: string, positions: Record<string, {x: number; y: number}>) => void;
-	/** onExportSVG receives the SVG text each time exportSVG is called on the viewer. */
-	onExportSVG?: (svg: string) => void;
+	onSaveLayout?: (viewKey: string, layout: ViewLayout) => void;
 }
 
 /** ModelViewerHandle lets a page act on a mounted viewer through its ref. */

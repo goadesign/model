@@ -202,20 +202,20 @@ func TestRelationshipLegacyIDsFollowRenamedEndpoints(t *testing.T) {
 	assert.Equal(t, "place", newRel.Key)
 }
 
-// TestGoaServiceContainerKey checks that a container defined from a Goa
-// service records the service name and is keyed by it, unless the design
-// sets another key or the name is already taken.
-func TestGoaServiceContainerKey(t *testing.T) {
-	t.Run("service name is the default key", func(t *testing.T) {
+// TestGoaServiceContainer checks that a container defined from a Goa service
+// records the service name and, like any element, has a key only when the
+// design sets one.
+func TestGoaServiceContainer(t *testing.T) {
+	t.Run("records the service name and no key", func(t *testing.T) {
 		d := run(t, func() {
 			orders := goaService("orders")
 			SoftwareSystem("Shop", func() { Container(orders) })
 		})
 		c := d.Model.Systems[0].Containers[0]
 		assert.Equal(t, "orders", c.ServiceName)
-		assert.Equal(t, "orders", c.Key)
+		assert.Empty(t, c.Key)
 	})
-	t.Run("explicit key wins", func(t *testing.T) {
+	t.Run("takes the key the design sets", func(t *testing.T) {
 		d := run(t, func() {
 			orders := goaService("orders")
 			SoftwareSystem("Shop", func() { Container(orders, func() { Key("order-service") }) })
@@ -224,36 +224,33 @@ func TestGoaServiceContainerKey(t *testing.T) {
 		assert.Equal(t, "orders", c.ServiceName)
 		assert.Equal(t, "order-service", c.Key)
 	})
-	t.Run("same service in two systems keeps both valid without keys", func(t *testing.T) {
+	t.Run("same service in two systems", func(t *testing.T) {
 		d := run(t, func() {
 			orders := goaService("orders")
 			SoftwareSystem("Shop", func() { Container(orders) })
 			SoftwareSystem("Backoffice", func() { Container(orders) })
 		})
-		assert.Empty(t, d.Model.Systems[0].Containers[0].Key)
-		assert.Empty(t, d.Model.Systems[1].Containers[0].Key)
+		assert.Equal(t, "orders", d.Model.Systems[0].Containers[0].ServiceName)
 		assert.Equal(t, "orders", d.Model.Systems[1].Containers[0].ServiceName)
 	})
-	t.Run("service name that is not a key gives no key", func(t *testing.T) {
-		d := run(t, func() {
-			padded := goaService(" orders")
-			SoftwareSystem("Shop", func() { Container(padded) })
-		})
-		c := d.Model.Systems[0].Containers[0]
-		assert.Equal(t, " orders", c.ServiceName)
-		assert.Empty(t, c.Key)
-	})
-	t.Run("default key yields to an explicit one", func(t *testing.T) {
-		d := run(t, func() {
-			orders := goaService("orders")
-			SoftwareSystem("Shop", func() {
-				Key("orders")
-				Container(orders)
+}
+
+// TestInfrastructureNodeKey checks that an infrastructure node takes a key
+// and earlier names like the other named elements.
+func TestInfrastructureNodeKey(t *testing.T) {
+	d := run(t, func() {
+		DeploymentEnvironment("Live", func() {
+			DeploymentNode("Cloud", func() {
+				InfrastructureNode("Load Balancer", func() {
+					Key("balancer")
+					PreviousNames("Balancer")
+				})
 			})
 		})
-		assert.Equal(t, "orders", d.Model.Systems[0].Key)
-		assert.Empty(t, d.Model.Systems[0].Containers[0].Key)
 	})
+	node := d.Model.DeploymentNodes[0].InfrastructureNodes[0]
+	assert.Equal(t, "balancer", node.Key)
+	assert.Len(t, node.LegacyIDs, 1)
 }
 
 // TestInvalidKeys checks every way a key is refused.
@@ -363,12 +360,35 @@ func TestInvalidKeys(t *testing.T) {
 					Uses("Shop", "Buys from", func() { Publishes("returns") })
 				})
 			},
-			want: "already declared with a different transport, calls, events, jobs or client package",
+			want: "already declared with different properties, transport, calls, events or jobs",
+		},
+		{
+			name: "key already used by an infrastructure node",
+			design: func() {
+				Person("Customer", func() { Key("edge") })
+				DeploymentEnvironment("Live", func() {
+					DeploymentNode("Cloud", func() {
+						InfrastructureNode("Balancer", func() { Key("edge") })
+					})
+				})
+			},
+			want: `key "edge" is already used by`,
+		},
+		{
+			name: "same relationship declared with other properties",
+			design: func() {
+				SoftwareSystem("Shop")
+				Person("Customer", func() {
+					Uses("Shop", "Buys from", func() { Prop("owner", "sales") })
+					Uses("Shop", "Buys from", func() { Prop("owner", "support") })
+				})
+			},
+			want: "already declared with different properties, transport, calls, events or jobs",
 		},
 		{
 			name:   "outside an element or relationship",
 			design: func() { Key("design") },
-			want:   "invalid use of <unknown> in root",
+			want:   "invalid use of",
 		},
 		{
 			name:   "empty previous name",
@@ -384,8 +404,9 @@ func TestInvalidKeys(t *testing.T) {
 	}
 }
 
-// TestRelationshipDetails checks that what a relationship calls, publishes,
-// consumes, dispatches and processes reaches the JSON model.
+// TestRelationshipDetails checks that the properties of a relationship and
+// what it calls, publishes, consumes, dispatches and processes reach the JSON
+// model.
 func TestRelationshipDetails(t *testing.T) {
 	d := run(t, func() {
 		SoftwareSystem("Shop", func() {
@@ -401,9 +422,14 @@ func TestRelationshipDetails(t *testing.T) {
 					Subscribes("refund_events", "refund.issued")
 					Dispatches("refund_jobs", "issue_refund")
 					Processes("report_jobs")
-					ClientPackage("ordersgrpc")
+					Prop("owner", "payments")
+					Prop("sla", "99.9")
 				})
-				Uses("Orders", "Reads the catalog")
+				Uses("Orders", "Reads the catalog", func() {
+					// Any protocol name is accepted, and calls need none.
+					Transport("amqp")
+					Calls("catalog.read")
+				})
 			})
 		})
 	})
@@ -419,22 +445,22 @@ func TestRelationshipDetails(t *testing.T) {
 	assert.Equal(t, []*mdl.StreamTopics{{Stream: "refund_events", Topics: []string{"refund.issued"}}}, r.Subscribes)
 	assert.Equal(t, []*mdl.PoolJobs{{Pool: "refund_jobs", Jobs: []string{"issue_refund"}}}, r.Dispatches)
 	assert.Equal(t, []*mdl.PoolJobs{{Pool: "report_jobs"}}, r.Processes)
-	assert.Equal(t, "ordersgrpc", r.ClientPackage)
+	assert.Equal(t, map[string]string{"owner": "payments", "sla": "99.9"}, r.Properties)
 
-	plain := rels[1]
-	assert.Empty(t, plain.Transport)
-	assert.Nil(t, plain.Calls)
-	assert.Nil(t, plain.Publishes)
-	assert.Nil(t, plain.Subscribes)
-	assert.Nil(t, plain.Dispatches)
-	assert.Nil(t, plain.Processes)
-	assert.Empty(t, plain.ClientPackage)
+	other := rels[1]
+	assert.Equal(t, "amqp", other.Transport)
+	assert.Equal(t, []string{"catalog.read"}, other.Calls)
+	assert.Nil(t, other.Properties)
+	assert.Nil(t, other.Publishes)
+	assert.Nil(t, other.Subscribes)
+	assert.Nil(t, other.Dispatches)
+	assert.Nil(t, other.Processes)
 }
 
 // TestCallsAreCheckedAgainstGoaService checks that the methods a
 // relationship calls must exist when its destination is a container defined
-// from a Goa service, except for MCP tools which the Goa design does not
-// list.
+// from a Goa service, unless it names a transport other than gRPC and HTTP:
+// the names are then not methods, and the Goa design does not list them.
 func TestCallsAreCheckedAgainstGoaService(t *testing.T) {
 	design := func(transport string, calls ...string) func() {
 		return func() {
@@ -443,7 +469,9 @@ func TestCallsAreCheckedAgainstGoaService(t *testing.T) {
 				c := Container(orders)
 				Container("Gateway", func() {
 					Uses(c, "Places orders", func() {
-						Transport(transport)
+						if transport != "" {
+							Transport(transport)
+						}
 						Calls(calls[0], calls[1:]...)
 					})
 				})
@@ -458,7 +486,19 @@ func TestCallsAreCheckedAgainstGoaService(t *testing.T) {
 		err := runInvalid(t, design("http", "create_order", "delete_order"))
 		assert.ErrorContains(t, err, `calls method "delete_order" which service "orders" does not define`)
 	})
-	t.Run("MCP tool names are not methods", func(t *testing.T) {
+	t.Run("transport names in any letter case", func(t *testing.T) {
+		err := runInvalid(t, design("HTTP", "delete_order"))
+		assert.ErrorContains(t, err, `calls method "delete_order" which service "orders" does not define`)
+	})
+	t.Run("undefined method without a transport", func(t *testing.T) {
+		err := runInvalid(t, design("", "delete_order"))
+		assert.ErrorContains(t, err, `calls method "delete_order" which service "orders" does not define`)
+	})
+	t.Run("defined method without a transport", func(t *testing.T) {
+		d := run(t, design("", "create_order"))
+		assert.Equal(t, []string{"create_order"}, d.Model.Systems[0].Containers[1].Relationships[0].Calls)
+	})
+	t.Run("names called with another transport are not methods", func(t *testing.T) {
 		d := run(t, design("mcp", "lookup_order"))
 		assert.Equal(t, []string{"lookup_order"}, d.Model.Systems[0].Containers[1].Relationships[0].Calls)
 	})
@@ -472,17 +512,14 @@ func TestInvalidRelationshipDetails(t *testing.T) {
 		details func()
 		want    string
 	}{
-		{"unknown transport", func() { Transport("amqp") }, `invalid protocol "amqp"`},
+		{"empty transport", func() { Transport("") }, `protocol "" cannot be empty or contain spaces`},
+		{"transport with a space", func() { Transport("json rpc") }, `protocol "json rpc" cannot be empty or contain spaces`},
 		{"empty call", func() { Calls("") }, "name cannot be empty"},
 		{"empty stream", func() { Publishes("") }, "stream name cannot be empty"},
 		{"empty topic", func() { Subscribes("events", "") }, "topic cannot be empty"},
 		{"empty pool", func() { Dispatches("") }, "pool name cannot be empty"},
 		{"empty job", func() { Processes("jobs", "") }, "job type cannot be empty"},
-		{"empty client package", func() { ClientPackage("") }, `"" is not a valid Go package name`},
-		{"client package that is not a Go name", func() { ClientPackage("orders-grpc") }, `"orders-grpc" is not a valid Go package name`},
-		{"two client packages", func() { ClientPackage("a"); ClientPackage("b") }, `name already set to "a"`},
 		{"two transports", func() { Transport("grpc"); Transport("http") }, `protocol already set to "grpc"`},
-		{"calls without transport", func() { Calls("create_order") }, "lists calls without a transport"},
 		{"all topics then some", func() { Publishes("events"); Publishes("events", "placed") }, `stream "events" is given both with all its topics and with some of them`},
 		{"some topics then all", func() { Subscribes("events", "placed"); Subscribes("events") }, `stream "events" is given both with all its topics and with some of them`},
 		{"all jobs then some", func() { Dispatches("jobs"); Dispatches("jobs", "refund") }, `pool "jobs" is given both with all its jobs and with some of them`},
@@ -501,7 +538,8 @@ func TestInvalidRelationshipDetails(t *testing.T) {
 	}
 	t.Run("outside a relationship", func(t *testing.T) {
 		err := runInvalid(t, func() { SoftwareSystem("Shop", func() { Transport("grpc") }) })
-		assert.ErrorContains(t, err, `invalid use of <unknown> in software system "Shop"`)
+		assert.ErrorContains(t, err, "invalid use of")
+		assert.ErrorContains(t, err, `in software system "Shop"`)
 	})
 }
 
@@ -647,7 +685,7 @@ func TestElementKeyMayStartLikeALayoutEntry(t *testing.T) {
 }
 
 // TestGoaServiceContainerName checks that a container defined from a Goa
-// service can show another name while it keeps the service name and key.
+// service can show another name while it keeps the service name.
 func TestGoaServiceContainerName(t *testing.T) {
 	d := run(t, func() {
 		intake := goaService("intake")
@@ -658,7 +696,6 @@ func TestGoaServiceContainerName(t *testing.T) {
 	c := d.Model.Systems[0].Containers[0]
 	assert.Equal(t, "Incident Intake", c.Name)
 	assert.Equal(t, "intake", c.ServiceName)
-	assert.Equal(t, "intake", c.Key)
 	assert.Contains(t, c.Tags, "edge")
 
 	var missing *goaexpr.ServiceExpr
@@ -680,10 +717,9 @@ func TestURLRefusesSchemesThatRunCode(t *testing.T) {
 		err := runInvalid(t, func() { Person("Customer", func() { URL(u) }) })
 		assert.ErrorContains(t, err, "is not allowed", u)
 	}
-	for _, u := range []string{"", "  "} {
-		err := runInvalid(t, func() { Person("Customer", func() { URL(u) }) })
-		assert.ErrorContains(t, err, "value cannot be empty")
-	}
+	// An empty URL still means no URL, as it always has.
+	none := run(t, func() { Person("Customer", func() { URL("") }) })
+	assert.Empty(t, none.Model.People[0].URL)
 	d := run(t, func() {
 		Person("Customer", func() { URL("https://example.com/customers") })
 		Person("Staff", func() { URL("mailto:staff@example.com") })
@@ -760,6 +796,27 @@ func TestLinkNamesARelationshipByKey(t *testing.T) {
 	assert.ErrorContains(t, err, `multiple relationships between "Gateway" and "Orders" with description "Calls", specify the relationship key`)
 	err = runInvalid(t, design(func() { Key("delete") }))
 	assert.ErrorContains(t, err, `could not find relationship with key "delete" [Gateway -> Orders] to add to view "flow"`)
+}
+
+// TestLinkAcceptsARelationshipDeclaredTwice checks that a design which
+// declares one relationship both by element and by path, as designs could
+// before keys existed, can still show it in a view: the two declarations are
+// the same relationship, there is nothing to choose.
+func TestLinkAcceptsARelationshipDeclaredTwice(t *testing.T) {
+	d := run(t, func() {
+		var gateway, orders *expr.Container
+		shop := SoftwareSystem("Shop", func() {
+			orders = Container("Orders")
+			gateway = Container("Gateway", func() {
+				Uses(orders, "Calls")
+				Uses("Shop/Orders", "Calls")
+			})
+		})
+		Views(func() {
+			DynamicView(shop, "flow", func() { Link(gateway, orders, "Calls") })
+		})
+	})
+	require.NotEmpty(t, d.Views.DynamicViews[0].RelationshipViews)
 }
 
 // TestImpliedRelationshipsKeepKeyedRelationshipsApart checks that each of

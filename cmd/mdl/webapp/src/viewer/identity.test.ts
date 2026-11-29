@@ -7,6 +7,7 @@ import {
 	Identities,
 	loadSavedLayout,
 	lookupTokens,
+	ownBends,
 	parallelBends,
 	placeNewNodes,
 	tokenLayout,
@@ -282,5 +283,18 @@ describe("relationships between the same two nodes", () => {
 			{id: "loop2", from: "a", to: "a"},
 		], centers, 100);
 		expect(bends.size).toBe(0);
+	});
+});
+
+describe("bend points the viewer adds between parallel relationships", () => {
+	it("are its own until the user moves them or a longer route replaces them", () => {
+		const layout = {
+			n1: {x: 0, y: 0},
+			"e-kept": [{x: 10, y: 20, auto: true}],
+			"e-moved": [{x: 10, y: 20, auto: false}],
+			"e-routed": [{x: 10, y: 20, auto: true}, {x: 30, y: 40, auto: true}],
+			"e-other": [{x: 10, y: 20, auto: true}], // never bent by the viewer
+		};
+		expect(ownBends(layout, new Set(["kept", "moved", "routed", "gone"]))).toEqual(["kept"]);
 	});
 });

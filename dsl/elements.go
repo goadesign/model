@@ -90,8 +90,8 @@ func SoftwareSystem(name string, args ...any) *expr.SoftwareSystem {
 // Container also accepts a Goa service as argument in which case the name and
 // description are taken from the service and the technology is set to "Go and
 // Goa v3". The service may be followed by the name to show in place of the
-// service name. The container then has the service name as key (see Key) and
-// the generated JSON records the service name, whatever name is shown.
+// service name. The generated JSON records the service name, whatever name is
+// shown.
 //
 //	Container(Service)
 //
@@ -188,10 +188,6 @@ func Container(args ...any) *expr.Container {
 			Name:        name,
 			Description: description,
 			Technology:  technology,
-			// A container defined from a Goa service is identified by the
-			// service name unless the design sets another key.
-			Key:         serviceName,
-			KeyImplicit: serviceName != "",
 		},
 		System:      system,
 		ServiceName: serviceName,

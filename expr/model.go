@@ -339,8 +339,8 @@ func (m *Model) AddDeploymentNode(d *DeploymentNode) *DeploymentNode {
 // addImpliedRelationships adds relationships from src to element with ID destID
 // and its parents (container system software and component container) based on
 // the properties of existing. It only adds a relationship if one doesn't
-// already exist with the same description. It also does not add relationships
-// between elements that belong to the same lineage.
+// already exist with the same description and key. It also does not add
+// relationships between elements that belong to the same lineage.
 func addImpliedRelationships(src ElementHolder, destElem *Element, existing *Relationship) {
 	var (
 		srcElem = src.GetElement()

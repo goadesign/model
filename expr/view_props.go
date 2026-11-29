@@ -221,7 +221,7 @@ func (v *RelationshipView) Validate() error {
 				}
 			} else if v.Description != "" {
 				if r.Description == v.Description {
-					if rel != nil && rel.ID != r.ID {
+					if rel != nil && rel.Key != r.Key {
 						verr.Add(v, "Link: there exists multiple relationships between %q and %q with description %q, specify the relationship key.", v.Source.Name, v.Destination.Name, v.Description)
 					}
 					rel = r

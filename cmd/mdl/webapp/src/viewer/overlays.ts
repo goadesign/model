@@ -127,13 +127,13 @@ export function applySelection(graph: GraphData, id: string | undefined): void {
 	}
 }
 
-/** markGhosts tags the nodes and edges that are proposals rather than part of the model. */
-export function markGhosts(graph: GraphData, ids: ReadonlySet<string>): void {
+/** markProposed tags the nodes and edges that are proposals rather than part of the model. */
+export function markProposed(graph: GraphData, ids: ReadonlySet<string>): void {
 	for (const node of graph.nodes()) {
-		node.ref.classList.toggle("mdl-ghost", ids.has(node.id));
+		node.ref.classList.toggle("mdl-proposed", ids.has(node.id));
 	}
 	for (const edge of graph.edges) {
-		edge.ref.classList.toggle("mdl-ghost", ids.has(edge.id));
+		edge.ref.classList.toggle("mdl-proposed", ids.has(edge.id));
 	}
 }
 

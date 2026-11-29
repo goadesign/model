@@ -1,9 +1,10 @@
 // This file is the component other pages embed to show one view of a model.
 // It draws the view with the same code as the mdl editor, lets the user pan,
 // zoom, select and move nodes, and reports selection, layout changes and
-// menu choices to the page. It loads no font, image or script, never
-// navigates, and handles the keyboard only while the keyboard is on it: the
-// page around it keeps working as before.
+// menu choices to the page. It never navigates and handles the keyboard only
+// while the keyboard is on it: the page around it keeps working as before.
+// It loads no font or script; the only thing it loads from outside the page
+// is the icons of element styles, which the icons prop turns off.
 
 import React, {
 	forwardRef,
@@ -24,6 +25,7 @@ import {
 	Identities,
 	isPosition,
 	loadSavedLayout,
+	ownBends,
 	parallelBends,
 	placeNewNodes,
 	Position,
@@ -37,7 +39,7 @@ import {
 	applyDiffMarks,
 	applyHighlights,
 	applySelection,
-	markGhosts,
+	markProposed,
 	positionOverlays,
 	removeOverlayLayer,
 } from "./overlays";
@@ -55,8 +57,8 @@ const edgeGap = 90;
 /** zoomStep is the factor one press of + or - zooms by. */
 const zoomStep = 1.2;
 
-/** ghostPrefix starts the ID of every proposed node and edge added to a graph. */
-const ghostPrefix = "ghost:";
+/** proposedPrefix starts the ID of every proposed node and edge added to a graph. */
+const proposedPrefix = "proposed:";
 
 const styleElementID = "mdl-viewer-styles";
 
@@ -93,6 +95,7 @@ const viewerStyles = `
 	.mdl-tone-accent rect { fill: var(--mdl-accent); }
 	.mdl-tone-success rect { fill: var(--mdl-success); }
 	.mdl-tone-warning rect { fill: var(--mdl-warning); }
+	.mdl-tone-danger rect { fill: var(--mdl-danger); }
 	.mdl-diff-mark-added rect { fill: var(--mdl-success); }
 	.mdl-diff-mark-changed rect { fill: var(--mdl-warning); }
 	.mdl-diff-mark-removed rect { fill: var(--mdl-danger); }
@@ -108,10 +111,10 @@ const viewerStyles = `
 	.node.mdl-highlighted .nodeBorder { stroke: var(--mdl-accent); stroke-width: 6; }
 	.edge.mdl-highlighted path.edge { stroke: var(--mdl-accent); stroke-width: 5; }
 
-	.node.mdl-ghost { opacity: 0.6; }
-	.node.mdl-ghost .nodeBorder { stroke-dasharray: 10 6; }
-	.edge.mdl-ghost { opacity: 0.6; }
-	.edge.mdl-ghost path.edge { stroke-dasharray: 10 6; }
+	.node.mdl-proposed { opacity: 0.6; }
+	.node.mdl-proposed .nodeBorder { stroke-dasharray: 10 6; }
+	.edge.mdl-proposed { opacity: 0.6; }
+	.edge.mdl-proposed path.edge { stroke-dasharray: 10 6; }
 
 	.node.selected .nodeBorder { stroke: var(--mdl-selection); stroke-width: 5; }
 	.edge.selected path, .edge.selected rect { stroke: var(--mdl-selection); }
@@ -164,9 +167,16 @@ interface Drawing {
 	ids: Map<string, string>;
 	/** tokens gives the key (or ID) of a node or edge from its graph ID. */
 	tokens: Map<string, string>;
-	/** ghosts lists the graph IDs of the proposed nodes and edges. */
-	ghosts: Set<string>;
-	/** saved is the last node positions reported to the page, as JSON. */
+	/** proposedIDs lists the graph IDs of the proposed nodes and edges. */
+	proposedIDs: Set<string>;
+	/**
+	 * bent lists the graph IDs of the relationships the viewer gave a bend
+	 * point so that they do not hide a relationship between the same two
+	 * nodes. Such a bend follows the nodes and is not saved, until the user
+	 * moves it.
+	 */
+	bent: Set<string>;
+	/** saved is the last layout reported to the page, as JSON. */
 	saved: string;
 	/**
 	 * fitted is the zoom and position the drawing had when it was last made
@@ -202,7 +212,8 @@ interface OpenMenu {
  * and events and ModelViewerHandle for what its ref offers.
  */
 export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(function ModelViewer(props, ref) {
-	const {modelJson, layoutJson, viewKey, badges, diffMarks, ghostOverlay, highlightedKeys, selectedKey} = props;
+	const {modelJson, layoutJson, viewKey, badges, diffMarks, proposed, highlightedKeys, selectedKey} = props;
+	const icons = props.icons !== false;
 	const host = useRef<HTMLDivElement>(null);
 	const drawing = useRef<Drawing | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -248,24 +259,28 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	}
 	const revision = source.current.revision;
 	// Proposals given as a new object with the same content are the same.
-	const ghostKey = useMemo(() => JSON.stringify(ghostOverlay ?? null), [ghostOverlay]);
+	const proposedKey = useMemo(() => JSON.stringify(proposed ?? null), [proposed]);
 
-	/** reportLayout tells the page the node positions when they have changed. */
+	/** reportLayout tells the page the layout of the view when it has changed. */
 	const reportLayout = useCallback(() => {
 		const current = drawing.current;
 		if (!current) {
 			return;
 		}
-		const positions = nodePositions(current);
-		const serialized = JSON.stringify(positions);
+		rebend(current);
+		// Moving a node or laying the view out draws its relationships
+		// again, without what the page laid over them: lay it over again.
+		setVersion(count => count + 1);
+		const layout = savedLayout(current);
+		const serialized = JSON.stringify(layout);
 		if (serialized === current.saved) {
 			return;
 		}
 		current.saved = serialized;
 		if (source.current.viewKey === current.viewKey) {
-			source.current.layout = savedLayout(current);
+			source.current.layout = layout;
 		}
-		latest.current.onSaveLayout?.(current.viewKey, positions);
+		latest.current.onSaveLayout?.(current.viewKey, layout);
 	}, []);
 
 	/** select makes key the selection and tells the page. */
@@ -305,7 +320,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		}
 		let cancelled = false;
 		let dispose = () => {};
-		void draw(container, modelJson, viewKey, source.current.layout, JSON.parse(ghostKey) ?? undefined).then(
+		void draw(container, modelJson, viewKey, source.current.layout, JSON.parse(proposedKey) ?? undefined, icons).then(
 			result => {
 				if (cancelled) {
 					result.dispose();
@@ -350,7 +365,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			setMenu(null);
 			dispose();
 		};
-	}, [modelJson, viewKey, revision, ghostKey, layoutError]);
+	}, [modelJson, viewKey, revision, proposedKey, layoutError, icons]);
 
 	// Overlays are redrawn on the current drawing when it or their data change.
 	useEffect(() => {
@@ -358,6 +373,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		if (!current) {
 			return;
 		}
+		markProposed(current.graph, current.proposedIDs);
 		applyBadges(current.graph, byID(current, badges));
 		applyDiffMarks(current.graph, byID(current, diffMarks));
 		applyHighlights(current.graph, new Set(
@@ -560,8 +576,11 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				throw new Error("the viewer has no diagram to export");
 			}
 			let svg: string;
-			if (current.ghosts.size > 0) {
-				svg = exportDiagram(latest.current.modelJson, current.viewKey, savedLayout(current));
+			if (current.proposedIDs.size > 0) {
+				// The copy is drawn as the model is on screen, with the
+				// bends the viewer added.
+				const drawn = tokenLayout(modelLayout(current), current.identities);
+				svg = exportDiagram(latest.current.modelJson, current.viewKey, drawn, latest.current.icons !== false);
 			} else {
 				// The drawing shows the model alone: export it as it is,
 				// without what the page laid over it. The overlays are
@@ -577,7 +596,6 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					setVersion(count => count + 1);
 				}
 			}
-			latest.current.onExportSVG?.(svg);
 			return svg;
 		},
 		async resetLayout() {
@@ -590,6 +608,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			if (drawing.current !== current) {
 				return;
 			}
+			// The automatic layout routed every relationship: none follows
+			// a bend of the viewer any more.
+			current.bent.clear();
 			// The automatic layout shows the result whole.
 			current.fitted = transformOf(current.graph);
 			positionOverlays(current.graph);
@@ -718,9 +739,10 @@ async function draw(
 	modelJson: string,
 	viewKey: string,
 	saved: SavedLayout | undefined,
-	ghostOverlay: ModelViewerProps["ghostOverlay"],
+	proposal: ModelViewerProps["proposed"],
+	icons: boolean,
 ): Promise<{drawing: Drawing; dispose: () => void}> {
-	const graph = parseView(readModel(modelJson), {}, viewKey);
+	const graph = parseView(readModel(modelJson, icons), {}, viewKey);
 	if (!graph) {
 		throw new Error(`The model has no view with key "${viewKey}".`);
 	}
@@ -743,7 +765,8 @@ async function draw(
 		}
 		tokens.set(identity.id, tokenOf(identity));
 	}
-	const ghosts = addGhosts(graph, ghostOverlay, ids, tokens);
+	const proposedIDs = addProposed(graph, proposal, ids, tokens);
+	const bent = new Set<string>();
 
 	const loaded = loadSavedLayout(saved, identities);
 	const placedIDs = identities.nodes.map(node => node.id).filter(id => !loaded.missing.includes(id));
@@ -768,15 +791,15 @@ async function draw(
 		for (const [id, position] of placeNewNodes(placed, unplaced, direction, nodeGap)) {
 			layout[id] = position;
 		}
-		// The page saves node positions only. Relationships between the same
-		// two nodes that have no saved bend point would be drawn on top of
-		// each other: bend them apart.
+		// Relationships between the same two nodes that have no saved route
+		// would be drawn on top of each other: bend them apart.
 		const centers = new Map(graph.nodes().map(node => [node.id, layout[node.id] as Position]));
 		const links = graph.edges
 			.filter(edge => !("e-" + edge.id in layout))
 			.map(edge => ({id: edge.id, from: edge.from.id, to: edge.to.id}));
 		for (const [id, bend] of parallelBends(links, centers, edgeGap)) {
 			layout["e-" + id] = [{...bend, auto: true}];
+			bent.add(id);
 		}
 		graph.importLayout(layout as Parameters<GraphData["importLayout"]>[0]);
 	}
@@ -784,13 +807,13 @@ async function draw(
 	const view = buildGraph(graph, () => {}, "pan");
 	container.querySelector("svg")?.remove();
 	container.prepend(view.svg);
-	markGhosts(graph, ghosts);
+	markProposed(graph, proposedIDs);
 	if (placedIDs.length === 0 && graph.nodes().length > 0) {
 		await graph.autoLayout({direction: graph.layoutDirection ?? "DOWN"});
 	}
 
-	const drawing: Drawing = {viewKey, graph, identities, ids, tokens, ghosts, saved: ""};
-	drawing.saved = JSON.stringify(nodePositions(drawing));
+	const drawing: Drawing = {viewKey, graph, identities, ids, tokens, proposedIDs, bent, saved: ""};
+	drawing.saved = JSON.stringify(savedLayout(drawing));
 	return {
 		drawing,
 		dispose() {
@@ -801,19 +824,21 @@ async function draw(
 }
 
 /**
- * readModel parses the JSON model and removes the icons of its element
- * styles: an icon is an image loaded from a URL, and the viewer loads
- * nothing from outside the page.
+ * readModel parses the JSON model. Without icons it removes the icons of
+ * the element styles: an icon is an image loaded from a URL, which a page
+ * may not want or allow.
  */
-function readModel(modelJson: string): Model {
+function readModel(modelJson: string, icons: boolean): Model {
 	let model: Model;
 	try {
 		model = JSON.parse(modelJson);
 	} catch (failure) {
 		throw new Error(`The model is not valid JSON: ${failure instanceof Error ? failure.message : failure}`);
 	}
-	for (const style of model?.views?.styles?.elements ?? []) {
-		delete style.icon;
+	if (!icons) {
+		for (const style of model?.views?.styles?.elements ?? []) {
+			delete style.icon;
+		}
 	}
 	return model;
 }
@@ -825,8 +850,8 @@ function readModel(modelJson: string): Model {
  * export it fails when the layout breaks the rules a saved diagram must
  * follow, for example a relationship crossing a label.
  */
-function exportDiagram(modelJson: string, viewKey: string, layout: SavedLayout): string {
-	const graph = parseView(readModel(modelJson), {[viewKey]: layout}, viewKey);
+function exportDiagram(modelJson: string, viewKey: string, layout: SavedLayout, icons: boolean): string {
+	const graph = parseView(readModel(modelJson, icons), {[viewKey]: layout}, viewKey);
 	// A diagram must be in the page for its text to be measured.
 	const stage = document.createElement("div");
 	stage.style.cssText = "position:absolute;left:-100000px;top:0;width:10px;height:10px;overflow:hidden;visibility:hidden";
@@ -840,21 +865,21 @@ function exportDiagram(modelJson: string, viewKey: string, layout: SavedLayout):
 }
 
 /**
- * addGhosts adds the proposed elements and relationships to the graph and
+ * addProposed adds the proposed elements and relationships to the graph and
  * returns their graph IDs. A proposed element whose parent is drawn as a
  * boundary is drawn inside it. A proposed relationship whose source or
  * destination is unknown is left out.
  */
-function addGhosts(
+function addProposed(
 	graph: GraphData,
-	overlay: ModelViewerProps["ghostOverlay"],
+	overlay: ModelViewerProps["proposed"],
 	ids: Map<string, string>,
 	tokens: Map<string, string>,
 ): Set<string> {
-	const ghosts = new Set<string>();
+	const added = new Set<string>();
 	// Proposals get IDs no node or edge of the model has.
 	const taken = [...graph.nodesMap.keys(), ...graph.edges.map(edge => edge.id)];
-	let prefix = ghostPrefix;
+	let prefix = proposedPrefix;
 	while (taken.some(id => id.startsWith(prefix))) {
 		prefix += "_";
 	}
@@ -869,7 +894,7 @@ function addGhosts(
 		boundary?.nodes.push(graph.nodesMap.get(id));
 		ids.set(element.key, id);
 		tokens.set(id, element.key);
-		ghosts.add(id);
+		added.add(id);
 	}
 	for (const relationship of overlay?.relationships ?? []) {
 		const source = ids.get(relationship.sourceKey);
@@ -883,9 +908,9 @@ function addGhosts(
 		graph.addEdge(id, source, destination, label, undefined, {});
 		ids.set(relationship.key, id);
 		tokens.set(id, relationship.key);
-		ghosts.add(id);
+		added.add(id);
 	}
-	return ghosts;
+	return added;
 }
 
 /** placement lists the nodes of the graph with their positions, as text to compare. */
@@ -897,7 +922,7 @@ function placement(graph: GraphData): string {
 function nodePositions(drawing: Drawing): Record<string, Position> {
 	const positions: Record<string, Position> = {};
 	for (const node of drawing.graph.nodes()) {
-		if (!drawing.ghosts.has(node.id)) {
+		if (!drawing.proposedIDs.has(node.id)) {
 			positions[drawing.tokens.get(node.id)] = {x: node.x, y: node.y};
 		}
 	}
@@ -931,15 +956,58 @@ function fit(drawing: Drawing): void {
 	drawing.fitted = transformOf(drawing.graph);
 }
 
-/** savedLayout returns the layout of the drawing as it is stored, without the proposals. */
+/**
+ * savedLayout returns the layout of the drawing as it is stored: the layout
+ * of the model as drawn, without the bends the viewer itself put between
+ * parallel relationships, which it computes again each time it draws.
+ */
 function savedLayout(drawing: Drawing): SavedLayout {
+	const layout = modelLayout(drawing);
+	for (const id of ownBends(layout, drawing.bent)) {
+		delete layout["e-" + id];
+	}
+	return tokenLayout(layout, drawing.identities);
+}
+
+/**
+ * modelLayout returns the layout of the model as it is drawn, by graph ID:
+ * every node and relationship of the drawing except the proposals.
+ */
+function modelLayout(drawing: Drawing): SavedLayout {
 	const layout = drawing.graph.exportLayout() as SavedLayout;
-	for (const id of drawing.ghosts) {
+	for (const id of drawing.proposedIDs) {
 		delete layout[id];
 		delete layout["e-" + id];
 		delete layout["e-" + id + "-deleted"];
 	}
-	return tokenLayout(layout, drawing.identities);
+	return layout;
+}
+
+/**
+ * rebend moves the bends the viewer put between parallel relationships to
+ * where their nodes now are, and reports whether any moved. Without it a
+ * relationship would keep bending around the place a node was dragged from.
+ */
+function rebend(drawing: Drawing): boolean {
+	const graph = drawing.graph;
+	const layout = graph.exportLayout() as SavedLayout;
+	const own = ownBends(layout, drawing.bent);
+	const centers = new Map(graph.nodes().map(node => [node.id, {x: node.x, y: node.y}]));
+	const links = graph.edges
+		.filter(edge => own.includes(edge.id))
+		.map(edge => ({id: edge.id, from: edge.from.id, to: edge.to.id}));
+	let moved = false;
+	for (const [id, bend] of parallelBends(links, centers, edgeGap)) {
+		const [current] = layout["e-" + id] as Position[];
+		if (current.x !== bend.x || current.y !== bend.y) {
+			layout["e-" + id] = [{...bend, auto: true}];
+			moved = true;
+		}
+	}
+	if (moved) {
+		graph.importLayout(layout as Parameters<GraphData["importLayout"]>[0], true);
+	}
+	return moved;
 }
 
 /**

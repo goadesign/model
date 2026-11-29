@@ -305,3 +305,17 @@ export function parallelBends(links: Link[], centers: Map<string, Position>, gap
 	}
 	return bends;
 }
+
+/**
+ * ownBends returns, among the edges that were given a bend point by
+ * parallelBends, those whose route in the layout is still that single
+ * point: the user did not move it (a point the user moves is no longer
+ * marked automatic) and nothing replaced it with a longer route. Such a
+ * bend is computed again from where the nodes are; it is not the user's.
+ */
+export function ownBends(layout: SavedLayout, bent: Iterable<string>): string[] {
+	return [...bent].filter(id => {
+		const route = layout[edgePrefix + id];
+		return Array.isArray(route) && route.length === 1 && route[0]?.auto === true;
+	});
+}

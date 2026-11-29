@@ -259,39 +259,53 @@ describe("layouts from the page", () => {
 describe("proposals", () => {
 	it("shows only the latest proposals when they change quickly", async () => {
 		const base = {layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})};
-		const ghost = (key: string) => ({
+		const proposal = (key: string) => ({
 			elements: [{key, name: key, kind: "Container", technology: "Go", parentKey: "shop"}],
 			relationships: [{key: `to-${key}`, sourceKey: "orders", destinationKey: key, description: "Notifies", technology: "gRPC"}],
 		});
 		// Three changes in a row, without waiting for any drawing to finish.
-		act(() => root.render(<ModelViewer {...props({...base, ghostOverlay: ghost("first")})} />));
-		act(() => root.render(<ModelViewer {...props({...base, ghostOverlay: ghost("second")})} />));
-		await mount({...base, ghostOverlay: ghost("third")});
+		act(() => root.render(<ModelViewer {...props({...base, proposed: proposal("first")})} />));
+		act(() => root.render(<ModelViewer {...props({...base, proposed: proposal("second")})} />));
+		await mount({...base, proposed: proposal("third")});
 		expect(container.querySelectorAll(".mdl-viewer svg").length).toBe(1);
-		const ghosts = [...container.querySelectorAll("g.node.mdl-ghost")];
-		expect(ghosts.map(g => g.id.replace(/^g\d+-/, ""))).toEqual(["ghost:third"]);
-		expect(ghosts[0].textContent).toContain("[Container: Go]");
-		expect(container.querySelectorAll("g.edge.mdl-ghost").length).toBe(1);
+		const drawn = [...container.querySelectorAll("g.node.mdl-proposed")];
+		expect(drawn.map(g => g.id.replace(/^g\d+-/, ""))).toEqual(["proposed:third"]);
+		expect(drawn[0].textContent).toContain("[Container: Go]");
+		expect(container.querySelectorAll("g.edge.mdl-proposed").length).toBe(1);
 		// Saved nodes did not move to make room.
 		expect(position("gw2")).toEqual([0, 0]);
 		expect(position("db")).toEqual([500, 400]);
 	});
 });
 
+describe("the icons of element styles", () => {
+	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
+	const images = () => [...container.querySelectorAll("g.node image")].map(image => image.getAttribute("href"));
+
+	it("are drawn unless the page turns them off", async () => {
+		await mount({layoutJson: saved});
+		expect(images()).toEqual(Array(3).fill("https://example.com/icon.png"));
+		await mount({layoutJson: saved, icons: false});
+		expect(images()).toEqual([]);
+		await mount({layoutJson: saved, icons: true});
+		expect(images()).toHaveLength(3);
+	});
+});
+
 describe("a model whose IDs look like the viewer's own", () => {
 	it("still tells a proposal from the element with that ID", async () => {
 		const odd = model();
-		odd.model.softwareSystems[0].containers.push({id: "ghost:notifier", name: "Old Notifier", tags: "Element,Container"} as never);
-		odd.views.containerViews[0].elements.push({id: "ghost:notifier"});
+		odd.model.softwareSystems[0].containers.push({id: "proposed:notifier", name: "Old Notifier", tags: "Element,Container"} as never);
+		odd.views.containerViews[0].elements.push({id: "proposed:notifier"});
 		await mount({
 			modelJson: JSON.stringify(odd),
-			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], "ghost:notifier": [900, 400]}),
-			ghostOverlay: {elements: [{key: "notifier", name: "Notifier"}], relationships: []},
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], "proposed:notifier": [900, 400]}),
+			proposed: {elements: [{key: "notifier", name: "Notifier"}], relationships: []},
 		});
-		const drawn = [...container.querySelectorAll("g.node")].map(g => [g.id.replace(/^g\d+-/, ""), g.classList.contains("mdl-ghost")]);
-		expect(drawn).toContainEqual(["ghost:notifier", false]);
-		expect(drawn).toContainEqual(["ghost:_notifier", true]);
-		expect(position("ghost:notifier")).toEqual([900, 400]);
+		const drawn = [...container.querySelectorAll("g.node")].map(g => [g.id.replace(/^g\d+-/, ""), g.classList.contains("mdl-proposed")]);
+		expect(drawn).toContainEqual(["proposed:notifier", false]);
+		expect(drawn).toContainEqual(["proposed:_notifier", true]);
+		expect(position("proposed:notifier")).toEqual([900, 400]);
 	});
 });
 
@@ -336,9 +350,49 @@ describe("the viewer's ref", () => {
 		}, ref);
 		await act(async () => { await ref.current.resetLayout(); });
 		expect(onSaveLayout).toHaveBeenCalledTimes(1);
-		const [viewKey, positions] = onSaveLayout.mock.calls[0];
+		const [viewKey, saved] = onSaveLayout.mock.calls[0];
 		expect(viewKey).toBe("containers");
-		expect(positions).toEqual({gateway: {x: 0, y: 0}, orders: {x: 400, y: 0}, db: {x: 800, y: 0}});
+		expect(saved).toMatchObject({gateway: {x: 0, y: 0}, orders: {x: 400, y: 0}, db: {x: 800, y: 0}});
+	});
+
+	it("keeps what the page laid over relationships when they are drawn again", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			highlightedKeys: new Set(["place"]),
+			diffMarks: {query: "added"},
+			proposed: {
+				elements: [{key: "notifier", name: "Notifier"}],
+				relationships: [{key: "notify", sourceKey: "orders", destinationKey: "notifier", description: "Announces"}],
+			},
+		}, ref);
+		const classes = (id: string) => {
+			const edge = [...container.querySelectorAll("g.edge")].find(g => g.id.replace(/^g\d+-/, "") === id);
+			return [...edge.classList].filter(name => name.startsWith("mdl-"));
+		};
+		const before = {place: classes("r1"), query: classes("r2"), notify: classes("proposed:notify")};
+		expect(before).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"], notify: ["mdl-proposed"]});
+		// Laying the view out again draws every relationship again.
+		await act(async () => { await ref.current.resetLayout(); });
+		expect({place: classes("r1"), query: classes("r2"), notify: classes("proposed:notify")}).toEqual(before);
+	});
+
+	it("reports the layout it was given, routes included, so that storing it loses nothing", async () => {
+		const onSaveLayout = vi.fn();
+		const ref = createRef<ModelViewerHandle>();
+		// A layout made in the mdl editor: positions, and a route the user
+		// shaped for the relationship keyed "place".
+		const given = {
+			gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400},
+			"e-place": [{x: 150, y: 200}],
+		};
+		await mount({layoutJson: JSON.stringify({containers: given}), onSaveLayout}, ref);
+		await act(async () => { await ref.current.resetLayout(); });
+		const [, saved] = onSaveLayout.mock.calls[0];
+		expect(saved["e-place"]).toMatchObject([{x: 150, y: 200}]);
+		// What the page stored draws the same diagram again.
+		await mount({layoutJson: JSON.stringify({containers: saved})}, ref);
+		expect(position("gw2")).toEqual([saved.gateway.x, saved.gateway.y]);
 	});
 });
 

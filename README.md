@@ -206,6 +206,13 @@ installed copies are unchanged. If any current or legacy copy contains local
 changes, `mdl` preserves every location without writing and reports the
 conflict; use `-force` only to replace those local changes explicitly.
 
+#### Showing diagrams in your own pages
+
+The `mdl viewer-bundle -out DIR` command writes a React component that shows
+one view of a model inside another page: the diagram with pan, zoom,
+selection and node dragging, without the rest of the editor. See
+[Embeddable viewer](cmd/mdl/webapp/README.md#embeddable-viewer).
+
 ### Using `stz`
 
 Alternatively, the `stz` tool generates a file containing a
@@ -425,6 +432,13 @@ currently edited view in the target directory (specified via the `-dir`
 flag). The SVG encodes the positions of all the elements and relationships as
 well so that restarting the editor using the same target directory
 automatically restores the element positions.
+
+Positions are saved under the ID of each element, which is computed from its
+name and the names of its parents: renaming an element changes the ID, and
+the editor then refuses the saved layout of the views that show it. Declare
+the earlier names with `PreviousNames` when renaming so that what was saved
+is found again. An element with a `Key` has its position saved under the key
+instead, which no rename changes (see [DSL.md](DSL.md)).
 
 ![Editor](editor.png)
 > Diagram source code: [model.go](examples/shapes/model/model.go)

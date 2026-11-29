@@ -1,24 +1,35 @@
 // This file defines the DSL that describes what a relationship carries: the
 // methods one element calls on another, the events it publishes or consumes
 // and the jobs it hands over or runs. Diagrams ignore these details; tools
-// that generate code or check a design against its implementation read them
-// from the generated JSON.
+// that document a design, generate code from it or check it against its
+// implementation read them from the generated JSON.
+//
+// Publishes, Subscribes, Dispatches and Processes use the vocabulary of
+// Pulse (https://github.com/goadesign/pulse), the Goa library for event
+// streams and worker pools: a stream carries events under topics, and a pool
+// hands jobs of given types to workers. In all four the source of the
+// relationship is the element that publishes, consumes, hands over or runs,
+// and the destination is the element the events or jobs go to or come from.
 package dsl
 
 import (
-	"go/token"
 	"slices"
+	"strings"
+	"unicode"
 
 	"goa.design/goa/v3/eval"
 	"goa.design/model/expr"
 )
 
-// Transport sets the protocol the source of a relationship uses to call its
-// destination.
+// Transport names the protocol the source of a relationship uses to call its
+// destination, for tools that read the design: "grpc", "http", "mcp", "amqp"
+// and so on. The technology given to Uses remains the text shown on
+// diagrams.
 //
 // Transport must appear in Uses, InteractsWith or Delivers.
 //
-// Transport takes exactly one argument: "grpc", "http" or "mcp".
+// Transport takes exactly one argument: the protocol name, which cannot be
+// empty or contain spaces.
 //
 // Example:
 //
@@ -38,25 +49,25 @@ func Transport(protocol string) {
 		eval.IncompatibleDSL()
 		return
 	}
-	switch protocol {
-	case expr.TransportGRPC, expr.TransportHTTP, expr.TransportMCP:
-		if r.Transport != "" && r.Transport != protocol {
-			eval.ReportError("Transport: protocol already set to %q", r.Transport)
-			return
-		}
-		r.Transport = protocol
-	default:
-		eval.ReportError("Transport: invalid protocol %q, must be %q, %q or %q",
-			protocol, expr.TransportGRPC, expr.TransportHTTP, expr.TransportMCP)
+	if protocol == "" || strings.ContainsFunc(protocol, unicode.IsSpace) {
+		eval.ReportError("Transport: protocol %q cannot be empty or contain spaces", protocol)
+		return
 	}
+	if r.Transport != "" && r.Transport != protocol {
+		eval.ReportError("Transport: protocol already set to %q", r.Transport)
+		return
+	}
+	r.Transport = protocol
 }
 
-// Calls lists the methods of the destination that the source of a
-// relationship invokes. With the "mcp" transport the names are tool names.
+// Calls lists what the source of a relationship invokes on its destination:
+// the names of its methods, or of whatever the transport calls (the tools of
+// an MCP server for example).
 //
-// A relationship that lists calls must set its Transport. When the
-// destination is a container defined from a Goa service and the transport
-// is not "mcp", each name must be a method of that service.
+// When the destination is a container defined from a Goa service and the
+// relationship names no transport, or names "grpc" or "http", each name must
+// be a method of that service. With any other transport the names are not
+// checked.
 //
 // Calls must appear in Uses, InteractsWith or Delivers.
 //
@@ -86,8 +97,8 @@ func Calls(first string, names ...string) {
 	}
 }
 
-// Publishes lists the topics of an event stream owned by the destination of
-// a relationship that the source publishes to.
+// Publishes lists the topics of a Pulse event stream on which the source of
+// a relationship publishes events for its destination.
 //
 // Publishes must appear in Uses, InteractsWith or Delivers.
 //
@@ -106,8 +117,8 @@ func Publishes(stream string, topics ...string) {
 	}
 }
 
-// Subscribes lists the topics of an event stream owned by the destination of
-// a relationship that the source consumes.
+// Subscribes lists the topics of a Pulse event stream on which the source
+// of a relationship consumes events that come from its destination.
 //
 // Subscribes must appear in Uses, InteractsWith or Delivers.
 //
@@ -126,7 +137,7 @@ func Subscribes(stream string, topics ...string) {
 	}
 }
 
-// Dispatches lists the jobs of a worker pool that the source of a
+// Dispatches lists the jobs of a Pulse worker pool that the source of a
 // relationship hands to its destination.
 //
 // Dispatches must appear in Uses, InteractsWith or Delivers.
@@ -146,8 +157,8 @@ func Dispatches(pool string, jobs ...string) {
 	}
 }
 
-// Processes lists the jobs of a worker pool that the source of a
-// relationship runs.
+// Processes lists the jobs of a Pulse worker pool that the source of a
+// relationship runs, and that come from its destination.
 //
 // Processes must appear in Uses, InteractsWith or Delivers.
 //
@@ -164,39 +175,6 @@ func Processes(pool string, jobs ...string) {
 	if r := poolRelationship("Processes", pool, jobs); r != nil {
 		r.Processes = mergePoolJobs("Processes", r.Processes, pool, jobs)
 	}
-}
-
-// ClientPackage names the package that holds the code the source of a
-// relationship uses to reach its destination. Code generators that produce
-// one client package per relationship use it in place of their default name,
-// for example to tell apart two clients of the same destination.
-//
-// ClientPackage must appear in Uses, InteractsWith or Delivers.
-//
-// ClientPackage takes exactly one argument: the package name, which must be
-// a valid Go package name.
-//
-// Example:
-//
-//	Uses(OrdersContainer, "Places orders", func() {
-//	    Transport("http")
-//	    ClientPackage("ordershttp")
-//	})
-func ClientPackage(name string) {
-	r, ok := eval.Current().(*expr.Relationship)
-	if !ok {
-		eval.IncompatibleDSL()
-		return
-	}
-	if !token.IsIdentifier(name) || name == "_" {
-		eval.ReportError("ClientPackage: %q is not a valid Go package name", name)
-		return
-	}
-	if r.ClientPackage != "" && r.ClientPackage != name {
-		eval.ReportError("ClientPackage: name already set to %q", r.ClientPackage)
-		return
-	}
-	r.ClientPackage = name
 }
 
 // streamRelationship returns the relationship being defined when the given

@@ -25,12 +25,15 @@ var _ = Design("[name]", "[description]", func() {
         // Key sets an identifier that stays the same when the element is
         // renamed. Diagram layouts are saved by key when there is one. Key
         // may also appear in SoftwareSystem, Container, Component,
-        // DeploymentNode and in the relationship functions below.
+        // DeploymentNode, InfrastructureNode and in the relationship
+        // functions below.
         Key("<key>")
 
         // PreviousNames lists earlier names of the element so that data
-        // saved under its earlier IDs can be found. PreviousNames may also
-        // appear in SoftwareSystem, Container, Component and DeploymentNode.
+        // saved under its earlier IDs can be found: its own, and that of its
+        // children and relationships, which a key on the element does not
+        // cover. PreviousNames may also appear in SoftwareSystem, Container,
+        // Component, DeploymentNode and InfrastructureNode.
         PreviousNames("<name>", "[name]") // as many names as needed
 
         // URL where more information about this system can be found.
@@ -51,30 +54,34 @@ var _ = Design("[name]", "[description]", func() {
             // their keys differ.
             Key("<key>")
 
+            // Prop defines an arbitrary set of associated key-value pairs.
+            Prop("<name>", "<value>")
+
             // The functions below describe what the relationship carries.
-            // Diagrams ignore them; tools that generate or check code read
-            // them from the generated JSON. They may appear in Uses,
-            // InteractsWith and Delivers.
+            // Diagrams ignore them; tools that read the generated JSON
+            // (documentation, code generators, checks) use them. They may
+            // appear in Uses, InteractsWith and Delivers.
 
-            // Transport is the protocol used to call the destination.
-            Transport("grpc" /* or "http" or "mcp" */)
+            // Transport names the protocol used to call the destination:
+            // "grpc", "http", "mcp", "amqp" and so on.
+            Transport("<protocol>")
 
-            // Calls lists the destination methods (tools with "mcp") invoked.
-            // A relationship that lists calls must set its Transport.
-            Calls("<method>", "[method]") // as many methods as needed
+            // Calls lists what is invoked on the destination: its methods,
+            // or whatever the transport calls. The names must be methods of
+            // the Goa service a destination container is defined from,
+            // unless Transport names a protocol other than "grpc" and "http".
+            Calls("<name>", "[name]") // as many names as needed
 
-            // Publishes and Subscribes list the topics of an event stream
-            // published to or consumed from the destination.
+            // Publishes and Subscribes list the topics of a Pulse
+            // (https://github.com/goadesign/pulse) event stream published
+            // for or consumed from the destination.
             Publishes("<stream>", "[topic]")  // as many topics as needed
             Subscribes("<stream>", "[topic]") // as many topics as needed
 
-            // Dispatches and Processes list the jobs of a worker pool handed
-            // to the destination or run on its behalf.
+            // Dispatches and Processes list the jobs of a Pulse worker pool
+            // handed to the destination or run for it.
             Dispatches("<pool>", "[job]") // as many jobs as needed
             Processes("<pool>", "[job]")  // as many jobs as needed
-
-            // ClientPackage names the package holding the client code.
-            ClientPackage("<name>")
         })
 
         // Adds an interaction between this person and another.
@@ -132,7 +139,7 @@ var _ = Design("[name]", "[description]", func() {
         // and description are taken from the given service definition and
         // the technology is set to "Go and Goa v3". The service may be
         // followed by the name to show instead of the service name. The
-        // container has the service name as key unless Key sets another one.
+        // generated JSON records the service name in either case.
         var Container = Container(GoaService, "[name]", func() {
             // ... see above
 

@@ -149,13 +149,13 @@ func modelizeRelationships(rels []*expr.Relationship) []*Relationship {
 			LinkedRelationshipID: r.LinkedRelationshipID,
 			Key:                  r.Key,
 			LegacyIDs:            expr.LegacyIDs(r),
+			Properties:           r.Properties,
 			Transport:            r.Transport,
 			Calls:                r.Calls,
 			Publishes:            modelizeStreamTopics(r.Publishes),
 			Subscribes:           modelizeStreamTopics(r.Subscribes),
 			Dispatches:           modelizePoolJobs(r.Dispatches),
 			Processes:            modelizePoolJobs(r.Processes),
-			ClientPackage:        r.ClientPackage,
 		}
 	}
 	return res
@@ -251,6 +251,7 @@ func modelizeDeploymentNodes(dns []*expr.DeploymentNode) []*DeploymentNode {
 		for i, inf := range dn.InfrastructureNodes {
 			infs[i] = &InfrastructureNode{
 				ID:            inf.ID,
+				Key:           inf.Key,
 				LegacyIDs:     expr.LegacyIDs(inf),
 				Name:          inf.Name,
 				Description:   inf.Description,

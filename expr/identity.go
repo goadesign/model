@@ -48,6 +48,14 @@ func KeyFormatError(key string) string {
 	return ""
 }
 
+// callsMethods reports whether the names a relationship with the given
+// transport calls are methods of its destination: they are when it names no
+// transport, or one a Goa service serves its methods with, whatever the
+// letter case.
+func callsMethods(transport string) bool {
+	return transport == "" || strings.EqualFold(transport, "grpc") || strings.EqualFold(transport, "http")
+}
+
 // LegacyIDs returns the IDs the given element or relationship had in earlier
 // versions of the design, in a stable order and without its current ID:
 //
@@ -249,22 +257,19 @@ func relationshipID(source, destination, description, key string) string {
 	return idify(source + ":" + destination + ":" + description)
 }
 
-// validateCalls makes sure a relationship that lists calls says how they are
-// made, and that the methods it calls exist when its destination is a
-// container defined from a Goa service and the calls are made with gRPC or
-// HTTP. Tools called with MCP are not checked because the Goa design does
-// not list them. validateCalls must run after the destinations of all
+// validateCalls makes sure the methods a relationship calls exist when its
+// destination is a container defined from a Goa service. The names are
+// methods when the relationship names no transport or one Goa serves
+// methods with, gRPC or HTTP. With any other transport they are whatever
+// that transport calls, which the Goa design does not list, and they are
+// not checked. validateCalls must run after the destinations of all
 // relationships have been resolved.
 func validateCalls(verr *eval.ValidationErrors) {
 	IterateRelationships(func(r *Relationship) {
-		if len(r.Calls) == 0 {
+		if len(r.Calls) == 0 || r.Destination == nil {
 			return
 		}
-		if r.Transport == "" {
-			verr.Add(r, "lists calls without a transport, set Transport")
-			return
-		}
-		if r.Transport == TransportMCP || r.Destination == nil {
+		if !callsMethods(r.Transport) {
 			return
 		}
 		c, ok := Registry[r.Destination.ID].(*Container)
@@ -285,21 +290,18 @@ func validateCalls(verr *eval.ValidationErrors) {
 
 // validateKeys makes sure each key identifies exactly one element or
 // relationship of the model, and names exactly one entry of a saved layout.
-// A key set in the design is reported in verr when it is already in use,
-// when it equals the ID of another element or relationship, or when the
-// layout entry it names is also the entry of a relationship. A derived key
-// in one of these cases, or that does not have the form of a key, is removed
-// instead: its element simply has no key, as before keys existed.
+// A key is reported in verr when it is already in use, when it equals the ID
+// of another element or relationship, or when the layout entry it names is
+// also the entry of a relationship.
 func (m *Model) validateKeys(verr *eval.ValidationErrors) {
 	type keyed struct {
-		expr     eval.Expression
-		key      *string
-		implicit *bool
+		expr eval.Expression
+		key  string
 	}
 	var all []keyed
 	add := func(e eval.Expression, el *Element) {
 		if el.Key != "" {
-			all = append(all, keyed{expr: e, key: &el.Key, implicit: &el.KeyImplicit})
+			all = append(all, keyed{expr: e, key: el.Key})
 		}
 	}
 	for _, p := range m.People {
@@ -318,6 +320,9 @@ func (m *Model) validateKeys(verr *eval.ValidationErrors) {
 	walk = func(nodes []*DeploymentNode) {
 		for _, n := range nodes {
 			add(n, n.Element)
+			for _, inf := range n.InfrastructureNodes {
+				add(inf, inf.Element)
+			}
 			walk(n.Children)
 		}
 	}
@@ -325,10 +330,9 @@ func (m *Model) validateKeys(verr *eval.ValidationErrors) {
 	// edgeEntries holds, by name, the relationship each layout entry of a
 	// relationship belongs to.
 	edgeEntries := make(map[string]*Relationship)
-	explicit := false
 	IterateRelationships(func(r *Relationship) {
 		if r.Key != "" {
-			all = append(all, keyed{expr: r, key: &r.Key, implicit: &explicit})
+			all = append(all, keyed{expr: r, key: r.Key})
 		}
 		token := r.Key
 		if token == "" {
@@ -343,51 +347,24 @@ func (m *Model) validateKeys(verr *eval.ValidationErrors) {
 		}
 	})
 
-	// clash describes why the key cannot be used by its owner, the empty
-	// string if it can.
-	clash := func(k keyed, owners map[string]eval.Expression) string {
-		if owner, ok := owners[*k.key]; ok {
-			return fmt.Sprintf("key %q is already used by %s", *k.key, owner.EvalName())
+	owners := make(map[string]eval.Expression)
+	for _, k := range all {
+		if owner, ok := owners[k.key]; ok {
+			verr.Add(k.expr, "key %q is already used by %s", k.key, owner.EvalName())
+			continue
 		}
 		// Tools address an element by its key, or by its ID when it has no
 		// key: a key equal to the ID of something else would be ambiguous.
-		if other, ok := Registry[*k.key].(eval.Expression); ok && other != k.expr {
-			return fmt.Sprintf("key %q is the ID of %s", *k.key, other.EvalName())
+		if other, ok := Registry[k.key].(eval.Expression); ok && other != k.expr {
+			verr.Add(k.expr, "key %q is the ID of %s", k.key, other.EvalName())
+			continue
 		}
 		if _, isRelationship := k.expr.(*Relationship); !isRelationship {
-			if r, ok := edgeEntries[*k.key]; ok {
-				return fmt.Sprintf("key %q is ambiguous in saved layouts with the entry of %s", *k.key, r.EvalName())
+			if r, ok := edgeEntries[k.key]; ok {
+				verr.Add(k.expr, "key %q is ambiguous in saved layouts with the entry of %s", k.key, r.EvalName())
+				continue
 			}
 		}
-		return ""
-	}
-
-	owners := make(map[string]eval.Expression)
-	for _, k := range all {
-		if *k.implicit {
-			continue
-		}
-		if reason := clash(k, owners); reason != "" {
-			verr.Add(k.expr, "%s", reason)
-			continue
-		}
-		owners[*k.key] = k.expr
-	}
-	implicit := make(map[string]int)
-	for _, k := range all {
-		if *k.implicit {
-			implicit[*k.key]++
-		}
-	}
-	for _, k := range all {
-		if !*k.implicit {
-			continue
-		}
-		// A derived key comes from a name the design did not write as a
-		// key: it may not have the form of one.
-		if implicit[*k.key] > 1 || KeyFormatError(*k.key) != "" || clash(k, owners) != "" {
-			*k.key = ""
-			*k.implicit = false
-		}
+		owners[k.key] = k.expr
 	}
 }

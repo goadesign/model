@@ -158,9 +158,7 @@ Simply refresh the browser to see the changes.
 
 Other pages can show a view of a model with the `ModelViewer` React
 component. It draws the view with the editor's code, lets the user pan, zoom,
-select and move nodes, and tells the page what happened. It loads no font,
-image or script of its own, so it works on pages with a strict content
-security policy: text is drawn and measured with the fonts of the page.
+select and move nodes, and tells the page what happened.
 
 `mdl viewer-bundle` writes the component out of the `mdl` binary:
 
@@ -173,12 +171,12 @@ mdl viewer-bundle -out vendor/model-viewer
 | `model-viewer.js` | One ES module exporting `ModelViewer`. It imports `react` and `react/jsx-runtime` from the page. |
 | `model-viewer.d.ts` | Type declarations of the component, its props and its ref. |
 | `LICENSE.elk.txt` | License of the ELK layout engine the module contains. |
-| `manifest.json` | `model_version`, the `goa.design/model` version the viewer was built from, and `sha256`, the digest of `model-viewer.js`. |
+| `manifest.json` | `modelVersion`, the `goa.design/model` version the viewer was built from, and `sha256`, the digest of `model-viewer.js`. |
 
 Run the `mdl` of the `goa.design/model` version your project depends on (for
 example `go run goa.design/model/cmd/mdl viewer-bundle -out DIR`) so that the
-viewer reads the JSON that version produces. `model_version` lets a build
-check that the copy it keeps still matches.
+viewer reads the JSON that version produces. `modelVersion` and `sha256` let
+a build check that the copy it keeps is the one that version wrote.
 
 ```tsx
 import {ModelViewer} from "./vendor/model-viewer/model-viewer.js";
@@ -192,41 +190,66 @@ import {ModelViewer} from "./vendor/model-viewer/model-viewer.js";
     highlightedKeys={new Set(["orders"])}
     selectedKey={selected}
     onSelect={setSelected}
-    onSaveLayout={(viewKey, positions) => save(viewKey, positions)}
+    onSaveLayout={(viewKey, layout) => save(viewKey, layout)}
 />
 ```
 
 Every prop that names an element or relationship uses its key (see `Key` in
 the DSL), or its ID when it has no key.
 
-The viewer is made to sit among other content. It loads nothing from
-outside the page, so it does not draw the icons of element styles. A click
-selects: it never follows the link of an element. It handles the keyboard
-only while the keyboard is on it, and leaves every key it has no use for to
-the page.
+The viewer is made to sit among other content. A click selects: it never
+follows the link of an element. It handles the keyboard only while the
+keyboard is on it, and leaves every key it has no use for to the page.
 
-- **Layout.** `layoutJson` holds the saved node positions of each view.
+- **Layout.** `layoutJson` holds the saved layout of each view by view key:
+  the position of each node and the routes the user gave relationships.
   Nodes with a saved position are drawn there and never move by themselves;
   nodes without one are placed just outside them; with no saved position the
-  whole view is laid out automatically. `onSaveLayout` receives the positions
-  of every node each time the user moves nodes or the layout is reset. A
-  position saved under a key survives renames, and one saved under an ID is
-  still found after a rename declared with `PreviousNames`.
+  whole view is laid out automatically. `onSaveLayout` receives the layout of
+  the view each time the user changes it or it is reset: store it as given
+  and hand it back under the view key. It is the layout the `mdl` editor
+  keeps in the SVG files it saves, which `mdl serve` also answers at
+  `/data/layout.json`, so a layout made in the editor can be given to the
+  viewer. A position saved under a key survives renames of that element;
+  what was saved under IDs is found again after a rename declared with
+  `PreviousNames`.
 - **Overlays.** `badges` draws a short label on an element, `diffMarks` marks
   elements and relationships as added, changed or removed, `highlightedKeys`
-  emphasizes them, and `ghostOverlay` draws elements and relationships that
-  are not in the model as dashed proposals. A proposed element that names a
+  emphasizes them, and `proposed` draws elements and relationships that are
+  not in the model as dashed proposals. A proposed element that names a
   `parentKey` is drawn inside that element's boundary when the view shows it.
+  Proposals are not part of the saved layout or of the exported SVG.
 - **Menu.** `contextActions` returns the entries of the menu opened with the
   secondary button on an element or relationship, or with Enter, the Menu
   key or Shift+F10 on the selection.
 - **Keyboard.** The arrow keys move the selection from one element or
   relationship to the next, Escape clears it, and `+`, `-` and `0` zoom in,
   zoom out and show the whole diagram.
-- **Ref.** `exportSVG()` returns the diagram as a standalone SVG (and fails,
+- **Ref.** `exportSVG()` returns the diagram as an SVG document (and fails,
   like saving in the editor, when the layout breaks the rules a saved diagram
   must follow), `resetLayout()` lays the view out again, and `fit()` shows
   the whole diagram.
+
+What the viewer needs from the page:
+
+- **React.** The module imports `react` and `react/jsx-runtime`; the page
+  provides them.
+- **Styles and markup.** The viewer adds one `<style>` element to the
+  document head: a content security policy must allow inline styles for it
+  to apply. It builds part of its drawing by assigning markup to an
+  element, which a page that enforces Trusted Types must allow.
+- **Images.** The icons of element styles are images at the URLs the design
+  gives. A page that must not load images from other sites passes
+  `icons={false}`; the viewer then loads nothing from outside the page.
+- **Font.** Diagram text asks for Inter and falls back to the system
+  sans-serif font. Unlike the editor, the viewer does not carry Inter: load
+  it in the page, before the viewer is shown, for diagrams that look like
+  the ones `mdl` writes. Text is measured when a diagram is drawn, so a font
+  that arrives later does not change the size of what is already drawn. The
+  SVG `exportSVG()` returns names Inter without embedding it.
+- **Links.** The viewer does not follow the URL of an element. The page
+  learns what was selected from `onSelect` and can open the URL it finds in
+  the model, or offer it in the menu through `contextActions`.
 
 Colors come from CSS custom properties (`--mdl-accent`, `--mdl-success`,
 `--mdl-warning`, `--mdl-neutral`, `--mdl-danger`, `--mdl-selection`,

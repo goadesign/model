@@ -25,7 +25,7 @@ type (
 	viewerManifest struct {
 		// ModelVersion is the version of the goa.design/model module the
 		// viewer was built from.
-		ModelVersion string `json:"model_version"`
+		ModelVersion string `json:"modelVersion"`
 		// SHA256 is the hex encoded SHA-256 digest of model-viewer.js.
 		SHA256 string `json:"sha256"`
 	}

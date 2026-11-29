@@ -25,27 +25,29 @@ type (
 		Tags             string
 		URL              string
 
-		// Transport is the protocol the source uses to call the destination:
-		// "grpc", "http" or "mcp". It is empty when not specified.
+		// Properties holds arbitrary name-value pairs set with the Prop DSL
+		// function.
+		Properties map[string]string
+
+		// Transport is the name of the protocol the source uses to call the
+		// destination, for example "grpc" or "http". It is empty when not
+		// specified.
 		Transport string
-		// Calls lists the names of the destination methods (or tools when
-		// Transport is "mcp") the source invokes.
+		// Calls lists the names of what the source invokes on the
+		// destination: its methods, or whatever the transport calls.
 		Calls []string
-		// Publishes lists the stream topics the source publishes to the
-		// destination.
+		// Publishes lists the Pulse stream topics on which the source
+		// publishes events for the destination.
 		Publishes []*StreamTopics
-		// Subscribes lists the stream topics of the destination the source
-		// subscribes to.
+		// Subscribes lists the Pulse stream topics on which the source
+		// consumes events that come from the destination.
 		Subscribes []*StreamTopics
-		// Dispatches lists the worker pool jobs the source hands to the
-		// destination.
+		// Dispatches lists the Pulse worker pool jobs the source hands to
+		// the destination.
 		Dispatches []*PoolJobs
-		// Processes lists the worker pool jobs of the destination the source
-		// runs.
+		// Processes lists the Pulse worker pool jobs the source runs, which
+		// come from the destination.
 		Processes []*PoolJobs
-		// ClientPackage is the name of the package that holds the code the
-		// source uses to reach the destination, empty to use the default.
-		ClientPackage string
 
 		// DestinationPath is used to compute the destination after all DSL has
 		// completed execution.
@@ -66,7 +68,7 @@ type (
 		derivedKey string
 	}
 
-	// StreamTopics names topics of an event stream.
+	// StreamTopics names topics of a Pulse event stream.
 	StreamTopics struct {
 		// Stream is the name of the event stream.
 		Stream string
@@ -74,7 +76,7 @@ type (
 		Topics []string
 	}
 
-	// PoolJobs names jobs of a worker pool.
+	// PoolJobs names jobs of a Pulse worker pool.
 	PoolJobs struct {
 		// Pool is the name of the worker pool.
 		Pool string
@@ -84,15 +86,6 @@ type (
 
 	// InteractionStyleKind is the enum for possible interaction styles.
 	InteractionStyleKind int
-)
-
-const (
-	// TransportGRPC identifies calls made with gRPC.
-	TransportGRPC = "grpc"
-	// TransportHTTP identifies calls made with HTTP.
-	TransportHTTP = "http"
-	// TransportMCP identifies tool calls made with the Model Context Protocol.
-	TransportMCP = "mcp"
 )
 
 const (
@@ -168,8 +161,8 @@ func (r *Relationship) MergeTags(tags ...string) {
 // description without a key). It returns the empty string when they describe
 // the same relationship, which is valid: the same design may be evaluated
 // through several packages. A relationship declared a second time with
-// another description, or with other calls, events or jobs, is a mistake:
-// one of the two would be dropped silently.
+// another description, or with other properties, calls, events or jobs, is
+// a mistake: one of the two would be dropped silently.
 //
 // Technology, interaction style, tags and URL are not compared: a second
 // declaration that differs only by them has always been ignored.
@@ -181,13 +174,13 @@ func (r *Relationship) Conflict(other *Relationship) string {
 	case r.Description != other.Description:
 		return fmt.Sprintf("key %q is already used by the relationship with description %q", r.Key, r.Description)
 	case r.Transport != other.Transport,
-		r.ClientPackage != other.ClientPackage,
+		!reflect.DeepEqual(r.Properties, other.Properties),
 		!reflect.DeepEqual(r.Calls, other.Calls),
 		!reflect.DeepEqual(r.Publishes, other.Publishes),
 		!reflect.DeepEqual(r.Subscribes, other.Subscribes),
 		!reflect.DeepEqual(r.Dispatches, other.Dispatches),
 		!reflect.DeepEqual(r.Processes, other.Processes):
-		return "the same relationship is already declared with a different transport, calls, events, jobs or client package: give each a different key"
+		return "the same relationship is already declared with different properties, transport, calls, events or jobs: give each a different key"
 	}
 	return ""
 }

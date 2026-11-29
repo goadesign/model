@@ -35,30 +35,29 @@ type (
 		// LegacyIDs lists the IDs the relationship had in earlier versions
 		// of the design, if known.
 		LegacyIDs []string `json:"legacyIds,omitempty"`
-		// Transport is the protocol the source uses to call the destination:
-		// "grpc", "http" or "mcp".
+		// Set of arbitrary name-value properties.
+		Properties map[string]string `json:"properties,omitempty"`
+		// Transport is the name of the protocol the source uses to call the
+		// destination, for example "grpc" or "http".
 		Transport string `json:"transport,omitempty"`
-		// Calls lists the destination methods (tools when Transport is
-		// "mcp") the source invokes.
+		// Calls lists what the source invokes on the destination: its
+		// methods, or whatever the transport calls.
 		Calls []string `json:"calls,omitempty"`
-		// Publishes lists the stream topics the source publishes to the
-		// destination.
+		// Publishes lists the Pulse stream topics on which the source
+		// publishes events for the destination.
 		Publishes []*StreamTopics `json:"publishes,omitempty"`
-		// Subscribes lists the stream topics of the destination the source
-		// subscribes to.
+		// Subscribes lists the Pulse stream topics on which the source
+		// consumes events that come from the destination.
 		Subscribes []*StreamTopics `json:"subscribes,omitempty"`
-		// Dispatches lists the worker pool jobs the source hands to the
-		// destination.
+		// Dispatches lists the Pulse worker pool jobs the source hands to
+		// the destination.
 		Dispatches []*PoolJobs `json:"dispatches,omitempty"`
-		// Processes lists the worker pool jobs of the destination the source
-		// runs.
+		// Processes lists the Pulse worker pool jobs the source runs, which
+		// come from the destination.
 		Processes []*PoolJobs `json:"processes,omitempty"`
-		// ClientPackage is the name of the package that holds the code the
-		// source uses to reach the destination.
-		ClientPackage string `json:"clientPackage,omitempty"`
 	}
 
-	// StreamTopics names topics of an event stream.
+	// StreamTopics names topics of a Pulse event stream.
 	StreamTopics struct {
 		// Stream is the name of the event stream.
 		Stream string `json:"stream"`
@@ -66,7 +65,7 @@ type (
 		Topics []string `json:"topics,omitempty"`
 	}
 
-	// PoolJobs names jobs of a worker pool.
+	// PoolJobs names jobs of a Pulse worker pool.
 	PoolJobs struct {
 		// Pool is the name of the worker pool.
 		Pool string `json:"pool"`

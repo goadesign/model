@@ -19,18 +19,21 @@ import (
 // in the "key" field beside "id", and diagram layouts are saved by key when
 // there is one.
 //
+// A key keeps what is saved for the element or relationship that has it,
+// nothing more: the children and the relationships of a renamed element are
+// still identified by its name unless they have keys of their own. When
+// renaming an element, also list its earlier names with PreviousNames so
+// that everything saved for it is found again.
+//
 // A key must be unique among all the elements and relationships of the
 // design. Giving different keys to two relationships between the same
 // elements also makes them distinct when they share a description.
 //
-// A container defined from a Goa service has the name of the service as key
-// unless Key sets another one. If that name is already the key of something
-// else the container has no key.
-//
 // Key may appear in Person, SoftwareSystem, Container, Component,
-// DeploymentNode, Uses, InteractsWith or Delivers. It may also appear in the
-// Link of a dynamic view, where it names the relationship to show when
-// several relationships between the two elements have the same description.
+// DeploymentNode, InfrastructureNode, Uses, InteractsWith or Delivers. It
+// may also appear in the Link of a view, where it names the relationship to
+// show when several relationships between the two elements have the same
+// description.
 //
 // Key takes exactly one argument: the key. It cannot be empty, start or end
 // with a space, or contain control characters.
@@ -63,6 +66,8 @@ func Key(key string) {
 		setKey(e.Element, key)
 	case *expr.DeploymentNode:
 		setKey(e.Element, key)
+	case *expr.InfrastructureNode:
+		setKey(e.Element, key)
 	case *expr.Relationship:
 		if e.Key != "" && e.Key != key {
 			eval.ReportError("Key: key already set to %q", e.Key)
@@ -83,15 +88,17 @@ func Key(key string) {
 // PreviousNames lists the names an element had in earlier versions of the
 // design.
 //
-// The ID of an element changes when the element is renamed. PreviousNames
-// lets tools that saved data under the old ID find it again: the generated
-// JSON lists the IDs computed from the previous names in the "legacyIds"
-// field of the element, of its children and of its relationships. Use it
-// when renaming an element whose diagram positions were saved before it had
-// a key.
+// The ID of an element changes when the element is renamed, and with it the
+// IDs of its children and of its relationships. PreviousNames lets tools
+// that saved data under the old IDs find it again: the generated JSON lists
+// the IDs computed from the previous names in the "legacyIds" field of the
+// element, of its children and of its relationships. Use it whenever a
+// renamed element has saved diagram positions, whether or not it has a key:
+// a key keeps the position of the element itself, PreviousNames keeps those
+// of its children and the routes of its relationships.
 //
-// PreviousNames may appear in Person, SoftwareSystem, Container, Component
-// or DeploymentNode.
+// PreviousNames may appear in Person, SoftwareSystem, Container, Component,
+// DeploymentNode or InfrastructureNode.
 //
 // PreviousNames accepts one or more names. It may appear multiple times in
 // the same expression in which case the names accumulate.
@@ -116,6 +123,8 @@ func PreviousNames(first string, names ...string) {
 		el = e.Element
 	case *expr.DeploymentNode:
 		el = e.Element
+	case *expr.InfrastructureNode:
+		el = e.Element
 	default:
 		eval.IncompatibleDSL()
 		return
@@ -131,13 +140,12 @@ func PreviousNames(first string, names ...string) {
 	}
 }
 
-// setKey records a key set in the design on the element. It replaces a
-// derived key and reports an error when the design sets two different keys.
+// setKey records the key on the element and reports an error when the
+// design sets two different keys.
 func setKey(el *expr.Element, key string) {
-	if el.Key != "" && !el.KeyImplicit && el.Key != key {
+	if el.Key != "" && el.Key != key {
 		eval.ReportError("Key: key already set to %q", el.Key)
 		return
 	}
 	el.Key = key
-	el.KeyImplicit = false
 }

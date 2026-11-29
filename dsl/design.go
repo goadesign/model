@@ -188,8 +188,9 @@ func Tag(first string, t ...string) {
 // URL may appear in Person, SoftwareSystem, Container, Component,
 // DeploymentNode, InfrastructureNode or HealthCheck.
 //
-// URL takes exactly one argument: a valid URL, which cannot be empty. URLs
-// with the "javascript", "data", "vbscript" or "blob" scheme are refused.
+// URL takes exactly one argument: a valid URL. URLs with the "javascript",
+// "data", "vbscript" or "blob" scheme are refused: diagrams turn the URL of
+// an element into a link.
 //
 // Example:
 //
@@ -200,9 +201,7 @@ func Tag(first string, t ...string) {
 //	})
 func URL(u string) {
 	parsed, err := url.Parse(u)
-	if strings.TrimSpace(u) == "" {
-		eval.ReportError("URL: value cannot be empty")
-	} else if err != nil {
+	if err != nil {
 		eval.ReportError("URL: invalid value %q: %s", u, err.Error())
 	} else if scriptSchemes[strings.ToLower(parsed.Scheme)] {
 		// Diagrams turn the URL of an element into a link: a URL that runs
@@ -252,11 +251,13 @@ func External() {
 	}
 }
 
-// Prop defines arbitrary key-value pairs. They are shown in the diagram
-// tooltip and can be used to store metadata (e.g. team name).
+// Prop defines arbitrary key-value pairs that can be used to store metadata
+// (e.g. team name). The properties of an element are shown in the diagram
+// tooltip; those of a relationship are carried by the generated JSON.
 //
 // Prop must appear in Person, SoftwareSystem, Container, Component,
-// DeploymentNode, InfrastructureNode or ContainerInstance.
+// DeploymentNode, InfrastructureNode, ContainerInstance, Uses, InteractsWith
+// or Delivers.
 //
 // Prop accepts two arguments: the name and value of a property.
 //
@@ -301,6 +302,11 @@ func Prop(name, value string) {
 		}
 		props = e.Properties
 	case *expr.ContainerInstance:
+		if e.Properties == nil {
+			e.Properties = make(map[string]string)
+		}
+		props = e.Properties
+	case *expr.Relationship:
 		if e.Properties == nil {
 			e.Properties = make(map[string]string)
 		}
