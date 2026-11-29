@@ -1,0 +1,110 @@
+/*
+ * Styles of a drawn diagram: selection, relationship bend points, node
+ * cursors and the parts of shapes that take their color from the node.
+ * The mdl pages load them with the rest of their styles; the embeddable
+ * viewer loads only these, under its own root element.
+ */
+
+.node.selected .nodeBorder, .edge.selected path, .edge.selected rect {
+    stroke: #29c229;
+}
+.edge .v-dot {
+    fill: transparent;
+    stroke: transparent;
+    stroke-width: 3px;
+    cursor: pointer;
+    transition: stroke 0.15s ease;
+}
+.edge .v-dot:hover {
+    stroke: #999;
+    fill: rgba(153, 153, 153, 0.1);
+}
+.edge .v-dot.selected {
+    stroke: #29c229;
+    fill: rgba(41, 194, 41, 0.1);
+}
+.edge .v-dot.selected:hover {
+    stroke: #29c229;
+    fill: rgba(41, 194, 41, 0.2);
+}
+.edge .v-dot.auto.selected {
+    stroke: #777;
+    fill: rgba(119, 119, 119, 0.1);
+}
+.edge .v-dot.auto.selected:hover {
+    stroke: #777;
+    fill: rgba(119, 119, 119, 0.2);
+}
+circle.prj {
+    fill: none;
+    stroke: #777;
+}
+
+.nodeShadow {
+    fill: none;
+    stroke-width: 4px;
+    stroke: rgba(0, 0, 0, 0.13);
+}
+
+g.node {
+    user-select: none;
+    cursor: default;
+}
+
+g.node.linked {
+    cursor: pointer;
+}
+
+g.node text {
+    pointer-events: none;
+}
+
+.icon {
+    fill: #aaa;
+    stroke: #fff;
+}
+
+rect.elastic {
+    pointer-events: none;
+    stroke: none;
+    fill: #3bd8281f;
+    display: none;
+}
+rect.elastic.on {
+    display: block;
+}
+
+/* Robot shape internal elements - inherit stroke from parent node */
+.node .robot-eye-socket {
+    fill: none;
+    stroke: inherit;
+    stroke-width: 2;
+}
+
+.node .robot-eye {
+    fill: currentColor;
+    stroke: none;
+}
+
+.node .robot-mouth {
+    stroke: inherit;
+}
+
+.node .robot-antenna {
+    stroke: inherit;
+}
+
+.node .robot-antenna-ball {
+    fill: currentColor;
+    stroke: inherit;
+    stroke-width: 1.5;
+}
+
+.node .robot-panel {
+    stroke: inherit;
+}
+
+.node .robot-indicator {
+    fill: currentColor;
+    stroke: none;
+}

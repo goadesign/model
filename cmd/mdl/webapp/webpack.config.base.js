@@ -78,12 +78,6 @@ module.exports = {
 					chunks: 'all',
 					priority: 20,
 				},
-				svgtools: {
-					test: /[\/\\]node_modules[\/\\]svg-editor-tools[\/\\]/,
-					name: 'svg-editor-tools',
-					chunks: 'all',
-					priority: 20,
-				},
 			},
 		},
 	},

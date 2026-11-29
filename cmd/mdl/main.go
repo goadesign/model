@@ -77,6 +77,12 @@ func main() {
 		} else {
 			err = runSkillInstall(cfg.force)
 		}
+	case "viewer-bundle":
+		if pkg != "" {
+			err = fmt.Errorf(`viewer-bundle takes no argument, got %q`, pkg)
+		} else {
+			err = runViewerBundle(explicitOut())
+		}
 	case "version":
 		fmt.Printf("%s %s\n", os.Args[0], model.Version())
 	case "", "help":
@@ -104,7 +110,7 @@ func parseArgs() config {
 	flag.BoolVar(&cfg.debug, "debug", false, "print debug output")
 	flag.BoolVar(&cfg.help, "help", false, "print this information")
 	flag.BoolVar(&cfg.help, "h", false, "print this information")
-	flag.StringVar(&cfg.out, "out", cfg.out, "set path to generated JSON representation")
+	flag.StringVar(&cfg.out, "out", cfg.out, "set path to generated JSON representation, or the directory viewer-bundle writes to")
 	flag.StringVar(&cfg.dir, "dir", cfg.dir, "set output directory used by editor to save SVG files")
 	flag.IntVar(
 		&cfg.port,
@@ -157,6 +163,19 @@ func parseCommand() (string, string) {
 	}
 
 	return cmd, pkg
+}
+
+// explicitOut returns the value of the -out flag when the command line set
+// it, and the empty string otherwise: the flag's default names the JSON file
+// that gen writes, which is not a place to write other outputs to.
+func explicitOut() string {
+	var out string
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "out" {
+			out = f.Value.String()
+		}
+	})
+	return out
 }
 
 func findFlagStart(args []string) int {
@@ -593,6 +612,8 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "    Auto-layout and export SVG diagram(s) for the design described in PACKAGE.\n")
 	fmt.Fprintf(os.Stderr, "  %s skill install [-force]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "    Install the MDL diagram-editing skill for detected coding agents.\n")
+	fmt.Fprintf(os.Stderr, "  %s viewer-bundle -out DIR\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "    Write the embeddable model viewer (a React component) and its manifest to DIR.\n")
 	fmt.Fprintf(os.Stderr, "\nPACKAGE must be the import path to a Go package containing Model DSL.\n")
 	fmt.Fprintf(os.Stderr, "PACKAGE is required by serve, gen, and svg.\n\n")
 	fmt.Fprintf(os.Stderr, "FLAGS:\n")

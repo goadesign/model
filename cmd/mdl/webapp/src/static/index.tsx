@@ -2,6 +2,7 @@ import {parseView} from "../parseModel";
 import {buildGraphView} from "../graph-view/graph";
 import {loadDiagramFonts} from "../graph-view/svg-text";
 import "../fonts.css";
+import "../embedded-font";
 
 document.querySelectorAll('.c4-diagram').forEach(async el => {
 	const dataEl = document.getElementById(el.getAttribute('data-model'))

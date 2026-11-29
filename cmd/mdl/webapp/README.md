@@ -153,3 +153,74 @@ yarn watch
 
 `yarn watch` will watch for changes in the webapp files and recompile. 
 Simply refresh the browser to see the changes.
+
+## Embeddable viewer
+
+Other pages can show a view of a model with the `ModelViewer` React
+component. It draws the view with the editor's code, lets the user pan, zoom,
+select and move nodes, and tells the page what happened. It loads no font,
+image or script of its own, so it works on pages with a strict content
+security policy: text is drawn and measured with the fonts of the page.
+
+`mdl viewer-bundle` writes the component out of the `mdl` binary:
+
+```
+mdl viewer-bundle -out vendor/model-viewer
+```
+
+| File | Content |
+| --- | --- |
+| `model-viewer.js` | One ES module exporting `ModelViewer`. It imports `react` and `react/jsx-runtime` from the page. |
+| `model-viewer.d.ts` | Type declarations of the component, its props and its ref. |
+| `LICENSE.elk.txt` | License of the ELK layout engine the module contains. |
+| `manifest.json` | `model_version`, the `goa.design/model` version the viewer was built from, and `sha256`, the digest of `model-viewer.js`. |
+
+Run the `mdl` of the `goa.design/model` version your project depends on (for
+example `go run goa.design/model/cmd/mdl viewer-bundle -out DIR`) so that the
+viewer reads the JSON that version produces. `model_version` lets a build
+check that the copy it keeps still matches.
+
+```tsx
+import {ModelViewer} from "./vendor/model-viewer/model-viewer.js";
+
+<ModelViewer
+    modelJson={modelJson}       // JSON written by "mdl gen" or mdl.RunDSL
+    viewKey="containers"
+    layoutJson={layoutJson}     // {"containers": {"orders": {"x": 0, "y": 380}}}
+    badges={{orders: {label: "Checked", tone: "success"}}}
+    diffMarks={{gateway: "changed"}}
+    highlightedKeys={new Set(["orders"])}
+    selectedKey={selected}
+    onSelect={setSelected}
+    onSaveLayout={(viewKey, positions) => save(viewKey, positions)}
+/>
+```
+
+Every prop that names an element or relationship uses its key (see `Key` in
+the DSL), or its ID when it has no key.
+
+- **Layout.** `layoutJson` holds the saved node positions of each view.
+  Nodes with a saved position are drawn there and never move by themselves;
+  nodes without one are placed just outside them; with no saved position the
+  whole view is laid out automatically. `onSaveLayout` receives the positions
+  of every node each time the user moves nodes or the layout is reset. A
+  position saved under a key survives renames, and one saved under an ID is
+  still found after a rename declared with `PreviousNames`.
+- **Overlays.** `badges` draws a short label on an element, `diffMarks` marks
+  elements and relationships as added, changed or removed, `highlightedKeys`
+  emphasizes them, and `ghostOverlay` draws elements and relationships that
+  are not in the model as dashed proposals.
+- **Menu.** `contextActions` returns the entries of the menu opened with the
+  secondary button, the Menu key or Shift+F10 on an element or relationship.
+- **Ref.** `exportSVG()` returns the diagram as a standalone SVG (and fails,
+  like saving in the editor, when the layout breaks the rules a saved diagram
+  must follow), `resetLayout()` lays the view out again, and `fit()` shows
+  the whole diagram.
+
+Colors come from CSS custom properties (`--mdl-accent`, `--mdl-success`,
+`--mdl-warning`, `--mdl-neutral`, `--mdl-danger`, `--mdl-surface`,
+`--mdl-text`) that a page may set on or above the viewer.
+
+Build the viewer with `pnpm run build:viewer`; `make build-ui` builds it with
+the editor. The output in `dist-viewer/` is committed, like `dist/`, because
+the `mdl` binary embeds it.

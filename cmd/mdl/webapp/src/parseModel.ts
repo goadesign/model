@@ -1,5 +1,6 @@
 import {GraphData, LayoutDirection, NodeLink} from "./graph-view/graph";
 import {EdgeStyle, NodeStyle} from "./graph-view/constants";
+import {Identity, loadSavedLayout, SavedLayout} from "./viewer/identity";
 
 
 interface Model {
@@ -27,14 +28,20 @@ interface Model {
 	}
 }
 
+/**
+ * Layouts holds the saved layout of each view by view key. A saved layout
+ * names a node by its key when it has one and by its ID otherwise.
+ */
 interface Layouts {
-	[key: string]: { // keyed by view key
-		[key: string]: { x: number; y: number } // keyed by element id
-	}
+	[key: string]: SavedLayout
 }
 
 interface Element {
 	id: string;
+	/** key is the stable identifier set in the design, if any. */
+	key?: string;
+	/** legacyIds lists the IDs the element had in earlier versions of the design. */
+	legacyIds?: string[];
 	name: string;
 	technology?: string;
 	description?: string;
@@ -52,6 +59,10 @@ interface Element {
 
 interface Relation {
 	id: string;
+	/** key is the stable identifier set in the design, if any. */
+	key?: string;
+	/** legacyIds lists the IDs the relationship had in earlier versions of the design. */
+	legacyIds?: string[];
 	description: string;
 	tags: string;
 	sourceId: string;
@@ -157,7 +168,9 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
 	if (model.model.deploymentNodes) {
 		const containerInstances = (el: any) => {
 			el.containerInstances && el.containerInstances.forEach((item: any) => {
-				const el1 = {...elements.get(item.containerId), id: item.id}
+				// An instance shows its container but is another element:
+				// it has its own ID and earlier IDs, and no key.
+				const el1: Element = {...elements.get(item.containerId), id: item.id, key: undefined, legacyIds: item.legacyIds}
 				elements.set(el1.id, el1)
 				el1.parent = el
 				collectRels(item)
@@ -375,9 +388,27 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
 		}
 	})
 
-	//layout if any and init graph
-	graph.init(layouts[graph.id])
+	// Positions are saved under the key of an element when it has one, and
+	// may have been saved under an ID it no longer has: find each entry and
+	// name it by the element's current ID. Entries that match nothing are
+	// passed on unchanged so that a stale layout is still reported.
+	graph.identities = {
+		nodes: graph.nodes().map(node => identityOf(node.id, elements.get(node.id))),
+		edges: graph.edges.map(edge => identityOf(edge.id, relations.get(edge.id))),
+	}
+	const saved = layouts[graph.id]
+	if (saved) {
+		const loaded = loadSavedLayout(saved, graph.identities)
+		graph.init({...loaded.layout, ...loaded.unmatched} as Parameters<GraphData["init"]>[0])
+	} else {
+		graph.init()
+	}
 	return graph
+}
+
+/** identityOf returns the names the node or edge with the given ID answers to. */
+function identityOf(id: string, source: Element | Relation | undefined): Identity {
+	return {id, key: source?.key, legacyIds: source?.legacyIds}
 }
 
 function nodeLink(element: Element | undefined, elementViewKey: string | undefined): NodeLink | undefined {

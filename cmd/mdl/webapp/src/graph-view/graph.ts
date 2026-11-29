@@ -1,6 +1,5 @@
 import {defs} from "./defs";
 import {create, setPosition} from "./svg-create";
-import {cursorInteraction} from "svg-editor-tools/lib/cursor-interaction";
 import {shapeLabelOffsetY, shapes} from "./shapes";
 import {
 	boxesOverlap,
@@ -52,6 +51,7 @@ import {
 	NodeContentLayout
 } from "./node-content";
 import {ValidatedLayout} from "./geometry";
+import {Identities, tokenLayout} from "../viewer/identity";
 
 
 // Point and BBox interfaces are now imported from constants
@@ -146,6 +146,19 @@ export class GraphData {
 	metadata: any;
 	layoutDirection?: LayoutDirection;
 	validatedLayout?: ValidatedLayout;
+	/**
+	 * identities lists, for each node and edge, its ID, its key and the IDs it
+	 * used to have. The graph is built and drawn with IDs; saved layouts name
+	 * a node or edge by its key when it has one, so that renaming it keeps
+	 * its position.
+	 */
+	identities: Identities = {nodes: [], edges: []};
+	/**
+	 * confirmLeave makes the editor ask for confirmation before the page is
+	 * left with changes that were not saved. A page that saves each change
+	 * as it happens turns it off.
+	 */
+	confirmLeave = true;
 	colorToVarMap: Map<string, string> = new Map(); // For CSS custom properties theming
 	/**
 	 * svg is the element this graph draws into. Each graph has its own element,
@@ -588,7 +601,7 @@ export class GraphData {
 		// Inject metadata with current layout
 		const script = document.createElement('script')
 		script.setAttribute('type', 'application/json')
-		this.metadata.layout = this.exportLayout()
+		this.metadata.layout = tokenLayout(this.exportLayout(), this.identities)
 		script.append('<![CDATA[' + escapeCdata(JSON.stringify(this.metadata, null, 2)) + ']]>')
 		exportSvg.insertBefore(script, exportSvg.firstChild)
 		
@@ -1900,7 +1913,7 @@ export function addCursorInteraction(data: GraphData, dragMode: 'pan' | 'select'
 	const eventListeners: Array<{ element: Element | Window, event: string, handler: EventListener }> = []
 
 	const beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-		if (!data.changed()) return
+		if (!data.confirmLeave || !data.changed()) return
 		e.preventDefault()
 		e.returnValue = ''
 	}

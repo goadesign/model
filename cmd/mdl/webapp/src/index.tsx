@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { refreshGraph } from "./Root";
 import "./fonts.css";
+import "./embedded-font";
 import './style.css';
 import '@fortawesome/fontawesome-free/css/all.css';
 import { RefreshConnector } from "./websocket";

@@ -1,0 +1,276 @@
+// This file decides under which name the position of a diagram element is
+// saved and found again, and where elements that have no saved position go.
+//
+// A model element has an ID that changes when the element or one of its
+// parents is renamed, and optionally a key that never changes. Positions are
+// saved under the key when there is one and under the ID otherwise. They are
+// looked up under the key, then the ID, then each ID the element used to
+// have, so renaming an element or giving it a key keeps its position.
+
+/** Identity lists the names one element or relationship of a model answers to. */
+export interface Identity {
+	/** id is the ID of the element in the model being shown. */
+	id: string;
+	/** key is the stable identifier set in the design, if any. */
+	key?: string;
+	/** legacyIds lists the IDs the element had in earlier versions of the design. */
+	legacyIds?: string[];
+}
+
+/** Identities lists the nodes and edges of one view. */
+export interface Identities {
+	nodes: Identity[];
+	edges: Identity[];
+}
+
+/** Position is the center of a node. */
+export interface Position {
+	x: number;
+	y: number;
+}
+
+/** Box is a node of known size; x and y are its center. */
+export interface Box extends Position {
+	id: string;
+	width: number;
+	height: number;
+}
+
+/** UnplacedNode is a node of known size that has no saved position. */
+export interface UnplacedNode {
+	id: string;
+	width: number;
+	height: number;
+	/** neighbors lists the IDs of the nodes it has a relationship with. */
+	neighbors: string[];
+}
+
+/** FlowDirection is the direction relationships point in an automatic layout. */
+export type FlowDirection = "UP" | "DOWN" | "LEFT" | "RIGHT";
+
+/**
+ * SavedLayout is the layout of one view as it is stored: a position per node
+ * name, the bend points of an edge under "e-" followed by the edge name, and
+ * true under "e-<edge name>-deleted" when the user removed its bend points.
+ */
+export type SavedLayout = Record<string, unknown>;
+
+/** LoadedLayout is a saved layout rewritten for the model being shown. */
+export interface LoadedLayout {
+	/** layout holds the saved entries of current nodes and edges, by ID. */
+	layout: SavedLayout;
+	/** missing lists the IDs of the nodes that have no saved position. */
+	missing: string[];
+	/** unmatched holds the saved entries that name no current node or edge. */
+	unmatched: SavedLayout;
+}
+
+const edgePrefix = "e-";
+const deletedSuffix = "-deleted";
+
+/** tokenOf returns the name data is saved under: the key, or the ID without one. */
+export function tokenOf(identity: Identity): string {
+	return identity.key || identity.id;
+}
+
+/**
+ * lookupTokens returns the names saved data may be found under, most recent
+ * first: the key, the ID, then the IDs from earlier versions of the design.
+ */
+export function lookupTokens(identity: Identity): string[] {
+	const tokens: string[] = [];
+	for (const token of [identity.key, identity.id, ...(identity.legacyIds ?? [])]) {
+		if (token && !tokens.includes(token)) {
+			tokens.push(token);
+		}
+	}
+	return tokens;
+}
+
+/**
+ * loadSavedLayout rewrites a saved layout so that each entry is named by the
+ * ID its node or edge has in the model being shown. An entry saved under a
+ * key or under an earlier ID is found and renamed; a node with no entry is
+ * listed in missing; an entry that matches nothing is returned in unmatched.
+ */
+export function loadSavedLayout(saved: SavedLayout | undefined, identities: Identities): LoadedLayout {
+	const remaining: SavedLayout = {...(saved ?? {})};
+	const layout: SavedLayout = {};
+	const missing: string[] = [];
+
+	const take = (name: string): unknown => {
+		const value = remaining[name];
+		delete remaining[name];
+		return value;
+	};
+
+	for (const node of identities.nodes) {
+		const token = lookupTokens(node).find(candidate => candidate in remaining);
+		if (token === undefined) {
+			missing.push(node.id);
+			continue;
+		}
+		layout[node.id] = take(token);
+	}
+	for (const edge of identities.edges) {
+		// The bend points and the deleted flag of an edge are saved under
+		// the same name, so they are looked up together.
+		const token = lookupTokens(edge).find(candidate =>
+			edgePrefix + candidate in remaining || edgePrefix + candidate + deletedSuffix in remaining);
+		if (token === undefined) {
+			continue;
+		}
+		if (edgePrefix + token in remaining) {
+			layout[edgePrefix + edge.id] = take(edgePrefix + token);
+		}
+		if (edgePrefix + token + deletedSuffix in remaining) {
+			layout[edgePrefix + edge.id + deletedSuffix] = take(edgePrefix + token + deletedSuffix);
+		}
+	}
+	return {layout, missing, unmatched: remaining};
+}
+
+/**
+ * tokenLayout rewrites a layout named by current IDs so that each entry is
+ * named by the key of its node or edge when it has one. Entries of nodes and
+ * edges without a key keep their name.
+ */
+export function tokenLayout(layout: SavedLayout, identities: Identities): SavedLayout {
+	const nodeTokens = new Map(identities.nodes.map(node => [node.id, tokenOf(node)]));
+	const edgeTokens = new Map(identities.edges.map(edge => [edge.id, tokenOf(edge)]));
+	const result: SavedLayout = {};
+	for (const [name, value] of Object.entries(layout)) {
+		const nodeToken = nodeTokens.get(name);
+		if (nodeToken !== undefined) {
+			result[nodeToken] = value;
+			continue;
+		}
+		if (name.startsWith(edgePrefix)) {
+			const deleted = name.endsWith(deletedSuffix) && !edgeTokens.has(name.slice(edgePrefix.length));
+			const id = deleted
+				? name.slice(edgePrefix.length, -deletedSuffix.length)
+				: name.slice(edgePrefix.length);
+			const edgeToken = edgeTokens.get(id);
+			if (edgeToken !== undefined) {
+				result[edgePrefix + edgeToken + (deleted ? deletedSuffix : "")] = value;
+				continue;
+			}
+		}
+		result[name] = value;
+	}
+	return result;
+}
+
+/**
+ * placeNewNodes returns a position for each node that has none, without
+ * moving any placed node. New nodes go in one line just outside the box that
+ * contains every placed node, on the side relationships point to (below for
+ * DOWN, right for RIGHT and so on). Along that line a node sits level with
+ * the first placed node it has a relationship with when that spot is free,
+ * and after the nodes already there otherwise. It returns no position when
+ * no node is placed: the caller then lays out the whole diagram.
+ */
+export function placeNewNodes(
+	placed: Box[],
+	added: UnplacedNode[],
+	direction: FlowDirection,
+	spacing: number,
+): Map<string, Position> {
+	const positions = new Map<string, Position>();
+	if (placed.length === 0 || added.length === 0) {
+		return positions;
+	}
+	const left = Math.min(...placed.map(box => box.x - box.width / 2));
+	const right = Math.max(...placed.map(box => box.x + box.width / 2));
+	const top = Math.min(...placed.map(box => box.y - box.height / 2));
+	const bottom = Math.max(...placed.map(box => box.y + box.height / 2));
+	const placedByID = new Map(placed.map(box => [box.id, box]));
+
+	// The new line runs along the cross axis: x when relationships point up
+	// or down, y when they point left or right.
+	const horizontalLine = direction === "DOWN" || direction === "UP";
+	const lineStart = horizontalLine ? left : top;
+	// taken holds the spans already used along the line, as [from, to].
+	const taken: Array<[number, number]> = [];
+
+	for (const node of added) {
+		const length = horizontalLine ? node.width : node.height;
+		const depth = horizontalLine ? node.height : node.width;
+		const neighbor = node.neighbors.map(id => placedByID.get(id)).find(Boolean);
+		let from = neighbor
+			? (horizontalLine ? neighbor.x : neighbor.y) - length / 2
+			: lineStart;
+		// Move past every span the node would overlap, closest first.
+		for (const [usedFrom, usedTo] of [...taken].sort((a, b) => a[0] - b[0])) {
+			if (from < usedTo + spacing && from + length + spacing > usedFrom) {
+				from = usedTo + spacing;
+			}
+		}
+		taken.push([from, from + length]);
+
+		const along = from + length / 2;
+		let across: number;
+		switch (direction) {
+			case "DOWN":
+				across = bottom + spacing + depth / 2;
+				break;
+			case "UP":
+				across = top - spacing - depth / 2;
+				break;
+			case "RIGHT":
+				across = right + spacing + depth / 2;
+				break;
+			case "LEFT":
+				across = left - spacing - depth / 2;
+				break;
+		}
+		positions.set(node.id, horizontalLine ? {x: along, y: across} : {x: across, y: along});
+	}
+	return positions;
+}
+
+/** Link is a relationship between two nodes, named by their IDs. */
+export interface Link {
+	id: string;
+	from: string;
+	to: string;
+}
+
+/**
+ * parallelBends returns a bend point for each relationship that shares both
+ * of its nodes with another one, so that they are drawn side by side rather
+ * than on top of each other. The bend points sit on the line that crosses
+ * the middle of the two nodes at a right angle, gap apart and centered on
+ * it. Relationships that are alone between their nodes get no bend point.
+ */
+export function parallelBends(links: Link[], centers: Map<string, Position>, gap: number): Map<string, Position> {
+	const groups = new Map<string, Link[]>();
+	for (const link of links) {
+		if (link.from === link.to || !centers.has(link.from) || !centers.has(link.to)) {
+			continue;
+		}
+		const pair = [link.from, link.to].sort().join("\n");
+		groups.set(pair, [...(groups.get(pair) ?? []), link]);
+	}
+	const bends = new Map<string, Position>();
+	for (const group of groups.values()) {
+		if (group.length < 2) {
+			continue;
+		}
+		// Every relationship of the group is measured from the same end so
+		// that two relationships in opposite directions are still apart.
+		const [first, second] = [group[0].from, group[0].to].sort();
+		const a = centers.get(first);
+		const b = centers.get(second);
+		const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+		const across = {x: -(b.y - a.y) / length, y: (b.x - a.x) / length};
+		group.forEach((link, index) => {
+			const offset = (index - (group.length - 1) / 2) * gap;
+			bends.set(link.id, {
+				x: (a.x + b.x) / 2 + across.x * offset,
+				y: (a.y + b.y) / 2 + across.y * offset,
+			});
+		});
+	}
+	return bends;
+}

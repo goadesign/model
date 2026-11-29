@@ -3,6 +3,7 @@
 
 import "@fortawesome/fontawesome-free/css/all.css";
 import "./fonts.css";
+import "./embedded-font";
 import "./style.css";
 
 import {buildGraphView, LayoutDirection} from "./graph-view/graph";
