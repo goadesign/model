@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"goa.design/goa/v3/eval"
 	goaexpr "goa.design/goa/v3/expr"
@@ -30,6 +31,22 @@ const (
 	// own entry name.
 	layoutDeletedSuffix = "-deleted"
 )
+
+// KeyFormatError tells why the given text cannot be a key, the empty string
+// if it can. A key cannot be empty, start or end with a space, or contain
+// control characters: it is shown to people and used as a name in saved
+// files.
+func KeyFormatError(key string) string {
+	switch {
+	case key == "":
+		return "key cannot be empty"
+	case strings.TrimSpace(key) != key:
+		return fmt.Sprintf("key %q cannot start or end with a space", key)
+	case strings.ContainsFunc(key, unicode.IsControl):
+		return fmt.Sprintf("key %q cannot contain control characters", key)
+	}
+	return ""
+}
 
 // LegacyIDs returns the IDs the given element or relationship had in earlier
 // versions of the design, in a stable order and without its current ID:
@@ -271,8 +288,8 @@ func validateCalls(verr *eval.ValidationErrors) {
 // A key set in the design is reported in verr when it is already in use,
 // when it equals the ID of another element or relationship, or when the
 // layout entry it names is also the entry of a relationship. A derived key
-// in one of these cases is removed instead: its element simply has no key,
-// as before keys existed.
+// in one of these cases, or that does not have the form of a key, is removed
+// instead: its element simply has no key, as before keys existed.
 func (m *Model) validateKeys(verr *eval.ValidationErrors) {
 	type keyed struct {
 		expr     eval.Expression
@@ -366,7 +383,9 @@ func (m *Model) validateKeys(verr *eval.ValidationErrors) {
 		if !*k.implicit {
 			continue
 		}
-		if implicit[*k.key] > 1 || clash(k, owners) != "" {
+		// A derived key comes from a name the design did not write as a
+		// key: it may not have the form of one.
+		if implicit[*k.key] > 1 || KeyFormatError(*k.key) != "" || clash(k, owners) != "" {
 			*k.key = ""
 			*k.implicit = false
 		}

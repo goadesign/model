@@ -22,6 +22,7 @@ import {parseView} from "../parseModel";
 import {
 	Box,
 	Identities,
+	isPosition,
 	loadSavedLayout,
 	parallelBends,
 	placeNewNodes,
@@ -167,6 +168,12 @@ interface Drawing {
 	ghosts: Set<string>;
 	/** saved is the last node positions reported to the page, as JSON. */
 	saved: string;
+	/**
+	 * fitted is the zoom and position the drawing had when it was last made
+	 * to show whole. While it still has them the user has not zoomed or
+	 * moved it, and it is shown whole again when the viewer changes size.
+	 */
+	fitted?: string;
 }
 
 /**
@@ -229,7 +236,12 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	} else if (source.current.incoming !== incoming) {
 		source.current.incoming = incoming;
 		const current = drawing.current;
-		if (!(current && current.viewKey === viewKey && samePositions(incoming, nodePositions(current)))) {
+		if (current && current.viewKey === viewKey && samePositions(incoming, nodePositions(current))) {
+			// Nothing to draw again, but the layout from the page may place
+			// nodes the drawing does not have yet: keep them for the next
+			// drawing, with the bend points the user made here.
+			source.current.layout = {...savedLayout(current), ...incoming};
+		} else {
 			source.current.layout = incoming;
 			source.current.revision += 1;
 		}
@@ -310,11 +322,11 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					graph.svg.querySelector("g.zoom")?.setAttribute("transform", transform);
 					graph.resize();
 				} else {
-					graph.fitToView();
+					fit(result.drawing);
 				}
 				drawing.current = result.drawing;
 				dispose = () => {
-					const current = graph.svg.querySelector("g.zoom")?.getAttribute("transform");
+					const current = transformOf(graph);
 					if (current) {
 						transforms.current.set(viewKey, current);
 						drawnNodes.current.set(viewKey, placement(graph));
@@ -352,7 +364,11 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			[...(highlightedKeys ?? [])].map(key => current.ids.get(key)).filter(Boolean),
 		));
 		if (selectedKey !== undefined) {
-			selection.current = selectedKey;
+			// The page may name the selection by ID; the viewer speaks of
+			// it by key when it has one.
+			selection.current = selectedKey === null
+				? null
+				: current.tokens.get(current.ids.get(selectedKey) ?? "") ?? selectedKey;
 		}
 		applySelection(current.graph, selection.current === null ? undefined : current.ids.get(selection.current));
 	}, [version, badges, diffMarks, highlightedKeys, selectedKey]);
@@ -368,20 +384,12 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			const current = drawing.current;
 			const next = {width: container.clientWidth, height: container.clientHeight};
 			if (current && next.width > 0 && next.height > 0) {
-				// within reports whether the whole drawing shows in a
-				// viewer of the given size.
-				const within = (bounds: {width: number; height: number}) => {
-					const drawn = current.graph.svg.querySelector("g.zoom")?.getBoundingClientRect();
-					const origin = container.getBoundingClientRect();
-					return drawn !== undefined &&
-						drawn.left >= origin.left && drawn.top >= origin.top &&
-						drawn.right <= origin.left + bounds.width && drawn.bottom <= origin.top + bounds.height;
-				};
 				// A drawing made while the viewer had no size could not be
-				// fitted, and one that showed whole should still: fit it.
-				// Otherwise the user zoomed in or moved it: keep that.
-				if (size.width === 0 || size.height === 0 || (within(size) && !within(next))) {
-					current.graph.fitToView();
+				// fitted, and one the user has not zoomed or moved since it
+				// was fitted should fill the new size: fit it. Otherwise
+				// keep the user's zoom and position.
+				if (size.width === 0 || size.height === 0 || transformOf(current.graph) === current.fitted) {
+					fit(current);
 				} else {
 					current.graph.resize();
 				}
@@ -496,7 +504,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					setZoomCentered(current.graph, Math.max(0.1, getZoom(current.graph) / zoomStep));
 					break;
 				case "0":
-					current.graph.fitToView();
+					fit(current);
 					break;
 				default:
 					return;
@@ -582,11 +590,15 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			if (drawing.current !== current) {
 				return;
 			}
+			// The automatic layout shows the result whole.
+			current.fitted = transformOf(current.graph);
 			positionOverlays(current.graph);
 			reportLayout();
 		},
 		fit() {
-			drawing.current?.graph.fitToView();
+			if (drawing.current) {
+				fit(drawing.current);
+			}
 		},
 	}), [reportLayout]);
 
@@ -840,11 +852,17 @@ function addGhosts(
 	tokens: Map<string, string>,
 ): Set<string> {
 	const ghosts = new Set<string>();
+	// Proposals get IDs no node or edge of the model has.
+	const taken = [...graph.nodesMap.keys(), ...graph.edges.map(edge => edge.id)];
+	let prefix = ghostPrefix;
+	while (taken.some(id => id.startsWith(prefix))) {
+		prefix += "_";
+	}
 	for (const element of overlay?.elements ?? []) {
 		if (ids.has(element.key)) {
 			continue; // already in the model
 		}
-		const id = ghostPrefix + element.key;
+		const id = prefix + element.key;
 		const kind = [element.kind, element.technology].filter(Boolean).join(": ");
 		graph.addNode(id, element.name, kind, element.description ?? "", {});
 		const boundary = element.parentKey === undefined ? undefined : graph.groupsMap.get(ids.get(element.parentKey));
@@ -859,7 +877,7 @@ function addGhosts(
 		if (ids.has(relationship.key) || !graph.nodesMap.has(source) || !graph.nodesMap.has(destination)) {
 			continue;
 		}
-		const id = ghostPrefix + relationship.key;
+		const id = prefix + relationship.key;
 		const description = relationship.description ?? "";
 		const label = relationship.technology ? `${description}\n[${relationship.technology}]` : description;
 		graph.addEdge(id, source, destination, label, undefined, {});
@@ -897,18 +915,29 @@ function samePositions(saved: SavedLayout | undefined, drawn: Record<string, Pos
 		return false;
 	}
 	return entries.every(([key, position]) => {
-		const entry = saved[key] as Position | undefined;
-		return entry !== undefined && entry.x === position.x && entry.y === position.y;
+		const entry = saved[key];
+		return isPosition(entry) && entry.x === position.x && entry.y === position.y;
 	});
+}
+
+/** transformOf returns the zoom and position of the drawing of the graph. */
+function transformOf(graph: GraphData): string | undefined {
+	return graph.svg.querySelector("g.zoom")?.getAttribute("transform") ?? undefined;
+}
+
+/** fit shows the drawing whole and remembers the zoom and position that does. */
+function fit(drawing: Drawing): void {
+	drawing.graph.fitToView();
+	drawing.fitted = transformOf(drawing.graph);
 }
 
 /** savedLayout returns the layout of the drawing as it is stored, without the proposals. */
 function savedLayout(drawing: Drawing): SavedLayout {
 	const layout = drawing.graph.exportLayout() as SavedLayout;
-	for (const name of Object.keys(layout)) {
-		if (name.startsWith(ghostPrefix) || name.startsWith("e-" + ghostPrefix)) {
-			delete layout[name];
-		}
+	for (const id of drawing.ghosts) {
+		delete layout[id];
+		delete layout["e-" + id];
+		delete layout["e-" + id + "-deleted"];
 	}
 	return tokenLayout(layout, drawing.identities);
 }
@@ -957,8 +986,14 @@ function parseLayouts(layoutJson: string | undefined): {layouts: Record<string, 
 	} catch (failure) {
 		return {layouts: {}, error: `The layout is not valid JSON: ${failure instanceof Error ? failure.message : failure}`};
 	}
-	if (typeof layouts !== "object" || layouts === null || Array.isArray(layouts)) {
+	const isObject = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
+	if (!isObject(layouts)) {
 		return {layouts: {}, error: "The layout must be an object holding the layout of each view by view key."};
+	}
+	for (const [viewKey, layout] of Object.entries(layouts)) {
+		if (!isObject(layout)) {
+			return {layouts: {}, error: `The layout of view "${viewKey}" must be an object holding the position of each node.`};
+		}
 	}
 	return {layouts: layouts as Record<string, SavedLayout>};
 }

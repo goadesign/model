@@ -234,6 +234,15 @@ func TestGoaServiceContainerKey(t *testing.T) {
 		assert.Empty(t, d.Model.Systems[1].Containers[0].Key)
 		assert.Equal(t, "orders", d.Model.Systems[1].Containers[0].ServiceName)
 	})
+	t.Run("service name that is not a key gives no key", func(t *testing.T) {
+		d := run(t, func() {
+			padded := goaService(" orders")
+			SoftwareSystem("Shop", func() { Container(padded) })
+		})
+		c := d.Model.Systems[0].Containers[0]
+		assert.Equal(t, " orders", c.ServiceName)
+		assert.Empty(t, c.Key)
+	})
 	t.Run("default key yields to an explicit one", func(t *testing.T) {
 		d := run(t, func() {
 			orders := goaService("orders")
@@ -665,9 +674,15 @@ func TestGoaServiceContainerName(t *testing.T) {
 // TestURLRefusesSchemesThatRunCode checks that the URL of an element, which
 // diagrams turn into a link, cannot carry code.
 func TestURLRefusesSchemesThatRunCode(t *testing.T) {
-	for _, u := range []string{"javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<script>1</script>", "vbscript:x"} {
+	for _, u := range []string{
+		"javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<script>1</script>", "vbscript:x", "blob:https://example.com/1",
+	} {
 		err := runInvalid(t, func() { Person("Customer", func() { URL(u) }) })
 		assert.ErrorContains(t, err, "is not allowed", u)
+	}
+	for _, u := range []string{"", "  "} {
+		err := runInvalid(t, func() { Person("Customer", func() { URL(u) }) })
+		assert.ErrorContains(t, err, "value cannot be empty")
 	}
 	d := run(t, func() {
 		Person("Customer", func() { URL("https://example.com/customers") })

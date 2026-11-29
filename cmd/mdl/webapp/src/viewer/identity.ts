@@ -68,6 +68,12 @@ export interface LoadedLayout {
 const edgePrefix = "e-";
 const deletedSuffix = "-deleted";
 
+/** isPosition reports whether value is the saved position of a node. */
+export function isPosition(value: unknown): value is Position {
+	return typeof value === "object" && value !== null &&
+		Number.isFinite((value as Position).x) && Number.isFinite((value as Position).y);
+}
+
 /** tokenOf returns the name data is saved under: the key, or the ID without one. */
 export function tokenOf(identity: Identity): string {
 	return identity.key || identity.id;
@@ -92,6 +98,13 @@ export function lookupTokens(identity: Identity): string[] {
  * ID its node or edge has in the model being shown. An entry saved under a
  * key or under an earlier ID is found and renamed; a node with no entry is
  * listed in missing; an entry that matches nothing is returned in unmatched.
+ *
+ * An entry belongs to a node only if it holds a position, and to an edge
+ * only if it holds a list of bend points or the deleted flag. The names of
+ * the three kinds of entries can coincide across versions of a design (a
+ * node keyed "e-mail" and the bend points of an edge keyed "mail"): the
+ * kind of value tells them apart, and an entry of the wrong kind stays in
+ * unmatched.
  */
 export function loadSavedLayout(saved: SavedLayout | undefined, identities: Identities): LoadedLayout {
 	const remaining: SavedLayout = {...(saved ?? {})};
@@ -114,7 +127,7 @@ export function loadSavedLayout(saved: SavedLayout | undefined, identities: Iden
 			if (placed.has(node.id)) {
 				continue;
 			}
-			const token = tokens(node).find(candidate => candidate in remaining);
+			const token = tokens(node).find(candidate => isPosition(remaining[candidate]));
 			if (token !== undefined) {
 				layout[node.id] = take(token);
 				placed.add(node.id);
@@ -129,16 +142,17 @@ export function loadSavedLayout(saved: SavedLayout | undefined, identities: Iden
 			}
 			// The bend points and the deleted flag of an edge are saved
 			// under the same name, so they are looked up together.
-			const token = tokens(edge).find(candidate =>
-				edgePrefix + candidate in remaining || edgePrefix + candidate + deletedSuffix in remaining);
+			const bends = (candidate: string) => Array.isArray(remaining[edgePrefix + candidate]);
+			const deleted = (candidate: string) => remaining[edgePrefix + candidate + deletedSuffix] === true;
+			const token = tokens(edge).find(candidate => bends(candidate) || deleted(candidate));
 			if (token === undefined) {
 				continue;
 			}
 			routed.add(edge.id);
-			if (edgePrefix + token in remaining) {
+			if (bends(token)) {
 				layout[edgePrefix + edge.id] = take(edgePrefix + token);
 			}
-			if (edgePrefix + token + deletedSuffix in remaining) {
+			if (deleted(token)) {
 				layout[edgePrefix + edge.id + deletedSuffix] = take(edgePrefix + token + deletedSuffix);
 			}
 		}

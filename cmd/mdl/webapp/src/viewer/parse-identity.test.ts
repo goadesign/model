@@ -68,6 +68,11 @@ describe("saved positions of renamed and keyed elements", () => {
 		expect(() => parseView(shopModel(), {containers: {
 			gateway: {x: 10, y: 20}, or2: {x: 30, y: 40}, db: {x: 50, y: 60}, removed: {x: 0, y: 0},
 		}}, "containers")).toThrow("layout contains unknown element removed");
+		// A position is a node entry even when its name looks like the
+		// entry of a relationship.
+		expect(() => parseView(shopModel(), {containers: {
+			gateway: {x: 10, y: 20}, or2: {x: 30, y: 40}, db: {x: 50, y: 60}, "e-commerce": {x: 0, y: 0},
+		}}, "containers")).toThrow("layout contains unknown element e-commerce");
 	});
 });
 

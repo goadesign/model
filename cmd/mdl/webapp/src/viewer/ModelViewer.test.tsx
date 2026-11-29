@@ -97,6 +97,18 @@ describe("selection", () => {
 		expect(key(viewer, "Escape").defaultPrevented).toBe(true);
 		expect(onSelect).toHaveBeenLastCalledWith(null);
 	});
+
+	it("continues from a selection the page names by ID", async () => {
+		const onSelect = vi.fn();
+		await mount({
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			selectedKey: "gw2", // the ID of the element keyed "gateway"
+			onSelect,
+		});
+		expect(node("gw2").classList.contains("selected")).toBe(true);
+		key(container.querySelector<HTMLElement>(".mdl-viewer"), "ArrowRight");
+		expect(onSelect).toHaveBeenLastCalledWith("orders");
+	});
 });
 
 describe("keys meant for the page", () => {
@@ -214,6 +226,30 @@ describe("layouts from the page", () => {
 		expect(position("gw2")).toEqual([0, 0]);
 	});
 
+	it("places a node the model gains at the position the page gives with it", async () => {
+		const first = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
+		await mount({layoutJson: layout("containers", first)});
+		// The page shows another model and hands its layout at the same
+		// time: the drawn nodes have not moved, the new one has a place.
+		const grown = model();
+		grown.model.softwareSystems[0].containers.push({id: "bi", key: "billing", name: "Billing", tags: "Element,Container"} as never);
+		grown.views.containerViews[0].elements.push({id: "bi"});
+		await mount({modelJson: JSON.stringify(grown), layoutJson: layout("containers", {...first, billing: [1234, 5678]})});
+		expect(position("bi")).toEqual([1234, 5678]);
+		expect(position("gw2")).toEqual([0, 0]);
+	});
+
+	it("reports a layout of the wrong shape and ignores an entry that is not a position", async () => {
+		await mount({layoutJson: JSON.stringify({containers: "bad"})});
+		expect(container.querySelector("[role=alert]").textContent)
+			.toBe('The layout of view "containers" must be an object holding the position of each node.');
+		// One entry is not a position: its node is placed like a new one.
+		await mount({layoutJson: JSON.stringify({containers: {gateway: null, orders: {x: 0, y: 400}, db: {x: 500, y: 400}}})});
+		expect(container.querySelector("[role=alert]")).toBeNull();
+		expect(position("or2")).toEqual([0, 400]);
+		expect(position("gw2")[1]).toBeGreaterThan(400);
+	});
+
 	it("reports a view the model does not have", async () => {
 		await mount({viewKey: "missing"});
 		expect(container.querySelector("[role=alert]").textContent).toBe('The model has no view with key "missing".');
@@ -239,6 +275,54 @@ describe("proposals", () => {
 		// Saved nodes did not move to make room.
 		expect(position("gw2")).toEqual([0, 0]);
 		expect(position("db")).toEqual([500, 400]);
+	});
+});
+
+describe("a model whose IDs look like the viewer's own", () => {
+	it("still tells a proposal from the element with that ID", async () => {
+		const odd = model();
+		odd.model.softwareSystems[0].containers.push({id: "ghost:notifier", name: "Old Notifier", tags: "Element,Container"} as never);
+		odd.views.containerViews[0].elements.push({id: "ghost:notifier"});
+		await mount({
+			modelJson: JSON.stringify(odd),
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], "ghost:notifier": [900, 400]}),
+			ghostOverlay: {elements: [{key: "notifier", name: "Notifier"}], relationships: []},
+		});
+		const drawn = [...container.querySelectorAll("g.node")].map(g => [g.id.replace(/^g\d+-/, ""), g.classList.contains("mdl-ghost")]);
+		expect(drawn).toContainEqual(["ghost:notifier", false]);
+		expect(drawn).toContainEqual(["ghost:_notifier", true]);
+		expect(position("ghost:notifier")).toEqual([900, 400]);
+	});
+});
+
+describe("the size of the viewer", () => {
+	it("refits a drawing the user has not zoomed, and keeps one they have", async () => {
+		// The simulated page has no layout: the test says how large the
+		// viewer is and when it changed.
+		const resized: Array<() => void> = [];
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(callback: () => void) { resized.push(callback); }
+			observe() {}
+			disconnect() {}
+		});
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
+		const viewer = container.querySelector<HTMLElement>(".mdl-viewer");
+		const resize = (width: number, height: number) => {
+			Object.defineProperty(viewer, "clientWidth", {configurable: true, value: width});
+			Object.defineProperty(viewer, "clientHeight", {configurable: true, value: height});
+			act(() => resized.forEach(callback => callback()));
+			return container.querySelector("g.zoom").getAttribute("transform");
+		};
+		const narrow = resize(620, 600);
+		const wide = resize(1400, 600);
+		expect(wide).not.toBe(narrow); // shown whole again in the larger viewer
+		expect(resize(620, 600)).toBe(narrow);
+
+		key(viewer, "+"); // the user zooms in
+		const zoomed = container.querySelector("g.zoom").getAttribute("transform");
+		expect(zoomed).not.toBe(narrow);
+		expect(resize(1400, 600)).toBe(zoomed);
+		vi.unstubAllGlobals();
 	});
 });
 

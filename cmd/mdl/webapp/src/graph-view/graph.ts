@@ -51,7 +51,7 @@ import {
 	NodeContentLayout
 } from "./node-content";
 import {ValidatedLayout} from "./geometry";
-import {Identities, tokenLayout} from "../viewer/identity";
+import {Identities, isPosition, tokenLayout} from "../viewer/identity";
 
 
 // Point and BBox interfaces are now imported from constants
@@ -789,7 +789,9 @@ export class GraphData {
 				n.y = point.y
 				continue
 			}
-			if (k.endsWith('-deleted')) {
+			// A position is the entry of a node, whatever its name looks
+			// like: a node may be keyed "e-mail" or "cache-deleted".
+			if (k.endsWith('-deleted') && !isPosition(v)) {
 				const edgeId = k.slice(2, -8); // Remove 'e-' prefix and '-deleted' suffix
 				const edge = this.edges.find(candidate => candidate.id === edgeId)
 				if (!edge || v !== true) {
@@ -798,7 +800,7 @@ export class GraphData {
 				edge.userDeletedVertices = true
 				continue
 			}
-			if (k.startsWith('e-')) {
+			if (k.startsWith('e-') && !isPosition(v)) {
 				const edge = this.edges.find(candidate => candidate.id === k.slice(2))
 				if (!edge || !Array.isArray(v)) {
 					throw new Error(`invalid edge layout entry ${k}`)

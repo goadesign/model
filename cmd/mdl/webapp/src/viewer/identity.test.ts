@@ -98,6 +98,24 @@ describe("loading a saved layout", () => {
 		expect(loaded.missing).toEqual(["x2"]);
 	});
 
+	it("tells entries with the same name apart by what they hold", () => {
+		// An earlier design had an edge "buy" whose bend points were
+		// removed; this one has an edge keyed "buy-deleted" and a node keyed
+		// "e-mail" beside an edge keyed "mail".
+		const loaded = loadSavedLayout({
+			"e-buy-deleted": true,
+			"e-mail": {x: 1, y: 2},
+			broken: null,
+			"e-wrong": {x: 3, y: 4},
+		}, {
+			nodes: [{id: "n1", key: "e-mail"}, {id: "n2", key: "broken"}],
+			edges: [{id: "r1", key: "buy-deleted"}, {id: "r2", key: "mail"}, {id: "r3", key: "wrong"}],
+		});
+		expect(loaded.layout).toEqual({n1: {x: 1, y: 2}});
+		expect(loaded.missing).toEqual(["n2"]);
+		expect(loaded.unmatched).toEqual({"e-buy-deleted": true, broken: null, "e-wrong": {x: 3, y: 4}});
+	});
+
 	it("reports every node as missing when nothing was saved", () => {
 		const loaded = loadSavedLayout(undefined, identities);
 		expect(loaded.layout).toEqual({});

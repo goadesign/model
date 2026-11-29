@@ -4,8 +4,6 @@ package dsl
 
 import (
 	"slices"
-	"strings"
-	"unicode"
 
 	"goa.design/goa/v3/eval"
 	"goa.design/model/expr"
@@ -50,16 +48,8 @@ import (
 //	    })
 //	})
 func Key(key string) {
-	if key == "" {
-		eval.ReportError("Key: key cannot be empty")
-		return
-	}
-	if strings.TrimSpace(key) != key {
-		eval.ReportError("Key: key %q cannot start or end with a space", key)
-		return
-	}
-	if strings.ContainsFunc(key, unicode.IsControl) {
-		eval.ReportError("Key: key %q cannot contain control characters", key)
+	if reason := expr.KeyFormatError(key); reason != "" {
+		eval.ReportError("Key: %s", reason)
 		return
 	}
 	switch e := eval.Current().(type) {
