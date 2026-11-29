@@ -10,6 +10,12 @@ type (
 	Person struct {
 		// ID of element.
 		ID string `json:"id"`
+		// Key is the stable identifier of the element set in the design, if
+		// any. It does not change when the element is renamed.
+		Key string `json:"key,omitempty"`
+		// LegacyIDs lists the IDs the element had in earlier versions of
+		// the design, if known.
+		LegacyIDs []string `json:"legacyIds,omitempty"`
 		// Name of element - not applicable to ContainerInstance.
 		Name string `json:"name,omitempty"`
 		// Description of element if any.
@@ -31,6 +37,12 @@ type (
 	SoftwareSystem struct {
 		// ID of element.
 		ID string `json:"id"`
+		// Key is the stable identifier of the element set in the design, if
+		// any. It does not change when the element is renamed.
+		Key string `json:"key,omitempty"`
+		// LegacyIDs lists the IDs the element had in earlier versions of
+		// the design, if known.
+		LegacyIDs []string `json:"legacyIds,omitempty"`
 		// Name of element - not applicable to ContainerInstance.
 		Name string `json:"name,omitempty"`
 		// Description of element if any.
@@ -54,6 +66,12 @@ type (
 	Container struct {
 		// ID of element.
 		ID string `json:"id"`
+		// Key is the stable identifier of the element set in the design, if
+		// any. It does not change when the element is renamed.
+		Key string `json:"key,omitempty"`
+		// LegacyIDs lists the IDs the element had in earlier versions of
+		// the design, if known.
+		LegacyIDs []string `json:"legacyIds,omitempty"`
 		// Name of element - not applicable to ContainerInstance.
 		Name string `json:"name,omitempty"`
 		// Description of element if any.
@@ -71,12 +89,21 @@ type (
 		Relationships []*Relationship `json:"relationships,omitempty"`
 		// Components list the components within the container.
 		Components []*Component `json:"components,omitempty"`
+		// ServiceName is the name of the Goa service the container was
+		// defined from, if any.
+		ServiceName string `json:"serviceName,omitempty"`
 	}
 
 	// Component represents a component.
 	Component struct {
 		// ID of element.
 		ID string `json:"id"`
+		// Key is the stable identifier of the element set in the design, if
+		// any. It does not change when the element is renamed.
+		Key string `json:"key,omitempty"`
+		// LegacyIDs lists the IDs the element had in earlier versions of
+		// the design, if known.
+		LegacyIDs []string `json:"legacyIds,omitempty"`
 		// Name of element - not applicable to ContainerInstance.
 		Name string `json:"name,omitempty"`
 		// Description of element if any.

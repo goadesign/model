@@ -89,7 +89,8 @@ func SoftwareSystem(name string, args ...any) *expr.SoftwareSystem {
 //
 // Container also accepts a Goa service as argument in which case the name and
 // description are taken from the service and the technology is set to "Go and
-// Goa v3"
+// Goa v3". The container then has the service name as key (see Key) and the
+// generated JSON records the service name.
 //
 //	Container(Service)
 //
@@ -126,6 +127,7 @@ func Container(args ...any) *expr.Container {
 		name        string
 		description string
 		technology  string
+		serviceName string
 		dsl         func()
 	)
 	switch a := args[0].(type) {
@@ -139,6 +141,7 @@ func Container(args ...any) *expr.Container {
 		}
 	case *goaexpr.ServiceExpr:
 		name = a.Name
+		serviceName = a.Name
 		description = a.Description
 		technology = "Go and Goa v3"
 		if len(args) > 1 {
@@ -165,8 +168,13 @@ func Container(args ...any) *expr.Container {
 			Name:        name,
 			Description: description,
 			Technology:  technology,
+			// A container defined from a Goa service is identified by the
+			// service name unless the design sets another key.
+			Key:         serviceName,
+			KeyImplicit: serviceName != "",
 		},
-		System: system,
+		System:      system,
+		ServiceName: serviceName,
 	}
 	return system.AddContainer(c)
 }

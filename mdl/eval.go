@@ -122,6 +122,8 @@ func ModelizeDesign(d *expr.Design) *Design {
 func modelizePerson(p *expr.Person) *Person {
 	return &Person{
 		ID:            p.ID,
+		Key:           p.Key,
+		LegacyIDs:     expr.LegacyIDs(p),
 		Name:          p.Name,
 		Description:   p.Description,
 		Tags:          p.Tags,
@@ -145,7 +147,42 @@ func modelizeRelationships(rels []*expr.Relationship) []*Relationship {
 			Technology:           r.Technology,
 			InteractionStyle:     InteractionStyleKind(r.InteractionStyle),
 			LinkedRelationshipID: r.LinkedRelationshipID,
+			Key:                  r.Key,
+			LegacyIDs:            expr.LegacyIDs(r),
+			Transport:            r.Transport,
+			Calls:                r.Calls,
+			Publishes:            modelizeStreamTopics(r.Publishes),
+			Subscribes:           modelizeStreamTopics(r.Subscribes),
+			Dispatches:           modelizePoolJobs(r.Dispatches),
+			Processes:            modelizePoolJobs(r.Processes),
+			ClientPackage:        r.ClientPackage,
 		}
+	}
+	return res
+}
+
+// modelizeStreamTopics converts the stream topics of a relationship, nil
+// when there are none so that the JSON omits the field.
+func modelizeStreamTopics(sts []*expr.StreamTopics) []*StreamTopics {
+	if len(sts) == 0 {
+		return nil
+	}
+	res := make([]*StreamTopics, len(sts))
+	for i, st := range sts {
+		res[i] = &StreamTopics{Stream: st.Stream, Topics: st.Topics}
+	}
+	return res
+}
+
+// modelizePoolJobs converts the pool jobs of a relationship, nil when there
+// are none so that the JSON omits the field.
+func modelizePoolJobs(pjs []*expr.PoolJobs) []*PoolJobs {
+	if len(pjs) == 0 {
+		return nil
+	}
+	res := make([]*PoolJobs, len(pjs))
+	for i, pj := range pjs {
+		res[i] = &PoolJobs{Pool: pj.Pool, Jobs: pj.Jobs}
 	}
 	return res
 }
@@ -153,6 +190,8 @@ func modelizeRelationships(rels []*expr.Relationship) []*Relationship {
 func modelizeSystem(sys *expr.SoftwareSystem) *SoftwareSystem {
 	return &SoftwareSystem{
 		ID:            sys.ID,
+		Key:           sys.Key,
+		LegacyIDs:     expr.LegacyIDs(sys),
 		Name:          sys.Name,
 		Description:   sys.Description,
 		Tags:          sys.Tags,
@@ -169,6 +208,9 @@ func modelizeContainers(cs []*expr.Container) []*Container {
 	for i, c := range cs {
 		res[i] = &Container{
 			ID:            c.ID,
+			Key:           c.Key,
+			LegacyIDs:     expr.LegacyIDs(c),
+			ServiceName:   c.ServiceName,
 			Name:          c.Name,
 			Description:   c.Description,
 			Technology:    c.Technology,
@@ -187,6 +229,8 @@ func modelizeComponents(cs []*expr.Component) []*Component {
 	for i, c := range cs {
 		res[i] = &Component{
 			ID:            c.ID,
+			Key:           c.Key,
+			LegacyIDs:     expr.LegacyIDs(c),
 			Name:          c.Name,
 			Description:   c.Description,
 			Technology:    c.Technology,
@@ -207,6 +251,7 @@ func modelizeDeploymentNodes(dns []*expr.DeploymentNode) []*DeploymentNode {
 		for i, inf := range dn.InfrastructureNodes {
 			infs[i] = &InfrastructureNode{
 				ID:            inf.ID,
+				LegacyIDs:     expr.LegacyIDs(inf),
 				Name:          inf.Name,
 				Description:   inf.Description,
 				Technology:    inf.Technology,
@@ -221,6 +266,7 @@ func modelizeDeploymentNodes(dns []*expr.DeploymentNode) []*DeploymentNode {
 		for i, ci := range dn.ContainerInstances {
 			cis[i] = &ContainerInstance{
 				ID:            ci.ID,
+				LegacyIDs:     expr.LegacyIDs(ci),
 				Tags:          ci.Tags,
 				URL:           ci.URL,
 				Properties:    ci.Properties,
@@ -233,6 +279,8 @@ func modelizeDeploymentNodes(dns []*expr.DeploymentNode) []*DeploymentNode {
 		}
 		res[i] = &DeploymentNode{
 			ID:                  dn.ID,
+			Key:                 dn.Key,
+			LegacyIDs:           expr.LegacyIDs(dn),
 			Name:                dn.Name,
 			Description:         dn.Description,
 			Technology:          dn.Technology,

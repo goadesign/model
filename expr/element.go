@@ -7,7 +7,23 @@ import (
 type (
 	// Element describes an element.
 	Element struct {
-		ID            string
+		// ID identifies the element within one evaluation of the design. It
+		// is derived from the element name and the IDs of its parents, so it
+		// changes when any of these names change.
+		ID string
+		// Key is the stable identifier of the element set with the Key DSL
+		// function, or derived from the Goa service given to Container. It
+		// is empty when the element has none. Unlike ID it does not change
+		// when the element or one of its parents is renamed.
+		Key string
+		// KeyImplicit is true when Key was derived rather than set with the
+		// Key DSL function. An implicit key that is already in use is
+		// dropped during validation instead of being reported as an error.
+		KeyImplicit bool
+		// PreviousNames lists names the element had in earlier versions of
+		// the design. They are used to compute the IDs the element used to
+		// have, see LegacyIDs.
+		PreviousNames []string
 		Name          string
 		Description   string
 		Technology    string

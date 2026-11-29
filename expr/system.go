@@ -80,6 +80,13 @@ func (s *SoftwareSystem) AddContainer(c *Container) *Container {
 		existing.URL = c.URL
 	}
 	existing.MergeTags(strings.Split(c.Tags, ",")...)
+	if c.ServiceName != "" {
+		existing.ServiceName = c.ServiceName
+		if existing.Key == "" {
+			existing.Key = c.Key
+			existing.KeyImplicit = c.KeyImplicit
+		}
+	}
 	for _, cmp := range c.Components {
 		existing.AddComponent(cmp) // will merge if needed
 	}

@@ -86,6 +86,9 @@ func (m *Model) Validate() error {
 		r.Destination = eh.GetElement()
 	})
 
+	m.validateKeys(verr)
+	validateCalls(verr)
+
 	return verr
 }
 

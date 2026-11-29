@@ -28,6 +28,50 @@ type (
 		// ID of container-container relationship upon which this container
 		// instance-container instance relationship is based.
 		LinkedRelationshipID string `json:"linkedRelationshipId,omitempty"`
+		// Key is the stable identifier of the relationship set in the
+		// design, if any. It does not change when the description or the
+		// names of the source and destination change.
+		Key string `json:"key,omitempty"`
+		// LegacyIDs lists the IDs the relationship had in earlier versions
+		// of the design, if known.
+		LegacyIDs []string `json:"legacyIds,omitempty"`
+		// Transport is the protocol the source uses to call the destination:
+		// "grpc", "http" or "mcp".
+		Transport string `json:"transport,omitempty"`
+		// Calls lists the destination methods (tools when Transport is
+		// "mcp") the source invokes.
+		Calls []string `json:"calls,omitempty"`
+		// Publishes lists the stream topics the source publishes to the
+		// destination.
+		Publishes []*StreamTopics `json:"publishes,omitempty"`
+		// Subscribes lists the stream topics of the destination the source
+		// subscribes to.
+		Subscribes []*StreamTopics `json:"subscribes,omitempty"`
+		// Dispatches lists the worker pool jobs the source hands to the
+		// destination.
+		Dispatches []*PoolJobs `json:"dispatches,omitempty"`
+		// Processes lists the worker pool jobs of the destination the source
+		// runs.
+		Processes []*PoolJobs `json:"processes,omitempty"`
+		// ClientPackage is the name of the package that holds the code the
+		// source uses to reach the destination.
+		ClientPackage string `json:"clientPackage,omitempty"`
+	}
+
+	// StreamTopics names topics of an event stream.
+	StreamTopics struct {
+		// Stream is the name of the event stream.
+		Stream string `json:"stream"`
+		// Topics lists the topics of the stream, all of them when empty.
+		Topics []string `json:"topics,omitempty"`
+	}
+
+	// PoolJobs names jobs of a worker pool.
+	PoolJobs struct {
+		// Pool is the name of the worker pool.
+		Pool string `json:"pool"`
+		// Jobs lists the job types of the pool, all of them when empty.
+		Jobs []string `json:"jobs,omitempty"`
 	}
 
 	// InteractionStyleKind is the enum for possible interaction styles.

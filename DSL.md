@@ -22,6 +22,17 @@ var _ = Design("[name]", "[description]", func() {
     var Person = Person("<name>", "[description]", func() {
         Tag("<name>", "[name]") // as many tags as needed
 
+        // Key sets an identifier that stays the same when the element is
+        // renamed. Diagram layouts are saved by key when there is one. Key
+        // may also appear in SoftwareSystem, Container, Component,
+        // DeploymentNode and in the relationship functions below.
+        Key("<key>")
+
+        // PreviousNames lists earlier names of the element so that data
+        // saved under its earlier IDs can be found. PreviousNames may also
+        // appear in SoftwareSystem, Container, Component and DeploymentNode.
+        PreviousNames("<name>", "[name]") // as many names as needed
+
         // URL where more information about this system can be found.
         URL("<url>")
 
@@ -34,6 +45,35 @@ var _ = Design("[name]", "[description]", func() {
         // Adds a uni-directional relationship between this person and the given element.
         Uses(Element, "<description>", "[technology]", Synchronous /* or Asynchronous */, func() {
             Tag("<name>", "[name]") // as many tags as needed
+
+            // Key identifies the relationship. Two relationships between the
+            // same elements with the same description are distinct when
+            // their keys differ.
+            Key("<key>")
+
+            // The functions below describe what the relationship carries.
+            // Diagrams ignore them; tools that generate or check code read
+            // them from the generated JSON. They may appear in Uses,
+            // InteractsWith and Delivers.
+
+            // Transport is the protocol used to call the destination.
+            Transport("grpc" /* or "http" or "mcp" */)
+
+            // Calls lists the destination methods (tools with "mcp") invoked.
+            Calls("<method>", "[method]") // as many methods as needed
+
+            // Publishes and Subscribes list the topics of an event stream
+            // published to or consumed from the destination.
+            Publishes("<stream>", "[topic]")  // as many topics as needed
+            Subscribes("<stream>", "[topic]") // as many topics as needed
+
+            // Dispatches and Processes list the jobs of a worker pool handed
+            // to the destination or run on its behalf.
+            Dispatches("<pool>", "[job]") // as many jobs as needed
+            Processes("<pool>", "[job]")  // as many jobs as needed
+
+            // ClientPackage names the package holding the client code.
+            ClientPackage("<name>")
         })
 
         // Adds an interaction between this person and another.

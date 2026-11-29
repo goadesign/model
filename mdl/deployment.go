@@ -5,6 +5,12 @@ type (
 	DeploymentNode struct {
 		// ID of element.
 		ID string `json:"id"`
+		// Key is the stable identifier of the element set in the design, if
+		// any. It does not change when the element is renamed.
+		Key string `json:"key,omitempty"`
+		// LegacyIDs lists the IDs the element had in earlier versions of
+		// the design, if known.
+		LegacyIDs []string `json:"legacyIds,omitempty"`
 		// Name of element - not applicable to ContainerInstance.
 		Name string `json:"name,omitempty"`
 		// Description of element if any.
@@ -39,6 +45,9 @@ type (
 	InfrastructureNode struct {
 		// ID of element.
 		ID string `json:"id"`
+		// LegacyIDs lists the IDs the element had in earlier versions of
+		// the design, if known.
+		LegacyIDs []string `json:"legacyIds,omitempty"`
 		// Name of element - not applicable to ContainerInstance.
 		Name string `json:"name,omitempty"`
 		// Description of element if any.
@@ -64,6 +73,9 @@ type (
 	ContainerInstance struct {
 		// ID of element.
 		ID string `json:"id"`
+		// LegacyIDs lists the IDs the element had in earlier versions of
+		// the design, if known.
+		LegacyIDs []string `json:"legacyIds,omitempty"`
 		// Tags attached to element as comma separated list if any.
 		Tags string `json:"tags,omitempty"`
 		// URL where more information about this element can be found.
