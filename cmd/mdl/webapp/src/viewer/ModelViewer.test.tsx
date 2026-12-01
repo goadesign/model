@@ -517,20 +517,76 @@ describe("zoom", () => {
 		resize(width, height);
 		expect(shown().zoom).toBeLessThan(whole);
 	});
+
+	// A view drawn again with its nodes where they were keeps how it was
+	// shown: fitted, it is fitted the same way again when the viewer
+	// changes size.
+	const both = JSON.stringify({
+		containers: {gateway: {x: 0, y: 0}, orders: {x: 0, y: 1200}, db: {x: 0, y: 2400}},
+		context: {shop: {x: 0, y: 0}, customer: {x: 0, y: 400}},
+	});
+	const audit = {
+		elements: [] as never[],
+		relationships: [{key: "audit", sourceKey: "orders", destinationKey: "db", description: "Audits"}],
+	};
+	it.each([
+		{after: "another view", away: {viewKey: "context"}},
+		{after: "a proposed relationship", away: {proposed: audit}},
+	])("fits a view shown whole again whole after $after, when the viewer changes size", async ({away}) => {
+		const resized: Array<() => void> = [];
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(callback: () => void) { resized.push(callback); }
+			observe() {}
+			disconnect() {}
+		});
+		await mount({layoutJson: both});
+		key(viewer(), "0");
+		const whole = shown();
+		await mount({layoutJson: both, ...away});
+		await mount({layoutJson: both});
+		expect(shown()).toEqual(whole);
+		// Twice as tall, the viewer shows the whole diagram larger, yet
+		// still below the zoom the viewer would pick by itself.
+		Object.defineProperty(viewer(), "clientHeight", {configurable: true, value: 2 * height});
+		act(() => resized.forEach(callback => callback()));
+		expect(shown().zoom).toBeGreaterThan(whole.zoom);
+		expect(shown().zoom).toBeLessThan(readable);
+	});
+
+	it("keeps its buttons and menu under what the page draws over the viewer", async () => {
+		await mount({layoutJson: small});
+		// The buttons and the menu are stacked within the viewer only.
+		expect(getComputedStyle(viewer()).isolation).toBe("isolate");
+	});
 });
 
 describe("the page's colors", () => {
-	// Each color of the viewer, a mark or control drawn with it, and the
-	// color the viewer uses when the page sets none.
-	const colors = [
-		{name: "--mdl-accent", drawn: "g.mdl-badge.mdl-tone-accent rect", property: "fill", initial: "rgb(37, 99, 235)"},
-		{name: "--mdl-neutral", drawn: "g.mdl-badge.mdl-tone-neutral rect", property: "fill", initial: "rgb(71, 85, 105)"},
-		{name: "--mdl-success", drawn: "g.mdl-diff-mark-added rect", property: "fill", initial: "rgb(21, 128, 61)"},
-		{name: "--mdl-warning", drawn: "g.mdl-diff-mark-changed rect", property: "fill", initial: "rgb(180, 83, 9)"},
-		{name: "--mdl-danger", drawn: "g.mdl-diff-mark-removed rect", property: "fill", initial: "rgb(185, 28, 28)"},
-		{name: "--mdl-selection", drawn: "g.node.selected .nodeBorder", property: "stroke", initial: "rgb(126, 34, 206)"},
-		{name: "--mdl-surface", drawn: ".mdl-zoom", property: "background-color", initial: "rgb(255, 255, 255)"},
-		{name: "--mdl-text", drawn: ".mdl-zoom button", property: "color", initial: "rgb(15, 23, 42)"},
+	// initial holds each color of the viewer, as the viewer draws it when
+	// the page sets none.
+	const initial: Record<string, string> = {
+		"--mdl-accent": "rgb(37, 99, 235)",
+		"--mdl-neutral": "rgb(71, 85, 105)",
+		"--mdl-success": "rgb(21, 128, 61)",
+		"--mdl-warning": "rgb(180, 83, 9)",
+		"--mdl-danger": "rgb(185, 28, 28)",
+		"--mdl-selection": "rgb(126, 34, 206)",
+		"--mdl-surface": "rgb(255, 255, 255)",
+		"--mdl-text": "rgb(15, 23, 42)",
+	};
+	// places lists marks and controls drawn with each color. The text of a
+	// badge or mark takes the surface color, which the page keeps in
+	// contrast with the tones.
+	const places = [
+		{name: "--mdl-accent", drawn: "g.mdl-badge.mdl-tone-accent rect", property: "fill"},
+		{name: "--mdl-neutral", drawn: "g.mdl-badge.mdl-tone-neutral rect", property: "fill"},
+		{name: "--mdl-success", drawn: "g.mdl-diff-mark-added rect", property: "fill"},
+		{name: "--mdl-warning", drawn: "g.mdl-diff-mark-changed rect", property: "fill"},
+		{name: "--mdl-danger", drawn: "g.mdl-diff-mark-removed rect", property: "fill"},
+		{name: "--mdl-selection", drawn: "g.node.selected .nodeBorder", property: "stroke"},
+		{name: "--mdl-surface", drawn: ".mdl-zoom", property: "background-color"},
+		{name: "--mdl-surface", drawn: "g.mdl-badge text", property: "fill"},
+		{name: "--mdl-surface", drawn: "g.mdl-diff-mark text", property: "fill"},
+		{name: "--mdl-text", drawn: ".mdl-zoom button", property: "color"},
 	];
 	const marked: Partial<ModelViewerProps> = {
 		layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
@@ -538,14 +594,26 @@ describe("the page's colors", () => {
 		diffMarks: {gateway: "added", orders: "changed", db: "removed"},
 		selectedKey: "db",
 	};
-	const drawn = () => colors.map(({drawn, property}) =>
+	const drawn = () => places.map(({drawn, property}) =>
 		getComputedStyle(container.querySelector(drawn)).getPropertyValue(property));
-	/** paint sets every color, each to its own value, on the given element. */
-	const paint = (element: HTMLElement, blue: number) => colors.map(({name}, index) => {
-		const value = `rgb(${index + 1}, 2, ${blue})`;
-		element.style.setProperty(name, value);
-		return value;
-	});
+	/**
+	 * paint sets every color, each to its own value, on the given element,
+	 * and returns the value each place is then drawn with.
+	 */
+	const paint = (element: HTMLElement, blue: number) => {
+		const names = Object.keys(initial);
+		names.forEach((name, index) => element.style.setProperty(name, `rgb(${index + 1}, 2, ${blue})`));
+		return places.map(({name}) => `rgb(${names.indexOf(name) + 1}, 2, ${blue})`);
+	};
+	/** mixed returns a color at the given opacity, as the page computes color-mix with transparent. */
+	const mixed = (value: string, percent: number) => {
+		const probe = document.createElement("div");
+		probe.style.color = `color-mix(in srgb, ${value} ${percent}%, transparent)`;
+		document.body.append(probe);
+		const result = getComputedStyle(probe).color;
+		probe.remove();
+		return result;
+	};
 
 	it("are those the page sets around the viewer or on it", async () => {
 		// The viewer is drawn inside container.
@@ -558,7 +626,21 @@ describe("the page's colors", () => {
 
 	it("are the viewer's own when the page sets none", async () => {
 		await mount(marked);
-		expect(drawn()).toEqual(colors.map(({initial}) => initial));
+		expect(drawn()).toEqual(places.map(({name}) => initial[name]));
+	});
+
+	it("draw the menu, whose entry with the keyboard shows an outline", async () => {
+		container.style.setProperty("--mdl-text", "rgb(1, 2, 3)");
+		container.style.setProperty("--mdl-accent", "rgb(4, 5, 6)");
+		await mount({...marked, contextActions: () => [{label: "Ask", onSelect: () => {}}]});
+		key(container.querySelector<HTMLElement>(".mdl-viewer"), "Enter");
+		const menu = getComputedStyle(container.querySelector(".mdl-menu"));
+		const entry = container.querySelector<HTMLButtonElement>(".mdl-menu button");
+		expect(document.activeElement).toBe(entry);
+		expect(menu.borderTopColor).toBe(mixed("rgb(1, 2, 3)", 16));
+		expect(getComputedStyle(entry).backgroundColor).toBe(mixed("rgb(4, 5, 6)", 12));
+		expect(getComputedStyle(entry).outlineStyle).toBe("solid");
+		expect(getComputedStyle(entry).outlineColor).toBe("rgb(4, 5, 6)");
 	});
 });
 

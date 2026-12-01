@@ -105,6 +105,9 @@ const color = {
 const viewerStyles = `
 .mdl-viewer {
 	position: relative;
+	/* The menu and the zoom buttons stack within the viewer, under what the
+	   page draws over it. */
+	isolation: isolate;
 	width: 100%;
 	height: 100%;
 	overflow: hidden;
@@ -116,7 +119,9 @@ const viewerStyles = `
 
 	.mdl-overlays { cursor: default; }
 	.mdl-badge rect, .mdl-diff-mark rect { stroke: ${color.surface}; stroke-width: 2; }
-	.mdl-badge text, .mdl-diff-mark text { fill: #ffffff; pointer-events: none; }
+	/* A page that darkens the surface lightens the tones: the text of a pill
+	   takes the surface color to stay in contrast with them. */
+	.mdl-badge text, .mdl-diff-mark text { fill: ${color.surface}; pointer-events: none; }
 	.mdl-tone-neutral rect { fill: ${color.neutral}; }
 	.mdl-tone-accent rect { fill: ${color.accent}; }
 	.mdl-tone-success rect { fill: ${color.success}; }
@@ -157,7 +162,7 @@ const viewerStyles = `
 		list-style: none;
 		background: ${color.surface};
 		color: ${color.text};
-		border: 1px solid rgba(15, 23, 42, 0.16);
+		border: 1px solid color-mix(in srgb, ${color.text} 16%, transparent);
 		border-radius: 8px;
 		box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
 		font: 14px/1.4 system-ui, sans-serif;
@@ -175,9 +180,9 @@ const viewerStyles = `
 		cursor: pointer;
 	}
 	.mdl-menu button:hover:not(:disabled), .mdl-menu button:focus-visible {
-		background: rgba(37, 99, 235, 0.12);
-		outline: none;
+		background: color-mix(in srgb, ${color.accent} 12%, transparent);
 	}
+	.mdl-menu button:focus-visible { outline: 2px solid ${color.accent}; outline-offset: -2px; }
 	.mdl-menu button:disabled { opacity: 0.5; cursor: default; }
 
 	.mdl-zoom {
@@ -188,7 +193,7 @@ const viewerStyles = `
 		display: flex;
 		flex-direction: column;
 		background: ${color.surface};
-		border: 1px solid color-mix(in srgb, ${color.text} 20%, transparent);
+		border: 1px solid color-mix(in srgb, ${color.text} 16%, transparent);
 		border-radius: 8px;
 		box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
 		overflow: hidden;
@@ -204,7 +209,7 @@ const viewerStyles = `
 		color: ${color.text};
 		cursor: pointer;
 	}
-	.mdl-zoom button + button { border-top: 1px solid color-mix(in srgb, ${color.text} 20%, transparent); }
+	.mdl-zoom button + button { border-top: 1px solid color-mix(in srgb, ${color.text} 16%, transparent); }
 	.mdl-zoom button:hover { background: color-mix(in srgb, ${color.accent} 12%, transparent); }
 	.mdl-zoom button:focus-visible { outline: 2px solid ${color.accent}; outline-offset: -2px; }
 	/* The icons are drawn with borders in the text color, so that they
@@ -267,6 +272,16 @@ interface Drawing {
  */
 type Fit = "readable" | "whole";
 
+/** ShownView is how the viewer showed a view when it removed its drawing. */
+interface ShownView {
+	/** placement lists the nodes of the view with their positions, as placement returns it. */
+	placement: string;
+	/** transform is the zoom and position of the drawing. */
+	transform: string;
+	/** fitted is how the drawing was last fitted, as Drawing.fitted says. */
+	fitted?: Drawing["fitted"];
+}
+
 /**
  * LayoutSource is the layout the next drawing of a view starts from: what the
  * page gave, then what the user changed since.
@@ -311,11 +326,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 
 	// selection is the key (or ID) of what is selected, whoever selected it.
 	const selection = useRef<string | null>(selectedKey ?? null);
-	// drawnNodes and transforms remember, by view key, where the nodes of the
-	// view were and how it was zoomed and positioned when this viewer last
-	// removed its drawing.
-	const drawnNodes = useRef(new Map<string, string>());
-	const transforms = useRef(new Map<string, string>());
+	// shown remembers, by view key, how this viewer showed the view when it
+	// last removed its drawing.
+	const shown = useRef(new Map<string, ShownView>());
 
 	const {layouts, error: layoutError} = useMemo(() => parseLayouts(layoutJson), [layoutJson]);
 
@@ -419,24 +432,25 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				}
 				const graph = result.drawing.graph;
 				// Drawing the same nodes at the same places again keeps the
-				// user's zoom. A view drawn for the first time, or that
-				// gained, lost or moved nodes, is shown whole when it is
-				// readable whole, and from its start otherwise.
-				const transform = drawnNodes.current.get(viewKey) === placement(graph)
-					? transforms.current.get(viewKey)
-					: undefined;
-				if (transform) {
-					graph.svg.querySelector("g.zoom")?.setAttribute("transform", transform);
-					graph.resize();
-				} else {
+				// zoom and position the user gave the view, or fits it again
+				// the way it was fitted when the user had not changed them.
+				// A view drawn for the first time, or that gained, lost or
+				// moved nodes, is shown whole when it is readable whole, and
+				// from its start otherwise.
+				const before = shown.current.get(viewKey);
+				if (before?.placement !== placement(graph)) {
 					fit(result.drawing, "readable");
+				} else if (before.fitted?.transform === before.transform) {
+					fit(result.drawing, before.fitted.fit);
+				} else {
+					graph.svg.querySelector("g.zoom")?.setAttribute("transform", before.transform);
+					graph.resize();
 				}
 				drawing.current = result.drawing;
 				dispose = () => {
-					const current = transformOf(graph);
-					if (current) {
-						transforms.current.set(viewKey, current);
-						drawnNodes.current.set(viewKey, placement(graph));
+					const transform = transformOf(graph);
+					if (transform) {
+						shown.current.set(viewKey, {placement: placement(graph), transform, fitted: result.drawing.fitted});
 					}
 					result.dispose();
 				};

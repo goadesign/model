@@ -271,7 +271,9 @@ Colors come from CSS custom properties (`--mdl-accent`, `--mdl-success`,
 `--mdl-surface`, `--mdl-text`) that a page may set on or above the viewer,
 for example on the element that holds it to give it a dark theme. The
 viewer never sets them itself; each one the page leaves unset takes the
-viewer's own light color.
+viewer's own light color. Badges and difference marks write their label in
+the surface color on their tone, so a page that darkens the surface picks
+light tones.
 
 Build the viewer with `pnpm run build:viewer`; `make build-ui` builds it with
 the editor. The output in `dist-viewer/` is committed, like `dist/`, because
