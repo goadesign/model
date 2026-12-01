@@ -23,7 +23,8 @@ vi.mock("../graph-view/svg-text", () => ({
 // The viewer imports the styles of a drawn diagram as text.
 vi.mock("../graph-view/graph.css?inline", () => ({default: ""}));
 // The automatic layout measures what the browser drew, which the simulated
-// page cannot do: here it puts the nodes in a row, 400 apart.
+// page cannot do: here it puts the nodes in a row, 400 apart, and the
+// bounds a saved layout is exported with are fixed.
 vi.mock("../graph-view/layout", () => ({
 	autoLayout: async (graph: {nodes(): {id: string}[]}) => ({
 		validated: {},
@@ -31,7 +32,7 @@ vi.mock("../graph-view/layout", () => ({
 		groups: [] as unknown[],
 		edges: [] as unknown[],
 	}),
-	validateCurrentLayout: () => ({}),
+	validateCurrentLayout: () => ({bounds: {x: 0, y: 0, width: 1000, height: 1000}}),
 }));
 
 let container: HTMLDivElement;
@@ -340,6 +341,184 @@ describe("the size of the viewer", () => {
 	});
 });
 
+describe("zoom", () => {
+	// The viewer is 960 by 690 pixels, the size in which reviewers could not
+	// read a tall diagram shown whole.
+	const width = 960;
+	const height = 690;
+	/** readable is READABLE_ZOOM, the smallest zoom the viewer picks by itself. */
+	const readable = 0.6;
+	// Three containers 1200 apart: shown whole, the view would be tiny.
+	const tall = layout("containers", {gateway: [0, 0], orders: [0, 1200], db: [0, 2400]});
+	const wide = layout("containers", {gateway: [0, 0], orders: [2000, 0], db: [4000, 0]});
+	// A view readable whole.
+	const small = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
+	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
+	const button = (name: string) => container.querySelector<HTMLButtonElement>(`.mdl-zoom button[aria-label="${name}"]`);
+	const transform = () => container.querySelector("g.zoom").getAttribute("transform");
+
+	beforeEach(() => {
+		// The simulated page has no layout: the viewer gets its size here.
+		for (const [name, value] of [["clientWidth", width], ["clientHeight", height]] as const) {
+			Object.defineProperty(HTMLElement.prototype, name, {
+				configurable: true,
+				get(this: HTMLElement) { return this.classList.contains("mdl-viewer") ? value : 0; },
+			});
+		}
+	});
+
+	afterEach(() => {
+		Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+		Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+		vi.unstubAllGlobals();
+	});
+
+	it.each([
+		{shape: "tall", saved: tall, along: "y", across: "x"},
+		{shape: "wide", saved: wide, along: "x", across: "y"},
+	] as const)("first shows a view too $shape to read whole at a readable zoom, from its start", async ({saved, along, across}) => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: saved}, ref);
+		const first = shown();
+		act(() => ref.current.fit());
+		const whole = shown();
+		expect(whole.zoom).toBeLessThan(readable);
+		expect(first.zoom).toBe(readable);
+		// Shown whole, the view fills its length from the padding to the
+		// padding: the drawing point shown 40 pixels from the top (left) is
+		// where the view starts. Shown readable it starts there too, and it
+		// stays centered across.
+		const middle = (across === "x" ? width : height) / 2;
+		expect(drawingAt(first, along, 40)).toBeCloseTo(drawingAt(whole, along, 40));
+		expect(drawingAt(first, across, middle)).toBeCloseTo(drawingAt(whole, across, middle));
+	});
+
+	it("shows a view laid out again as when it is first drawn", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: small}, ref);
+		// The automatic layout puts the containers in a row, too wide to
+		// read whole in a viewer this narrow.
+		Object.defineProperty(viewer(), "clientWidth", {configurable: true, value: 400});
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(shown().zoom).toBe(readable);
+	});
+
+	it("first shows a view readable whole exactly as the whole diagram", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: small}, ref);
+		const first = transform();
+		expect(shown().zoom).toBeGreaterThan(readable);
+		act(() => ref.current.fit());
+		expect(transform()).toBe(first);
+	});
+
+	it("shows the whole diagram, however small, with 0, the button and the ref", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: tall}, ref);
+		click(button("Show the whole diagram"));
+		const whole = transform();
+		const {left, top, zoom} = shown();
+		expect(zoom).toBeLessThan(readable);
+		for (const id of ["gw2", "or2", "db"]) {
+			const [x, y] = position(id);
+			expect(left + zoom * x, id).toBeGreaterThan(0);
+			expect(left + zoom * x, id).toBeLessThan(width);
+			expect(top + zoom * y, id).toBeGreaterThan(0);
+			expect(top + zoom * y, id).toBeLessThan(height);
+		}
+		key(viewer(), "+");
+		key(viewer(), "0");
+		expect(transform()).toBe(whole);
+		key(viewer(), "+");
+		act(() => ref.current.fit());
+		expect(transform()).toBe(whole);
+	});
+
+	it("zooms with the buttons by the step and within the bounds of the keys, keeping the selection", async () => {
+		const onSelect = vi.fn();
+		await mount({layoutJson: small, onSelect, contextActions: () => [{label: "Ask", onSelect: () => {}}]});
+		key(viewer(), "ArrowRight");
+		expect(onSelect).toHaveBeenLastCalledWith("gateway");
+		const start = shown().zoom;
+		click(button("Zoom in"));
+		expect(shown().zoom / start).toBeCloseTo(1.2);
+		key(viewer(), "+");
+		expect(shown().zoom / start).toBeCloseTo(1.2 * 1.2);
+		click(button("Zoom out"));
+		key(viewer(), "-");
+		expect(shown().zoom).toBeCloseTo(start);
+		for (let press = 0; press < 30; press++) {
+			click(button("Zoom in"));
+		}
+		expect(shown().zoom).toBe(5);
+		for (let press = 0; press < 30; press++) {
+			click(button("Zoom out"));
+		}
+		expect(shown().zoom).toBe(0.1);
+		// The buttons are not the background: pressing them selects nothing.
+		expect(onSelect).toHaveBeenCalledTimes(1);
+
+		// The keyboard reaches the buttons. On one, Enter presses it rather
+		// than opening the menu of the selection, and the viewer's own keys
+		// keep working.
+		const zoomIn = button("Zoom in");
+		expect(zoomIn.tabIndex).toBe(0);
+		expect(zoomIn.title).toBe("Zoom in");
+		expect(key(zoomIn, "Enter").defaultPrevented).toBe(false);
+		expect(container.querySelector(".mdl-menu")).toBeNull();
+		expect(key(zoomIn, "+").defaultPrevented).toBe(true);
+		expect(key(zoomIn, "ArrowRight").defaultPrevented).toBe(true);
+		expect(onSelect).toHaveBeenLastCalledWith("orders");
+	});
+
+	it("keeps its buttons out of the exported diagram and shows them only with something to zoom", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: small}, ref);
+		const names = () => [...container.querySelectorAll(".mdl-zoom button")].map(b => b.getAttribute("aria-label"));
+		expect(names()).toEqual(["Zoom in", "Zoom out", "Show the whole diagram"]);
+		let svg = "";
+		act(() => { svg = ref.current.exportSVG(); });
+		expect(svg).toContain("Order Service");
+		expect(svg).not.toContain("mdl-zoom");
+		expect(svg).not.toContain("Zoom in");
+		expect(svg).not.toContain("whole diagram");
+
+		const empty = model();
+		empty.views.containerViews[0].elements = [];
+		empty.views.containerViews[0].relationships = [];
+		await mount({modelJson: JSON.stringify(empty), layoutJson: small});
+		expect(container.querySelector("[role=alert]")).toBeNull();
+		expect(names()).toEqual([]);
+		await mount({layoutJson: small});
+		expect(names()).toHaveLength(3);
+		await mount({viewKey: "missing"});
+		expect(names()).toEqual([]);
+	});
+
+	it("fits a view the user asked to see whole again whole when the viewer changes size", async () => {
+		const resized: Array<() => void> = [];
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(callback: () => void) { resized.push(callback); }
+			observe() {}
+			disconnect() {}
+		});
+		await mount({layoutJson: tall});
+		const resize = (w: number, h: number) => {
+			Object.defineProperty(viewer(), "clientWidth", {configurable: true, value: w});
+			Object.defineProperty(viewer(), "clientHeight", {configurable: true, value: h});
+			act(() => resized.forEach(callback => callback()));
+		};
+		// Untouched, the view stays readable.
+		resize(width, 2 * height);
+		expect(shown().zoom).toBe(readable);
+		key(viewer(), "0");
+		const whole = shown().zoom;
+		expect(whole).toBeLessThan(readable);
+		resize(width, height);
+		expect(shown().zoom).toBeLessThan(whole);
+	});
+});
+
 describe("moving nodes with the pointer", () => {
 	const saved = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
 	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
@@ -533,6 +712,28 @@ function drawingNumber(): number {
 function position(id: string): number[] {
 	const [, x, y] = /translate\(([-\d.]+),\s*([-\d.]+)\)/.exec(node(id).getAttribute("transform"));
 	return [Number(x), Number(y)];
+}
+
+/**
+ * Shown is how the drawing is zoomed and positioned: the point (x, y) of the
+ * drawing is shown at (left + zoom * x, top + zoom * y) in the viewer.
+ */
+interface Shown {
+	left: number;
+	top: number;
+	zoom: number;
+}
+
+/** shown returns how the drawing on screen is zoomed and positioned. */
+function shown(): Shown {
+	const transform = container.querySelector("g.zoom").getAttribute("transform");
+	const [, left, top, zoom] = /translate\(([^,]+),([^)]+)\)\s*scale\(([^)]+)\)/.exec(transform);
+	return {left: Number(left), top: Number(top), zoom: Number(zoom)};
+}
+
+/** drawingAt returns the coordinate, on the given axis, of the drawing point shown at screen. */
+function drawingAt(view: Shown, axis: "x" | "y", screen: number): number {
+	return (screen - (axis === "x" ? view.left : view.top)) / view.zoom;
 }
 
 function click(target: Element): void {

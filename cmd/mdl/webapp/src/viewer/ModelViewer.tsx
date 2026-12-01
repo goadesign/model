@@ -59,6 +59,20 @@ const edgeGap = 90;
 /** zoomStep is the factor one press of + or - zooms by. */
 const zoomStep = 1.2;
 
+/** minZoom and maxZoom bound the zoom of + and -, as in the editor. */
+const minZoom = 0.1;
+const maxZoom = 5;
+
+/**
+ * READABLE_ZOOM is the smallest zoom the viewer shows a view at by itself.
+ * Element titles (22 units) then draw at about 13 pixels and relationship
+ * labels (18 units) at about 11 pixels: small, but readable without
+ * zooming. A view too large to show whole at this zoom is shown from its
+ * top or left edge; the user pans, zooms out or asks for the whole diagram
+ * to see the rest.
+ */
+const READABLE_ZOOM = 0.6;
+
 /** proposedPrefix starts the ID of every proposed node and edge added to a graph. */
 const proposedPrefix = "proposed:";
 
@@ -155,6 +169,52 @@ const viewerStyles = `
 		outline: none;
 	}
 	.mdl-menu button:disabled { opacity: 0.5; cursor: default; }
+
+	.mdl-zoom {
+		position: absolute;
+		right: 12px;
+		bottom: 12px;
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		background: var(--mdl-surface);
+		border: 1px solid color-mix(in srgb, var(--mdl-text) 20%, transparent);
+		border-radius: 8px;
+		box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+		overflow: hidden;
+	}
+	.mdl-zoom button {
+		position: relative;
+		width: 32px;
+		height: 32px;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--mdl-text);
+		cursor: pointer;
+	}
+	.mdl-zoom button + button { border-top: 1px solid color-mix(in srgb, var(--mdl-text) 20%, transparent); }
+	.mdl-zoom button:hover { background: color-mix(in srgb, var(--mdl-accent) 12%, transparent); }
+	.mdl-zoom button:focus-visible { outline: 2px solid var(--mdl-accent); outline-offset: -2px; }
+	/* The icons are drawn with borders in the text color, so that they
+	   follow the page's colors and forced colors without loading anything. */
+	.mdl-zoom button::before, .mdl-zoom button::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		margin: auto;
+		box-sizing: border-box;
+	}
+	.mdl-zoom-in::before, .mdl-zoom-out::before { width: 12px; height: 2px; border-top: 2px solid; }
+	.mdl-zoom-in::after { width: 2px; height: 12px; border-left: 2px solid; }
+	/* Four corners: a square without the middle of its sides. */
+	.mdl-zoom-whole::before {
+		width: 14px;
+		height: 14px;
+		border: 2px solid;
+		clip-path: path(evenodd, "M0 0H14V14H0Z M5 0H9V14H5Z M0 5H14V9H0Z");
+	}
 }
 `;
 
@@ -181,12 +241,21 @@ interface Drawing {
 	/** saved is the last layout reported to the page, as JSON. */
 	saved: string;
 	/**
-	 * fitted is the zoom and position the drawing had when it was last made
-	 * to show whole. While it still has them the user has not zoomed or
-	 * moved it, and it is shown whole again when the viewer changes size.
+	 * fitted is how the drawing was last fitted to the viewer and the zoom
+	 * and position that gave it. While it still has them the user has not
+	 * zoomed or moved it, and it is fitted the same way again when the
+	 * viewer changes size.
 	 */
-	fitted?: string;
+	fitted?: {fit: Fit; transform: string | undefined};
 }
+
+/**
+ * Fit is a way of fitting a drawing to the viewer. "readable", the way the
+ * viewer fits a view by itself, shows the whole drawing unless that takes a
+ * zoom below READABLE_ZOOM; "whole", the way the user and the page ask for,
+ * shows the whole drawing however small.
+ */
+type Fit = "readable" | "whole";
 
 /**
  * LayoutSource is the layout the next drawing of a view starts from: what the
@@ -222,6 +291,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	const [menu, setMenu] = useState<OpenMenu | null>(null);
 	// version counts drawings so that overlays are applied again to a new one.
 	const [version, setVersion] = useState(0);
+	// zoomable tells whether a drawing with something in it is shown: the
+	// zoom controls are shown with it.
+	const [zoomable, setZoomable] = useState(false);
 
 	// The listeners below outlive renders; they read the latest props here.
 	const latest = useRef(props);
@@ -324,6 +396,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		if (layoutError) {
 			container.querySelector("svg")?.remove();
 			setError(layoutError);
+			setZoomable(false);
 			return;
 		}
 		let cancelled = false;
@@ -336,8 +409,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				}
 				const graph = result.drawing.graph;
 				// Drawing the same nodes at the same places again keeps the
-				// user's zoom. A view that gained, lost or moved nodes is
-				// shown whole so that all of them are visible.
+				// user's zoom. A view drawn for the first time, or that
+				// gained, lost or moved nodes, is shown whole when it is
+				// readable whole, and from its start otherwise.
 				const transform = drawnNodes.current.get(viewKey) === placement(graph)
 					? transforms.current.get(viewKey)
 					: undefined;
@@ -345,7 +419,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					graph.svg.querySelector("g.zoom")?.setAttribute("transform", transform);
 					graph.resize();
 				} else {
-					fit(result.drawing);
+					fit(result.drawing, "readable");
 				}
 				drawing.current = result.drawing;
 				dispose = () => {
@@ -357,6 +431,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					result.dispose();
 				};
 				setError(null);
+				setZoomable(graph.nodes().length > 0);
 				setVersion(count => count + 1);
 			},
 			(failure: unknown) => {
@@ -364,6 +439,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					drawing.current = null;
 					container.querySelector("svg")?.remove();
 					setError(failure instanceof Error ? failure.message : String(failure));
+					setZoomable(false);
 				}
 			},
 		);
@@ -411,10 +487,10 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			if (current && next.width > 0 && next.height > 0) {
 				// A drawing made while the viewer had no size could not be
 				// fitted, and one the user has not zoomed or moved since it
-				// was fitted should fill the new size: fit it. Otherwise
-				// keep the user's zoom and position.
-				if (size.width === 0 || size.height === 0 || transformOf(current.graph) === current.fitted) {
-					fit(current);
+				// was fitted should fill the new size: fit it the way it
+				// was. Otherwise keep the user's zoom and position.
+				if (size.width === 0 || size.height === 0 || transformOf(current.graph) === current.fitted?.transform) {
+					fit(current, current.fitted?.fit ?? "readable");
 				} else {
 					current.graph.resize();
 				}
@@ -446,7 +522,8 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			}
 		};
 		const onClick = (event: MouseEvent) => {
-			if (event.target instanceof Element && event.target.closest(".mdl-menu")) {
+			// The menu and the zoom controls act on their own clicks.
+			if (event.target instanceof Element && event.target.closest(".mdl-menu, .mdl-zoom")) {
 				return;
 			}
 			setMenu(null);
@@ -475,6 +552,11 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				return;
 			}
 			if (event.ctrlKey || event.metaKey || event.altKey) {
+				return;
+			}
+			// A zoom control with the keyboard on it is pressed with Enter
+			// or Space; the other keys keep working there.
+			if (from?.closest(".mdl-zoom") && (event.key === "Enter" || event.key === " ")) {
 				return;
 			}
 			switch (event.key) {
@@ -526,13 +608,13 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					break;
 				case "+":
 				case "=":
-					setZoomCentered(current.graph, Math.min(5, getZoom(current.graph) * zoomStep));
+					zoomBy(current, zoomStep);
 					break;
 				case "-":
-					setZoomCentered(current.graph, Math.max(0.1, getZoom(current.graph) / zoomStep));
+					zoomBy(current, 1 / zoomStep);
 					break;
 				case "0":
-					fit(current);
+					fit(current, "whole");
 					break;
 				default:
 					return;
@@ -639,14 +721,14 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			// The automatic layout routed every relationship: none follows
 			// a bend of the viewer any more.
 			current.bent.clear();
-			// The automatic layout shows the result whole.
-			current.fitted = transformOf(current.graph);
+			// Every node moved: the view is shown as when first drawn.
+			fit(current, "readable");
 			positionOverlays(current.graph);
 			reportLayout();
 		},
 		fit() {
 			if (drawing.current) {
-				fit(drawing.current);
+				fit(drawing.current, "whole");
 			}
 		},
 	}), [reportLayout]);
@@ -654,6 +736,20 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	return (
 		<div className="mdl-viewer" ref={host} tabIndex={0} role="group" aria-label={`Diagram ${viewKey}`}>
 			{error && <p className="mdl-error" role="alert">{error}</p>}
+			{zoomable && (
+				<ZoomControls
+					onZoom={factor => {
+						if (drawing.current) {
+							zoomBy(drawing.current, factor);
+						}
+					}}
+					onShowWhole={() => {
+						if (drawing.current) {
+							fit(drawing.current, "whole");
+						}
+					}}
+				/>
+			)}
 			{menu && (
 				<Menu
 					menu={menu}
@@ -752,6 +848,44 @@ function Menu({menu, host, onClose}: {
 				</li>
 			))}
 		</ul>
+	);
+}
+
+/**
+ * ZoomControls are the buttons at the bottom right of the viewer that zoom
+ * in, zoom out and show the whole diagram, as +, - and 0 do. They are part of
+ * the viewer, not of the diagram: the exported SVG and the layout do not
+ * have them. The keyboard reaches them with Tab; the viewer's keys keep
+ * working while it is on them.
+ */
+function ZoomControls({onZoom, onShowWhole}: {
+	onZoom: (factor: number) => void;
+	onShowWhole: () => void;
+}) {
+	return (
+		<div className="mdl-zoom" role="group" aria-label="Zoom">
+			<button
+				type="button"
+				className="mdl-zoom-in"
+				aria-label="Zoom in"
+				title="Zoom in"
+				onClick={() => onZoom(zoomStep)}
+			/>
+			<button
+				type="button"
+				className="mdl-zoom-out"
+				aria-label="Zoom out"
+				title="Zoom out"
+				onClick={() => onZoom(1 / zoomStep)}
+			/>
+			<button
+				type="button"
+				className="mdl-zoom-whole"
+				aria-label="Show the whole diagram"
+				title="Show the whole diagram"
+				onClick={onShowWhole}
+			/>
+		</div>
 	);
 }
 
@@ -1000,10 +1134,19 @@ function transformOf(graph: GraphData): string | undefined {
 	return graph.svg.querySelector("g.zoom")?.getAttribute("transform") ?? undefined;
 }
 
-/** fit shows the drawing whole and remembers the zoom and position that does. */
-function fit(drawing: Drawing): void {
-	drawing.graph.fitToView();
-	drawing.fitted = transformOf(drawing.graph);
+/** fit fits the drawing to the viewer the given way and remembers it. */
+function fit(drawing: Drawing, how: Fit): void {
+	drawing.graph.fitToView(how === "readable" ? READABLE_ZOOM : undefined);
+	drawing.fitted = {fit: how, transform: transformOf(drawing.graph)};
+}
+
+/**
+ * zoomBy zooms the drawing by factor around the center of the viewer,
+ * between minZoom and maxZoom.
+ */
+function zoomBy(drawing: Drawing, factor: number): void {
+	const graph = drawing.graph;
+	setZoomCentered(graph, Math.min(maxZoom, Math.max(minZoom, getZoom(graph) * factor)));
 }
 
 /**

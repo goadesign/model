@@ -973,7 +973,6 @@ export class GraphData {
 		this.updateEdgesSel()
 	}
 
-	// Fit the entire graph to the current viewport
 	/**
 	 * resize adapts the drawing to the current size of the element that
 	 * contains it, keeping the zoom and position. Pages call it when that
@@ -983,7 +982,17 @@ export class GraphData {
 		updatePanning(this)
 	}
 
-	fitToView() {
+	/**
+	 * fitToView zooms and pans so that the whole drawing shows in the element
+	 * that contains the svg, centered with 40 pixels of padding, at a zoom
+	 * no larger than 2 and no smaller than minZoom. A drawing that does not
+	 * fit at minZoom is shown at minZoom: centered on an axis where it fits,
+	 * and with its top or left edge at the padding on an axis where it does
+	 * not, so that it reads from its start. The editor keeps the default;
+	 * the embeddable viewer passes the smallest zoom at which a diagram is
+	 * still readable when it fits a view by itself.
+	 */
+	fitToView(minZoom = 0.1) {
 		const contentBounds = this.calculateContentBounds()
 		
 		// Handle edge case where there's no content
@@ -1004,7 +1013,7 @@ export class GraphData {
 		const optimalZoom = Math.min(zoomX, zoomY)
 		
 		// Clamp zoom between reasonable bounds
-		const finalZoom = Math.max(Math.min(optimalZoom, 2), 0.1)
+		const finalZoom = Math.max(Math.min(optimalZoom, 2), minZoom)
 		
 		// Calculate content center in drawing coordinates
 		const contentCenterX = contentBounds.x + contentBounds.width / 2
@@ -1015,9 +1024,19 @@ export class GraphData {
 		const viewportCenterY = viewportHeight / 2
 		
 		// Calculate translation needed to center content in viewport
-		// With translate(x,y) scale(zoom), translation is in screen coordinates
-		const translateX = viewportCenterX - (contentCenterX * finalZoom)
-		const translateY = viewportCenterY - (contentCenterY * finalZoom)
+		// With translate(x,y) scale(zoom), translation is in screen coordinates.
+		// Centering puts the left (top) edge of the content at the padding or
+		// beyond when the content fits on that axis, and before it when it
+		// does not: the larger of the two translations centers what fits and
+		// aligns the rest to its left (top) edge.
+		const translateX = Math.max(
+			viewportCenterX - (contentCenterX * finalZoom),
+			padding - contentBounds.x * finalZoom,
+		)
+		const translateY = Math.max(
+			viewportCenterY - (contentCenterY * finalZoom),
+			padding - contentBounds.y * finalZoom,
+		)
 		
 		// Apply zoom and translation transform
 		const zoomGroup = this.svg.querySelector('g.zoom') as SVGGElement

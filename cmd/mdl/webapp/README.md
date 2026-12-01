@@ -226,13 +226,23 @@ keyboard is on it, and leaves every key it has no use for to the page.
 - **Menu.** `contextActions` returns the entries of the menu opened with the
   secondary button on an element or relationship, or with Enter, the Menu
   key or Shift+F10 on the selection.
+- **Zoom.** A view is shown whole when it is first drawn, when it gains,
+  loses or moves nodes and when its layout is reset, unless that takes a
+  zoom below 60%, where element titles and relationship labels become too
+  small to read. Such a view is shown at 60%, from its top or left edge
+  where it does not fit, and the user pans or zooms to see the rest. Until
+  the user zooms or pans, a change of the viewer's size fits the view again
+  the same way. Three buttons at the bottom right of the viewer zoom in,
+  zoom out and show the whole diagram however small. They are drawn when
+  the view has something to show, and are part of neither the exported SVG
+  nor the layout.
 - **Keyboard.** The arrow keys move the selection from one element or
   relationship to the next, Escape clears it, and `+`, `-` and `0` zoom in,
-  zoom out and show the whole diagram.
+  zoom out and show the whole diagram, like the buttons, which Tab reaches.
 - **Ref.** `exportSVG()` returns the diagram as an SVG document (and fails,
   like saving in the editor, when the layout breaks the rules a saved diagram
   must follow), `resetLayout()` lays the view out again, and `fit()` shows
-  the whole diagram.
+  the whole diagram, however small.
 
 What the viewer needs from the page:
 

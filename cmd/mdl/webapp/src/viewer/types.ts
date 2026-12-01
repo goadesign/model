@@ -89,10 +89,23 @@ export interface MenuAction {
  * an element. The only thing it loads from outside the page is the icons
  * of element styles, which the icons prop turns off.
  *
- * With the keyboard on the viewer, the arrow keys move the selection from
- * one element or relationship to the next, Enter, the Menu key or Shift+F10
- * open the menu of the selection, Escape clears it, and +, - and 0 zoom in,
- * zoom out and show the whole diagram.
+ * The viewer shows a view whole when it first draws it, when the view
+ * gains, loses or moves nodes and when its layout is reset, unless that
+ * takes a zoom below 60%, where element titles and relationship labels are
+ * too small to read. Such a view is shown at 60%, centered on an axis where
+ * it fits and from its top or left edge on an axis where it does not, and
+ * the user pans or zooms to see the rest. While the user has not zoomed or
+ * moved it, a view is fitted again the same way when the viewer changes
+ * size.
+ *
+ * Three buttons at the bottom right of the viewer zoom in, zoom out and
+ * show the whole diagram however small; they are shown when the view has
+ * something to draw and are not part of the diagram. With the keyboard on
+ * the viewer or on one of its buttons, the arrow keys move the selection
+ * from one element or relationship to the next, Enter, the Menu key or
+ * Shift+F10 open the menu of the selection (Enter presses a button that has
+ * the keyboard), Escape clears it, and +, - and 0 zoom in, zoom out and
+ * show the whole diagram like the buttons.
  */
 export interface ModelViewerProps {
 	/** modelJson is the JSON model produced by the mdl tool or by RunDSL. */
@@ -145,6 +158,10 @@ export interface ModelViewerHandle {
 	exportSVG(): string;
 	/** resetLayout discards the saved positions of the view and lays it out automatically. */
 	resetLayout(): Promise<void>;
-	/** fit zooms and pans so that the whole diagram is visible. */
+	/**
+	 * fit zooms and pans so that the whole diagram is visible, however small
+	 * that makes it, like the 0 key and the button that shows the whole
+	 * diagram.
+	 */
 	fit(): void;
 }
