@@ -519,6 +519,49 @@ describe("zoom", () => {
 	});
 });
 
+describe("the page's colors", () => {
+	// Each color of the viewer, a mark or control drawn with it, and the
+	// color the viewer uses when the page sets none.
+	const colors = [
+		{name: "--mdl-accent", drawn: "g.mdl-badge.mdl-tone-accent rect", property: "fill", initial: "rgb(37, 99, 235)"},
+		{name: "--mdl-neutral", drawn: "g.mdl-badge.mdl-tone-neutral rect", property: "fill", initial: "rgb(71, 85, 105)"},
+		{name: "--mdl-success", drawn: "g.mdl-diff-mark-added rect", property: "fill", initial: "rgb(21, 128, 61)"},
+		{name: "--mdl-warning", drawn: "g.mdl-diff-mark-changed rect", property: "fill", initial: "rgb(180, 83, 9)"},
+		{name: "--mdl-danger", drawn: "g.mdl-diff-mark-removed rect", property: "fill", initial: "rgb(185, 28, 28)"},
+		{name: "--mdl-selection", drawn: "g.node.selected .nodeBorder", property: "stroke", initial: "rgb(126, 34, 206)"},
+		{name: "--mdl-surface", drawn: ".mdl-zoom", property: "background-color", initial: "rgb(255, 255, 255)"},
+		{name: "--mdl-text", drawn: ".mdl-zoom button", property: "color", initial: "rgb(15, 23, 42)"},
+	];
+	const marked: Partial<ModelViewerProps> = {
+		layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+		badges: {gateway: {label: "Owned", tone: "accent"}, orders: {label: "Shared", tone: "neutral"}},
+		diffMarks: {gateway: "added", orders: "changed", db: "removed"},
+		selectedKey: "db",
+	};
+	const drawn = () => colors.map(({drawn, property}) =>
+		getComputedStyle(container.querySelector(drawn)).getPropertyValue(property));
+	/** paint sets every color, each to its own value, on the given element. */
+	const paint = (element: HTMLElement, blue: number) => colors.map(({name}, index) => {
+		const value = `rgb(${index + 1}, 2, ${blue})`;
+		element.style.setProperty(name, value);
+		return value;
+	});
+
+	it("are those the page sets around the viewer or on it", async () => {
+		// The viewer is drawn inside container.
+		const around = paint(container, 3);
+		await mount(marked);
+		expect(drawn()).toEqual(around);
+		const on = paint(container.querySelector<HTMLElement>(".mdl-viewer"), 4);
+		expect(drawn()).toEqual(on);
+	});
+
+	it("are the viewer's own when the page sets none", async () => {
+		await mount(marked);
+		expect(drawn()).toEqual(colors.map(({initial}) => initial));
+	});
+});
+
 describe("moving nodes with the pointer", () => {
 	const saved = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
 	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");

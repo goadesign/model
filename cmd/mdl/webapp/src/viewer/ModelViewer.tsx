@@ -79,21 +79,31 @@ const proposedPrefix = "proposed:";
 const styleElementID = "mdl-viewer-styles";
 
 /**
+ * color holds the colors of the viewer's marks and controls. Each reads the
+ * custom property a page may set on the viewer or on an element around it,
+ * and falls back to the viewer's own color when the page sets none. The
+ * viewer never sets these properties: a value it set on its root element
+ * would hide the one the page sets around it.
+ */
+const color = {
+	accent: "var(--mdl-accent, #2563eb)",
+	success: "var(--mdl-success, #15803d)",
+	warning: "var(--mdl-warning, #b45309)",
+	neutral: "var(--mdl-neutral, #475569)",
+	danger: "var(--mdl-danger, #b91c1c)",
+	selection: "var(--mdl-selection, #7e22ce)",
+	surface: "var(--mdl-surface, #ffffff)",
+	text: "var(--mdl-text, #0f172a)",
+};
+
+/**
  * viewerStyles holds the rules of the viewer. They all sit under the viewer's
  * root element so that they never style the page around it. Colors come from
- * custom properties a page may set on that element or above it. Selection
- * comes last so that it shows on marked and emphasized elements too.
+ * color. Selection comes last so that it shows on marked and emphasized
+ * elements too.
  */
 const viewerStyles = `
 .mdl-viewer {
-	--mdl-accent: #2563eb;
-	--mdl-success: #15803d;
-	--mdl-warning: #b45309;
-	--mdl-neutral: #475569;
-	--mdl-danger: #b91c1c;
-	--mdl-selection: #7e22ce;
-	--mdl-surface: #ffffff;
-	--mdl-text: #0f172a;
 	position: relative;
 	width: 100%;
 	height: 100%;
@@ -101,42 +111,42 @@ const viewerStyles = `
 
 	${graphStyles}
 
-	&:focus-visible { outline: 2px solid var(--mdl-accent); outline-offset: -2px; }
+	&:focus-visible { outline: 2px solid ${color.accent}; outline-offset: -2px; }
 	& > svg { position: absolute; inset: 0; user-select: none; }
 
 	.mdl-overlays { cursor: default; }
-	.mdl-badge rect, .mdl-diff-mark rect { stroke: var(--mdl-surface); stroke-width: 2; }
+	.mdl-badge rect, .mdl-diff-mark rect { stroke: ${color.surface}; stroke-width: 2; }
 	.mdl-badge text, .mdl-diff-mark text { fill: #ffffff; pointer-events: none; }
-	.mdl-tone-neutral rect { fill: var(--mdl-neutral); }
-	.mdl-tone-accent rect { fill: var(--mdl-accent); }
-	.mdl-tone-success rect { fill: var(--mdl-success); }
-	.mdl-tone-warning rect { fill: var(--mdl-warning); }
-	.mdl-tone-danger rect { fill: var(--mdl-danger); }
-	.mdl-diff-mark-added rect { fill: var(--mdl-success); }
-	.mdl-diff-mark-changed rect { fill: var(--mdl-warning); }
-	.mdl-diff-mark-removed rect { fill: var(--mdl-danger); }
+	.mdl-tone-neutral rect { fill: ${color.neutral}; }
+	.mdl-tone-accent rect { fill: ${color.accent}; }
+	.mdl-tone-success rect { fill: ${color.success}; }
+	.mdl-tone-warning rect { fill: ${color.warning}; }
+	.mdl-tone-danger rect { fill: ${color.danger}; }
+	.mdl-diff-mark-added rect { fill: ${color.success}; }
+	.mdl-diff-mark-changed rect { fill: ${color.warning}; }
+	.mdl-diff-mark-removed rect { fill: ${color.danger}; }
 
-	.node.mdl-diff-added .nodeBorder { stroke: var(--mdl-success); stroke-width: 4; }
-	.node.mdl-diff-changed .nodeBorder { stroke: var(--mdl-warning); stroke-width: 4; stroke-dasharray: 12 4; }
-	.node.mdl-diff-removed .nodeBorder { stroke: var(--mdl-danger); stroke-width: 4; stroke-dasharray: 3 5; }
+	.node.mdl-diff-added .nodeBorder { stroke: ${color.success}; stroke-width: 4; }
+	.node.mdl-diff-changed .nodeBorder { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
+	.node.mdl-diff-removed .nodeBorder { stroke: ${color.danger}; stroke-width: 4; stroke-dasharray: 3 5; }
 	.node.mdl-diff-removed { opacity: 0.6; }
-	.edge.mdl-diff-added path.edge { stroke: var(--mdl-success); stroke-width: 4; }
-	.edge.mdl-diff-changed path.edge { stroke: var(--mdl-warning); stroke-width: 4; stroke-dasharray: 12 4; }
-	.edge.mdl-diff-removed path.edge { stroke: var(--mdl-danger); stroke-width: 3; stroke-dasharray: 3 5; }
+	.edge.mdl-diff-added path.edge { stroke: ${color.success}; stroke-width: 4; }
+	.edge.mdl-diff-changed path.edge { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
+	.edge.mdl-diff-removed path.edge { stroke: ${color.danger}; stroke-width: 3; stroke-dasharray: 3 5; }
 
-	.node.mdl-highlighted .nodeBorder { stroke: var(--mdl-accent); stroke-width: 6; }
-	.edge.mdl-highlighted path.edge { stroke: var(--mdl-accent); stroke-width: 5; }
+	.node.mdl-highlighted .nodeBorder { stroke: ${color.accent}; stroke-width: 6; }
+	.edge.mdl-highlighted path.edge { stroke: ${color.accent}; stroke-width: 5; }
 
 	.node.mdl-proposed { opacity: 0.6; }
 	.node.mdl-proposed .nodeBorder { stroke-dasharray: 10 6; }
 	.edge.mdl-proposed { opacity: 0.6; }
 	.edge.mdl-proposed path.edge { stroke-dasharray: 10 6; }
 
-	.node.selected .nodeBorder { stroke: var(--mdl-selection); stroke-width: 5; }
-	.edge.selected path, .edge.selected rect { stroke: var(--mdl-selection); }
-	.edge.mdl-selected path.edge { stroke: var(--mdl-selection); stroke-width: 5; }
+	.node.selected .nodeBorder { stroke: ${color.selection}; stroke-width: 5; }
+	.edge.selected path, .edge.selected rect { stroke: ${color.selection}; }
+	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
 
-	.mdl-error { margin: 0; padding: 16px; color: var(--mdl-danger); font: 14px/1.4 system-ui, sans-serif; }
+	.mdl-error { margin: 0; padding: 16px; color: ${color.danger}; font: 14px/1.4 system-ui, sans-serif; }
 
 	.mdl-menu {
 		position: absolute;
@@ -145,8 +155,8 @@ const viewerStyles = `
 		padding: 4px;
 		min-width: 180px;
 		list-style: none;
-		background: var(--mdl-surface);
-		color: var(--mdl-text);
+		background: ${color.surface};
+		color: ${color.text};
 		border: 1px solid rgba(15, 23, 42, 0.16);
 		border-radius: 8px;
 		box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
@@ -177,8 +187,8 @@ const viewerStyles = `
 		z-index: 1;
 		display: flex;
 		flex-direction: column;
-		background: var(--mdl-surface);
-		border: 1px solid color-mix(in srgb, var(--mdl-text) 20%, transparent);
+		background: ${color.surface};
+		border: 1px solid color-mix(in srgb, ${color.text} 20%, transparent);
 		border-radius: 8px;
 		box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
 		overflow: hidden;
@@ -191,12 +201,12 @@ const viewerStyles = `
 		padding: 0;
 		border: 0;
 		background: none;
-		color: var(--mdl-text);
+		color: ${color.text};
 		cursor: pointer;
 	}
-	.mdl-zoom button + button { border-top: 1px solid color-mix(in srgb, var(--mdl-text) 20%, transparent); }
-	.mdl-zoom button:hover { background: color-mix(in srgb, var(--mdl-accent) 12%, transparent); }
-	.mdl-zoom button:focus-visible { outline: 2px solid var(--mdl-accent); outline-offset: -2px; }
+	.mdl-zoom button + button { border-top: 1px solid color-mix(in srgb, ${color.text} 20%, transparent); }
+	.mdl-zoom button:hover { background: color-mix(in srgb, ${color.accent} 12%, transparent); }
+	.mdl-zoom button:focus-visible { outline: 2px solid ${color.accent}; outline-offset: -2px; }
 	/* The icons are drawn with borders in the text color, so that they
 	   follow the page's colors and forced colors without loading anything. */
 	.mdl-zoom button::before, .mdl-zoom button::after {

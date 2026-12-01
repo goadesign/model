@@ -268,7 +268,10 @@ What the viewer needs from the page:
 
 Colors come from CSS custom properties (`--mdl-accent`, `--mdl-success`,
 `--mdl-warning`, `--mdl-neutral`, `--mdl-danger`, `--mdl-selection`,
-`--mdl-surface`, `--mdl-text`) that a page may set on or above the viewer.
+`--mdl-surface`, `--mdl-text`) that a page may set on or above the viewer,
+for example on the element that holds it to give it a dark theme. The
+viewer never sets them itself; each one the page leaves unset takes the
+viewer's own light color.
 
 Build the viewer with `pnpm run build:viewer`; `make build-ui` builds it with
 the editor. The output in `dist-viewer/` is committed, like `dist/`, because
