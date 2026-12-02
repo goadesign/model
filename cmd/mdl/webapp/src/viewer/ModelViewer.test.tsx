@@ -1,0 +1,924 @@
+// @vitest-environment jsdom
+//
+// These tests mount the viewer in a simulated page and check what a page that
+// embeds it relies on: the viewer never navigates, never takes keys meant for
+// the rest of the page, draws again when the page changes the view or the
+// layout, and reports what the user does. The simulated page computes no
+// geometry, so text and boxes get fixed sizes and the automatic layout is
+// replaced; the geometry itself is checked by the browser tests of the mdl
+// tool.
+
+import React, {act, createRef} from "react";
+import {createRoot, Root} from "react-dom/client";
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
+
+import {ModelViewer} from "./ModelViewer";
+import {ModelViewerHandle, ModelViewerProps} from "./types";
+
+vi.mock("../graph-view/svg-text", () => ({
+	measureSVGText: (text: string) => ({width: text.length * 8, height: 16}),
+	svgTextWrap: (text: string) => ({lines: [text], maxW: text.length * 8}),
+	loadDiagramFonts: async () => {},
+}));
+// The viewer imports the styles of a drawn diagram as text.
+vi.mock("../graph-view/graph.css?inline", () => ({default: ""}));
+// The automatic layout measures what the browser drew, which the simulated
+// page cannot do: here it puts the nodes in a row, 400 apart, and the
+// bounds a saved layout is exported with are fixed.
+vi.mock("../graph-view/layout", () => ({
+	autoLayout: async (graph: {nodes(): {id: string}[]}) => ({
+		validated: {},
+		nodes: graph.nodes().map((placed, index) => ({id: placed.id, x: index * 400, y: 0})),
+		groups: [] as unknown[],
+		edges: [] as unknown[],
+	}),
+	validateCurrentLayout: () => ({bounds: {x: 0, y: 0, width: 1000, height: 1000}}),
+}));
+
+let container: HTMLDivElement;
+let root: Root;
+const location = window.location.href;
+
+beforeEach(() => {
+	(globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+	// The simulated page computes no geometry: every box is 100 by 20.
+	(SVGElement.prototype as unknown as {getBBox: () => DOMRect}).getBBox =
+		() => ({x: 0, y: 0, width: 100, height: 20}) as DOMRect;
+	Object.defineProperty(document, "fonts", {configurable: true, value: {ready: Promise.resolve()}});
+	container = document.createElement("div");
+	document.body.append(container);
+	root = createRoot(container);
+});
+
+afterEach(() => {
+	act(() => root.unmount());
+	container.remove();
+	document.getElementById("mdl-viewer-styles")?.remove();
+});
+
+describe("selection", () => {
+	it("selects a linked element without following its link", async () => {
+		const onSelect = vi.fn();
+		await mount({viewKey: "context", layoutJson: layout("context", {shop: [0, 0], customer: [0, 400]}), onSelect});
+		// The shop has a container view and the customer a URL: the editor
+		// would draw both as links.
+		expect(container.querySelectorAll("a").length).toBe(0);
+		click(node("s1"));
+		expect(onSelect).toHaveBeenLastCalledWith("shop");
+		click(node("cu"));
+		expect(onSelect).toHaveBeenLastCalledWith("customer");
+		expect(window.location.href).toBe(location);
+	});
+
+	it("selects the element a badge is drawn on, and nothing on the background", async () => {
+		const onSelect = vi.fn();
+		await mount({
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			badges: {orders: {label: "Checked", tone: "success"}},
+			onSelect,
+		});
+		click(container.querySelector(".mdl-overlays g.mdl-badge"));
+		expect(onSelect).toHaveBeenLastCalledWith("orders");
+		click(container.querySelector(".mdl-viewer svg"));
+		expect(onSelect).toHaveBeenLastCalledWith(null);
+	});
+
+	it("moves with the arrow keys and clears with Escape when the keyboard is on the viewer", async () => {
+		const onSelect = vi.fn();
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}), onSelect});
+		const viewer = container.querySelector<HTMLElement>(".mdl-viewer");
+		expect(key(viewer, "ArrowRight").defaultPrevented).toBe(true);
+		expect(onSelect).toHaveBeenLastCalledWith("gateway");
+		key(viewer, "ArrowRight");
+		expect(onSelect).toHaveBeenLastCalledWith("orders");
+		key(viewer, "ArrowLeft");
+		expect(onSelect).toHaveBeenLastCalledWith("gateway");
+		key(viewer, "ArrowLeft");
+		expect(onSelect).toHaveBeenLastCalledWith("r3"); // wraps to the last relationship
+		expect(key(viewer, "Escape").defaultPrevented).toBe(true);
+		expect(onSelect).toHaveBeenLastCalledWith(null);
+	});
+
+	it("continues from a selection the page names by ID", async () => {
+		const onSelect = vi.fn();
+		await mount({
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			selectedKey: "gw2", // the ID of the element keyed "gateway"
+			onSelect,
+		});
+		expect(node("gw2").classList.contains("selected")).toBe(true);
+		key(container.querySelector<HTMLElement>(".mdl-viewer"), "ArrowRight");
+		expect(onSelect).toHaveBeenLastCalledWith("orders");
+	});
+});
+
+describe("keys meant for the page", () => {
+	it("are left alone outside the viewer", async () => {
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
+		const input = document.createElement("input");
+		document.body.append(input);
+		// Every one of these is a shortcut of the editor.
+		for (const name of ["t", "?", "Backspace", "Delete", "ArrowLeft", "Escape", "a"]) {
+			expect(key(input, name).defaultPrevented, name).toBe(false);
+		}
+		expect(key(input, "z", {metaKey: true}).defaultPrevented).toBe(false);
+		expect(key(input, "s", {ctrlKey: true}).defaultPrevented).toBe(false);
+		input.remove();
+	});
+
+	it("are left alone on the viewer when it has no use for them", async () => {
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
+		const viewer = container.querySelector<HTMLElement>(".mdl-viewer");
+		for (const name of ["t", "?", "Backspace", "Tab", "Escape"]) {
+			expect(key(viewer, name).defaultPrevented, name).toBe(false);
+		}
+		expect(key(viewer, "s", {ctrlKey: true}).defaultPrevented).toBe(false);
+	});
+});
+
+describe("the menu", () => {
+	it("opens on the selection from the keyboard and returns the keyboard when closed", async () => {
+		const chosen = vi.fn();
+		await mount({
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			selectedKey: "orders",
+			contextActions: target => [{label: `Rename ${target.key}`, onSelect: () => chosen(target)}],
+		});
+		const viewer = container.querySelector<HTMLElement>(".mdl-viewer");
+		viewer.focus();
+		key(viewer, "F10", {shiftKey: true});
+		const entry = container.querySelector<HTMLButtonElement>(".mdl-menu button");
+		expect(entry.textContent).toBe("Rename orders");
+		expect(document.activeElement).toBe(entry);
+		key(entry, "Escape");
+		expect(container.querySelector(".mdl-menu")).toBeNull();
+		expect(document.activeElement).toBe(viewer);
+
+		key(viewer, "Enter");
+		act(() => container.querySelector<HTMLButtonElement>(".mdl-menu button").click());
+		expect(chosen).toHaveBeenCalledWith({kind: "element", key: "orders"});
+		expect(container.querySelector(".mdl-menu")).toBeNull();
+	});
+
+	it("does not open without actions and closes on a press elsewhere", async () => {
+		const actions = vi.fn(() => [] as {label: string; onSelect: () => void}[]);
+		await mount({
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			contextActions: actions,
+		});
+		const event = new MouseEvent("contextmenu", {bubbles: true, cancelable: true});
+		act(() => { node("or2").dispatchEvent(event); });
+		expect(actions).toHaveBeenCalledWith({kind: "element", key: "orders"});
+		expect(event.defaultPrevented).toBe(false);
+		expect(container.querySelector(".mdl-menu")).toBeNull();
+
+		actions.mockReturnValue([{label: "Ask", onSelect: () => {}}]);
+		act(() => { node("or2").dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true})); });
+		expect(container.querySelector(".mdl-menu")).not.toBeNull();
+		act(() => { document.body.dispatchEvent(new Event("pointerdown", {bubbles: true})); });
+		expect(container.querySelector(".mdl-menu")).toBeNull();
+	});
+});
+
+describe("layouts from the page", () => {
+	it("draws each view from its own layout when the view changes", async () => {
+		const layouts = JSON.stringify({
+			containers: {gateway: {x: 10, y: 20}, orders: {x: 30, y: 440}, db: {x: 500, y: 440}},
+			context: {shop: {x: 700, y: 800}, customer: {x: 700, y: 1200}},
+		});
+		await mount({viewKey: "containers", layoutJson: layouts});
+		expect(position("gw2")).toEqual([10, 20]);
+		const before = drawingNumber();
+		await mount({viewKey: "context", layoutJson: layouts});
+		expect(position("s1")).toEqual([700, 800]);
+		expect(position("cu")).toEqual([700, 1200]);
+		expect(container.querySelectorAll(".mdl-viewer svg").length).toBe(1);
+		// The new view is drawn once, from its own layout, not first from
+		// the layout of the view it replaces.
+		expect(drawingNumber()).toBe(before + 1);
+	});
+
+	it("draws again when the page changes the layout, and not when it hands back what is drawn", async () => {
+		const first = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
+		await mount({layoutJson: layout("containers", first)});
+		const drawn = container.querySelector(".mdl-viewer svg");
+		// The same positions in a new text: nothing to draw.
+		await mount({layoutJson: layout("containers", {...first})});
+		expect(container.querySelector(".mdl-viewer svg")).toBe(drawn);
+		await mount({layoutJson: layout("containers", {...first, db: [900, 400]})});
+		expect(container.querySelector(".mdl-viewer svg")).not.toBe(drawn);
+		expect(position("db")).toEqual([900, 400]);
+	});
+
+	it("lays the view out again when the page takes the layout away", async () => {
+		await mount({layoutJson: layout("containers", {gateway: [5000, 5000], orders: [5000, 5400], db: [5500, 5400]})});
+		expect(position("gw2")).toEqual([5000, 5000]);
+		await mount({layoutJson: "{}"});
+		expect(container.querySelector("[role=alert]")).toBeNull();
+		expect([position("gw2"), position("or2"), position("db")]).toEqual([[0, 0], [400, 0], [800, 0]]);
+	});
+
+	it("reports a layout that is not valid without failing the page", async () => {
+		await mount({layoutJson: "{not json"});
+		expect(container.querySelector("[role=alert]").textContent).toContain("The layout is not valid JSON");
+		expect(container.querySelector(".mdl-viewer svg")).toBeNull();
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
+		expect(container.querySelector("[role=alert]")).toBeNull();
+		expect(position("gw2")).toEqual([0, 0]);
+	});
+
+	it("places a node the model gains at the position the page gives with it", async () => {
+		const first = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
+		await mount({layoutJson: layout("containers", first)});
+		// The page shows another model and hands its layout at the same
+		// time: the drawn nodes have not moved, the new one has a place.
+		const grown = model();
+		grown.model.softwareSystems[0].containers.push({id: "bi", key: "billing", name: "Billing", tags: "Element,Container"} as never);
+		grown.views.containerViews[0].elements.push({id: "bi"});
+		await mount({modelJson: JSON.stringify(grown), layoutJson: layout("containers", {...first, billing: [1234, 5678]})});
+		expect(position("bi")).toEqual([1234, 5678]);
+		expect(position("gw2")).toEqual([0, 0]);
+	});
+
+	it("reports a layout of the wrong shape and ignores an entry that is not a position", async () => {
+		await mount({layoutJson: JSON.stringify({containers: "bad"})});
+		expect(container.querySelector("[role=alert]").textContent)
+			.toBe('The layout of view "containers" must be an object holding the position of each node.');
+		// One entry is not a position: its node is placed like a new one.
+		await mount({layoutJson: JSON.stringify({containers: {gateway: null, orders: {x: 0, y: 400}, db: {x: 500, y: 400}}})});
+		expect(container.querySelector("[role=alert]")).toBeNull();
+		expect(position("or2")).toEqual([0, 400]);
+		expect(position("gw2")[1]).toBeGreaterThan(400);
+	});
+
+	it("reports a view the model does not have", async () => {
+		await mount({viewKey: "missing"});
+		expect(container.querySelector("[role=alert]").textContent).toBe('The model has no view with key "missing".');
+	});
+});
+
+describe("proposals", () => {
+	it("shows only the latest proposals when they change quickly", async () => {
+		const base = {layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})};
+		const proposal = (key: string) => ({
+			elements: [{key, name: key, kind: "Container", technology: "Go", parentKey: "shop"}],
+			relationships: [{key: `to-${key}`, sourceKey: "orders", destinationKey: key, description: "Notifies", technology: "gRPC"}],
+		});
+		// Three changes in a row, without waiting for any drawing to finish.
+		act(() => root.render(<ModelViewer {...props({...base, proposed: proposal("first")})} />));
+		act(() => root.render(<ModelViewer {...props({...base, proposed: proposal("second")})} />));
+		await mount({...base, proposed: proposal("third")});
+		expect(container.querySelectorAll(".mdl-viewer svg").length).toBe(1);
+		const drawn = [...container.querySelectorAll("g.node.mdl-proposed")];
+		expect(drawn.map(g => g.id.replace(/^g\d+-/, ""))).toEqual(["proposed:third"]);
+		expect(drawn[0].textContent).toContain("[Container: Go]");
+		expect(container.querySelectorAll("g.edge.mdl-proposed").length).toBe(1);
+		// Saved nodes did not move to make room.
+		expect(position("gw2")).toEqual([0, 0]);
+		expect(position("db")).toEqual([500, 400]);
+	});
+});
+
+describe("the icons of element styles", () => {
+	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
+	const images = () => [...container.querySelectorAll("g.node image")].map(image => image.getAttribute("href"));
+
+	it("are drawn unless the page turns them off", async () => {
+		await mount({layoutJson: saved});
+		expect(images()).toEqual(Array(3).fill("https://example.com/icon.png"));
+		await mount({layoutJson: saved, icons: false});
+		expect(images()).toEqual([]);
+		await mount({layoutJson: saved, icons: true});
+		expect(images()).toHaveLength(3);
+	});
+});
+
+describe("a model whose IDs look like the viewer's own", () => {
+	it("still tells a proposal from the element with that ID", async () => {
+		const odd = model();
+		odd.model.softwareSystems[0].containers.push({id: "proposed:notifier", name: "Old Notifier", tags: "Element,Container"} as never);
+		odd.views.containerViews[0].elements.push({id: "proposed:notifier"});
+		await mount({
+			modelJson: JSON.stringify(odd),
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], "proposed:notifier": [900, 400]}),
+			proposed: {elements: [{key: "notifier", name: "Notifier"}], relationships: []},
+		});
+		const drawn = [...container.querySelectorAll("g.node")].map(g => [g.id.replace(/^g\d+-/, ""), g.classList.contains("mdl-proposed")]);
+		expect(drawn).toContainEqual(["proposed:notifier", false]);
+		expect(drawn).toContainEqual(["proposed:_notifier", true]);
+		expect(position("proposed:notifier")).toEqual([900, 400]);
+	});
+});
+
+describe("the size of the viewer", () => {
+	it("refits a drawing the user has not zoomed, and keeps one they have", async () => {
+		// The simulated page has no layout: the test says how large the
+		// viewer is and when it changed.
+		const resized: Array<() => void> = [];
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(callback: () => void) { resized.push(callback); }
+			observe() {}
+			disconnect() {}
+		});
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
+		const viewer = container.querySelector<HTMLElement>(".mdl-viewer");
+		const resize = (width: number, height: number) => {
+			Object.defineProperty(viewer, "clientWidth", {configurable: true, value: width});
+			Object.defineProperty(viewer, "clientHeight", {configurable: true, value: height});
+			act(() => resized.forEach(callback => callback()));
+			return container.querySelector("g.zoom").getAttribute("transform");
+		};
+		const narrow = resize(620, 600);
+		const wide = resize(1400, 600);
+		expect(wide).not.toBe(narrow); // shown whole again in the larger viewer
+		expect(resize(620, 600)).toBe(narrow);
+
+		key(viewer, "+"); // the user zooms in
+		const zoomed = container.querySelector("g.zoom").getAttribute("transform");
+		expect(zoomed).not.toBe(narrow);
+		expect(resize(1400, 600)).toBe(zoomed);
+		vi.unstubAllGlobals();
+	});
+});
+
+describe("zoom", () => {
+	// The viewer is 960 by 690 pixels, the size in which reviewers could not
+	// read a tall diagram shown whole.
+	const width = 960;
+	const height = 690;
+	/** readable is READABLE_ZOOM, the smallest zoom the viewer picks by itself. */
+	const readable = 0.6;
+	// Three containers 1200 apart: shown whole, the view would be tiny.
+	const tall = layout("containers", {gateway: [0, 0], orders: [0, 1200], db: [0, 2400]});
+	const wide = layout("containers", {gateway: [0, 0], orders: [2000, 0], db: [4000, 0]});
+	// A view readable whole.
+	const small = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
+	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
+	const button = (name: string) => container.querySelector<HTMLButtonElement>(`.mdl-zoom button[aria-label="${name}"]`);
+	const transform = () => container.querySelector("g.zoom").getAttribute("transform");
+
+	beforeEach(() => {
+		// The simulated page has no layout: the viewer gets its size here.
+		for (const [name, value] of [["clientWidth", width], ["clientHeight", height]] as const) {
+			Object.defineProperty(HTMLElement.prototype, name, {
+				configurable: true,
+				get(this: HTMLElement) { return this.classList.contains("mdl-viewer") ? value : 0; },
+			});
+		}
+	});
+
+	afterEach(() => {
+		Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+		Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+		vi.unstubAllGlobals();
+	});
+
+	it.each([
+		{shape: "tall", saved: tall, along: "y", across: "x"},
+		{shape: "wide", saved: wide, along: "x", across: "y"},
+	] as const)("first shows a view too $shape to read whole at a readable zoom, from its start", async ({saved, along, across}) => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: saved}, ref);
+		const first = shown();
+		act(() => ref.current.fit());
+		const whole = shown();
+		expect(whole.zoom).toBeLessThan(readable);
+		expect(first.zoom).toBe(readable);
+		// Shown whole, the view fills its length from the padding to the
+		// padding: the drawing point shown 40 pixels from the top (left) is
+		// where the view starts. Shown readable it starts there too, and it
+		// stays centered across.
+		const middle = (across === "x" ? width : height) / 2;
+		expect(drawingAt(first, along, 40)).toBeCloseTo(drawingAt(whole, along, 40));
+		expect(drawingAt(first, across, middle)).toBeCloseTo(drawingAt(whole, across, middle));
+	});
+
+	it("shows a view laid out again as when it is first drawn", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: small}, ref);
+		// The automatic layout puts the containers in a row, too wide to
+		// read whole in a viewer this narrow.
+		Object.defineProperty(viewer(), "clientWidth", {configurable: true, value: 400});
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(shown().zoom).toBe(readable);
+	});
+
+	it("first shows a view readable whole exactly as the whole diagram", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: small}, ref);
+		const first = transform();
+		expect(shown().zoom).toBeGreaterThan(readable);
+		act(() => ref.current.fit());
+		expect(transform()).toBe(first);
+	});
+
+	it("shows the whole diagram, however small, with 0, the button and the ref", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: tall}, ref);
+		click(button("Show the whole diagram"));
+		const whole = transform();
+		const {left, top, zoom} = shown();
+		expect(zoom).toBeLessThan(readable);
+		for (const id of ["gw2", "or2", "db"]) {
+			const [x, y] = position(id);
+			expect(left + zoom * x, id).toBeGreaterThan(0);
+			expect(left + zoom * x, id).toBeLessThan(width);
+			expect(top + zoom * y, id).toBeGreaterThan(0);
+			expect(top + zoom * y, id).toBeLessThan(height);
+		}
+		key(viewer(), "+");
+		key(viewer(), "0");
+		expect(transform()).toBe(whole);
+		key(viewer(), "+");
+		act(() => ref.current.fit());
+		expect(transform()).toBe(whole);
+	});
+
+	it("zooms with the buttons by the step and within the bounds of the keys, keeping the selection", async () => {
+		const onSelect = vi.fn();
+		await mount({layoutJson: small, onSelect, contextActions: () => [{label: "Ask", onSelect: () => {}}]});
+		key(viewer(), "ArrowRight");
+		expect(onSelect).toHaveBeenLastCalledWith("gateway");
+		const start = shown().zoom;
+		click(button("Zoom in"));
+		expect(shown().zoom / start).toBeCloseTo(1.2);
+		key(viewer(), "+");
+		expect(shown().zoom / start).toBeCloseTo(1.2 * 1.2);
+		click(button("Zoom out"));
+		key(viewer(), "-");
+		expect(shown().zoom).toBeCloseTo(start);
+		for (let press = 0; press < 30; press++) {
+			click(button("Zoom in"));
+		}
+		expect(shown().zoom).toBe(5);
+		for (let press = 0; press < 30; press++) {
+			click(button("Zoom out"));
+		}
+		expect(shown().zoom).toBe(0.1);
+		// The buttons are not the background: pressing them selects nothing.
+		expect(onSelect).toHaveBeenCalledTimes(1);
+
+		// The keyboard reaches the buttons. On one, Enter presses it rather
+		// than opening the menu of the selection, and the viewer's own keys
+		// keep working.
+		const zoomIn = button("Zoom in");
+		expect(zoomIn.tabIndex).toBe(0);
+		expect(zoomIn.title).toBe("Zoom in");
+		expect(key(zoomIn, "Enter").defaultPrevented).toBe(false);
+		expect(container.querySelector(".mdl-menu")).toBeNull();
+		expect(key(zoomIn, "+").defaultPrevented).toBe(true);
+		expect(key(zoomIn, "ArrowRight").defaultPrevented).toBe(true);
+		expect(onSelect).toHaveBeenLastCalledWith("orders");
+	});
+
+	it("keeps its buttons out of the exported diagram and shows them only with something to zoom", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: small}, ref);
+		const names = () => [...container.querySelectorAll(".mdl-zoom button")].map(b => b.getAttribute("aria-label"));
+		expect(names()).toEqual(["Zoom in", "Zoom out", "Show the whole diagram"]);
+		let svg = "";
+		act(() => { svg = ref.current.exportSVG(); });
+		expect(svg).toContain("Order Service");
+		expect(svg).not.toContain("mdl-zoom");
+		expect(svg).not.toContain("Zoom in");
+		expect(svg).not.toContain("whole diagram");
+
+		const empty = model();
+		empty.views.containerViews[0].elements = [];
+		empty.views.containerViews[0].relationships = [];
+		await mount({modelJson: JSON.stringify(empty), layoutJson: small});
+		expect(container.querySelector("[role=alert]")).toBeNull();
+		expect(names()).toEqual([]);
+		await mount({layoutJson: small});
+		expect(names()).toHaveLength(3);
+		await mount({viewKey: "missing"});
+		expect(names()).toEqual([]);
+	});
+
+	it("fits a view the user asked to see whole again whole when the viewer changes size", async () => {
+		const resized: Array<() => void> = [];
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(callback: () => void) { resized.push(callback); }
+			observe() {}
+			disconnect() {}
+		});
+		await mount({layoutJson: tall});
+		const resize = (w: number, h: number) => {
+			Object.defineProperty(viewer(), "clientWidth", {configurable: true, value: w});
+			Object.defineProperty(viewer(), "clientHeight", {configurable: true, value: h});
+			act(() => resized.forEach(callback => callback()));
+		};
+		// Untouched, the view stays readable.
+		resize(width, 2 * height);
+		expect(shown().zoom).toBe(readable);
+		key(viewer(), "0");
+		const whole = shown().zoom;
+		expect(whole).toBeLessThan(readable);
+		resize(width, height);
+		expect(shown().zoom).toBeLessThan(whole);
+	});
+
+	// A view drawn again with its nodes where they were keeps how it was
+	// shown: fitted, it is fitted the same way again when the viewer
+	// changes size.
+	const both = JSON.stringify({
+		containers: {gateway: {x: 0, y: 0}, orders: {x: 0, y: 1200}, db: {x: 0, y: 2400}},
+		context: {shop: {x: 0, y: 0}, customer: {x: 0, y: 400}},
+	});
+	const audit = {
+		elements: [] as never[],
+		relationships: [{key: "audit", sourceKey: "orders", destinationKey: "db", description: "Audits"}],
+	};
+	it.each([
+		{after: "another view", away: {viewKey: "context"}},
+		{after: "a proposed relationship", away: {proposed: audit}},
+	])("fits a view shown whole again whole after $after, when the viewer changes size", async ({away}) => {
+		const resized: Array<() => void> = [];
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(callback: () => void) { resized.push(callback); }
+			observe() {}
+			disconnect() {}
+		});
+		await mount({layoutJson: both});
+		key(viewer(), "0");
+		const whole = shown();
+		await mount({layoutJson: both, ...away});
+		await mount({layoutJson: both});
+		expect(shown()).toEqual(whole);
+		// Twice as tall, the viewer shows the whole diagram larger, yet
+		// still below the zoom the viewer would pick by itself.
+		Object.defineProperty(viewer(), "clientHeight", {configurable: true, value: 2 * height});
+		act(() => resized.forEach(callback => callback()));
+		expect(shown().zoom).toBeGreaterThan(whole.zoom);
+		expect(shown().zoom).toBeLessThan(readable);
+	});
+
+	it("keeps its buttons and menu under what the page draws over the viewer", async () => {
+		await mount({layoutJson: small});
+		// The buttons and the menu are stacked within the viewer only.
+		expect(getComputedStyle(viewer()).isolation).toBe("isolate");
+	});
+});
+
+describe("the page's colors", () => {
+	// initial holds each color of the viewer, as the viewer draws it when
+	// the page sets none.
+	const initial: Record<string, string> = {
+		"--mdl-accent": "rgb(37, 99, 235)",
+		"--mdl-neutral": "rgb(71, 85, 105)",
+		"--mdl-success": "rgb(21, 128, 61)",
+		"--mdl-warning": "rgb(180, 83, 9)",
+		"--mdl-danger": "rgb(185, 28, 28)",
+		"--mdl-selection": "rgb(126, 34, 206)",
+		"--mdl-surface": "rgb(255, 255, 255)",
+		"--mdl-text": "rgb(15, 23, 42)",
+	};
+	// places lists marks and controls drawn with each color. The text of a
+	// badge or mark takes the surface color, which the page keeps in
+	// contrast with the tones.
+	const places = [
+		{name: "--mdl-accent", drawn: "g.mdl-badge.mdl-tone-accent rect", property: "fill"},
+		{name: "--mdl-neutral", drawn: "g.mdl-badge.mdl-tone-neutral rect", property: "fill"},
+		{name: "--mdl-success", drawn: "g.mdl-diff-mark-added rect", property: "fill"},
+		{name: "--mdl-warning", drawn: "g.mdl-diff-mark-changed rect", property: "fill"},
+		{name: "--mdl-danger", drawn: "g.mdl-diff-mark-removed rect", property: "fill"},
+		{name: "--mdl-selection", drawn: "g.node.selected .nodeBorder", property: "stroke"},
+		{name: "--mdl-surface", drawn: ".mdl-zoom", property: "background-color"},
+		{name: "--mdl-surface", drawn: "g.mdl-badge text", property: "fill"},
+		{name: "--mdl-surface", drawn: "g.mdl-diff-mark text", property: "fill"},
+		{name: "--mdl-text", drawn: ".mdl-zoom button", property: "color"},
+	];
+	const marked: Partial<ModelViewerProps> = {
+		layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+		badges: {gateway: {label: "Owned", tone: "accent"}, orders: {label: "Shared", tone: "neutral"}},
+		diffMarks: {gateway: "added", orders: "changed", db: "removed"},
+		selectedKey: "db",
+	};
+	const drawn = () => places.map(({drawn, property}) =>
+		getComputedStyle(container.querySelector(drawn)).getPropertyValue(property));
+	/**
+	 * paint sets every color, each to its own value, on the given element,
+	 * and returns the value each place is then drawn with.
+	 */
+	const paint = (element: HTMLElement, blue: number) => {
+		const names = Object.keys(initial);
+		names.forEach((name, index) => element.style.setProperty(name, `rgb(${index + 1}, 2, ${blue})`));
+		return places.map(({name}) => `rgb(${names.indexOf(name) + 1}, 2, ${blue})`);
+	};
+	/** mixed returns a color at the given opacity, as the page computes color-mix with transparent. */
+	const mixed = (value: string, percent: number) => {
+		const probe = document.createElement("div");
+		probe.style.color = `color-mix(in srgb, ${value} ${percent}%, transparent)`;
+		document.body.append(probe);
+		const result = getComputedStyle(probe).color;
+		probe.remove();
+		return result;
+	};
+
+	it("are those the page sets around the viewer or on it", async () => {
+		// The viewer is drawn inside container.
+		const around = paint(container, 3);
+		await mount(marked);
+		expect(drawn()).toEqual(around);
+		const on = paint(container.querySelector<HTMLElement>(".mdl-viewer"), 4);
+		expect(drawn()).toEqual(on);
+	});
+
+	it("are the viewer's own when the page sets none", async () => {
+		await mount(marked);
+		expect(drawn()).toEqual(places.map(({name}) => initial[name]));
+	});
+
+	it("draw the menu, whose entry with the keyboard shows an outline", async () => {
+		container.style.setProperty("--mdl-text", "rgb(1, 2, 3)");
+		container.style.setProperty("--mdl-accent", "rgb(4, 5, 6)");
+		await mount({...marked, contextActions: () => [{label: "Ask", onSelect: () => {}}]});
+		key(container.querySelector<HTMLElement>(".mdl-viewer"), "Enter");
+		const menu = getComputedStyle(container.querySelector(".mdl-menu"));
+		const entry = container.querySelector<HTMLButtonElement>(".mdl-menu button");
+		expect(document.activeElement).toBe(entry);
+		expect(menu.borderTopColor).toBe(mixed("rgb(1, 2, 3)", 16));
+		expect(getComputedStyle(entry).backgroundColor).toBe(mixed("rgb(4, 5, 6)", 12));
+		expect(getComputedStyle(entry).outlineStyle).toBe("solid");
+		expect(getComputedStyle(entry).outlineColor).toBe("rgb(4, 5, 6)");
+	});
+});
+
+describe("moving nodes with the pointer", () => {
+	const saved = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
+	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
+	const mouse = (target: EventTarget, type: string, x: number, y: number, shiftKey = false) =>
+		target.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, shiftKey}));
+	/** classes returns what the page laid over the relationship with the given model ID. */
+	const classes = (id: string) => {
+		const edge = [...container.querySelectorAll("g.edge")].find(g => g.id.replace(/^g\d+-/, "") === id);
+		return [...edge.classList].filter(name => name.startsWith("mdl-"));
+	};
+	const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); });
+
+	it("reports a move that ends outside the viewer, and keeps relationships styled while it lasts", async () => {
+		const onSaveLayout = vi.fn();
+		await mount({layoutJson: layout("containers", saved), onSaveLayout, highlightedKeys: new Set(["place"]), diffMarks: {query: "added"}});
+		// The browser sends pointer events to the page and mouse events to
+		// the editor, which follows the drag over the whole document.
+		act(() => {
+			viewer().dispatchEvent(new Event("pointerdown", {bubbles: true}));
+			mouse(node("gw2"), "mousedown", 10, 10);
+			mouse(document, "mousemove", 60, 40);
+			mouse(document, "mousemove", 110, 70);
+			document.body.dispatchEvent(new Event("pointermove", {bubbles: true}));
+		});
+		await settle();
+		// Still held: the relationships of the moving node were drawn again.
+		expect(position("gw2")).not.toEqual([0, 0]);
+		expect({place: classes("r1"), query: classes("r2")}).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"]});
+		expect(onSaveLayout).not.toHaveBeenCalled();
+		// Released over the page, outside the viewer.
+		act(() => {
+			mouse(document, "mouseup", 110, 70);
+			document.body.dispatchEvent(new Event("pointerup", {bubbles: true}));
+		});
+		await settle();
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		const [x, y] = position("gw2");
+		expect(onSaveLayout.mock.calls[0][1].gateway).toEqual({x, y});
+		expect({place: classes("r1"), query: classes("r2")}).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"]});
+	});
+
+	it("keeps the nodes the user selected together selected when the pointer is released", async () => {
+		await mount({layoutJson: layout("containers", saved), badges: {gateway: {label: "Checked", tone: "success"}}});
+		const svg = container.querySelector("svg");
+		// Shift and a drag over empty space select every node under the box.
+		act(() => {
+			viewer().dispatchEvent(new Event("pointerdown", {bubbles: true}));
+			mouse(svg, "mousedown", -5000, -5000, true);
+			mouse(document, "mousemove", 0, 0, true);
+			mouse(document, "mousemove", 5000, 5000, true);
+			mouse(document, "mouseup", 5000, 5000, true);
+			document.body.dispatchEvent(new Event("pointerup", {bubbles: true}));
+		});
+		await settle();
+		const selected = [...container.querySelectorAll("g.node.selected")].map(g => g.id.replace(/^g\d+-/, ""));
+		expect(selected.sort()).toEqual(["db", "gw2", "or2"]);
+	});
+});
+
+describe("a layout from the page", () => {
+	const positions = {gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400}};
+	const route = (id: string) => [...container.querySelectorAll("g.edge")]
+		.find(g => g.id.replace(/^g\d+-/, "") === id).querySelector("path.edge").getAttribute("d");
+	/** segments counts the straight parts of the route of a relationship. */
+	const segments = (id: string) => (route(id).match(/L/g) ?? []).length;
+
+	it("is drawn when it changes only a route, and not when it says what is drawn", async () => {
+		await mount({layoutJson: JSON.stringify({containers: {...positions, "e-place": [{x: 150, y: 200}]}})});
+		const first = drawingNumber();
+		const routed = route("r1");
+		// The same layout written another way: nothing to draw.
+		await mount({layoutJson: JSON.stringify({containers: {"e-place": [{y: 200, x: 150}], db: positions.db, orders: positions.orders, gateway: positions.gateway}})});
+		expect(drawingNumber()).toBe(first);
+		// The page takes the route away and moves no node.
+		await mount({layoutJson: JSON.stringify({containers: positions})});
+		expect(drawingNumber()).toBeGreaterThan(first);
+		expect(route("r1")).not.toBe(routed);
+	});
+
+	it("bends a relationship away from one the user routed between the same nodes", async () => {
+		// "place" and "query" both go from the gateway to orders.
+		await mount({layoutJson: JSON.stringify({containers: {...positions, "e-place": [{x: 150, y: 200}]}})});
+		expect(segments("r2")).toBe(2);
+		expect(segments("r3")).toBe(1); // alone between its nodes: straight
+	});
+
+	it("leaves straight a relationship whose bend point the user removed", async () => {
+		await mount({layoutJson: JSON.stringify({containers: {...positions, "e-query-deleted": true}})});
+		expect(segments("r2")).toBe(1);
+		expect(segments("r1")).toBe(2);
+	});
+});
+
+describe("the viewer's ref", () => {
+	it("lays the view out again on request and reports the new positions", async () => {
+		const onSaveLayout = vi.fn();
+		const ref = createRef<ModelViewerHandle>();
+		await mount({
+			layoutJson: layout("containers", {gateway: [5000, 5000], orders: [5000, 5400], db: [5500, 5400]}),
+			onSaveLayout,
+		}, ref);
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		const [viewKey, saved] = onSaveLayout.mock.calls[0];
+		expect(viewKey).toBe("containers");
+		expect(saved).toMatchObject({gateway: {x: 0, y: 0}, orders: {x: 400, y: 0}, db: {x: 800, y: 0}});
+	});
+
+	it("keeps what the page laid over relationships when they are drawn again", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			highlightedKeys: new Set(["place"]),
+			diffMarks: {query: "added"},
+			proposed: {
+				elements: [{key: "notifier", name: "Notifier"}],
+				relationships: [{key: "notify", sourceKey: "orders", destinationKey: "notifier", description: "Announces"}],
+			},
+		}, ref);
+		const classes = (id: string) => {
+			const edge = [...container.querySelectorAll("g.edge")].find(g => g.id.replace(/^g\d+-/, "") === id);
+			return [...edge.classList].filter(name => name.startsWith("mdl-"));
+		};
+		const before = {place: classes("r1"), query: classes("r2"), notify: classes("proposed:notify")};
+		expect(before).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"], notify: ["mdl-proposed"]});
+		// Laying the view out again draws every relationship again.
+		await act(async () => { await ref.current.resetLayout(); });
+		expect({place: classes("r1"), query: classes("r2"), notify: classes("proposed:notify")}).toEqual(before);
+	});
+
+	it("reports the layout it was given, routes included, so that storing it loses nothing", async () => {
+		const onSaveLayout = vi.fn();
+		const ref = createRef<ModelViewerHandle>();
+		// A layout made in the mdl editor: positions, and a route the user
+		// shaped for the relationship keyed "place".
+		const given = {
+			gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400},
+			"e-place": [{x: 150, y: 200}],
+		};
+		await mount({layoutJson: JSON.stringify({containers: given}), onSaveLayout}, ref);
+		await act(async () => { await ref.current.resetLayout(); });
+		const [, saved] = onSaveLayout.mock.calls[0];
+		expect(saved["e-place"]).toMatchObject([{x: 150, y: 200}]);
+		// What the page stored draws the same diagram again.
+		await mount({layoutJson: JSON.stringify({containers: saved})}, ref);
+		expect(position("gw2")).toEqual([saved.gateway.x, saved.gateway.y]);
+	});
+});
+
+/** mount renders the viewer with the given props and waits for its drawing. */
+async function mount(overrides: Partial<ModelViewerProps>, ref?: React.Ref<ModelViewerHandle>): Promise<void> {
+	await act(async () => {
+		root.render(<ModelViewer ref={ref} {...props(overrides)} />);
+	});
+	// A view without a saved layout is laid out by the layout engine, which
+	// answers after the page has drawn.
+	await act(async () => {
+		await new Promise(resolve => setTimeout(resolve, 50));
+	});
+}
+
+function props(overrides: Partial<ModelViewerProps>): ModelViewerProps {
+	return {modelJson: JSON.stringify(model()), viewKey: "containers", ...overrides};
+}
+
+/** layout returns the layoutJson that places the nodes of one view. */
+function layout(viewKey: string, positions: Record<string, number[]>): string {
+	return JSON.stringify({
+		[viewKey]: Object.fromEntries(Object.entries(positions).map(([name, [x, y]]) => [name, {x, y}])),
+	});
+}
+
+/** node returns the drawn group of the node with the given model ID. */
+function node(id: string): Element {
+	const found = [...container.querySelectorAll("g.node")].find(g => g.id.replace(/^g\d+-/, "") === id);
+	if (!found) {
+		throw new Error(`node ${id} is not drawn`);
+	}
+	return found;
+}
+
+/**
+ * drawingNumber returns the number of the drawing on screen: each drawing
+ * numbers its elements one above the drawing made before it.
+ */
+function drawingNumber(): number {
+	return Number(/^g(\d+)-/.exec(container.querySelector("g.node").id)[1]);
+}
+
+/** position returns where the node with the given model ID is drawn. */
+function position(id: string): number[] {
+	const [, x, y] = /translate\(([-\d.]+),\s*([-\d.]+)\)/.exec(node(id).getAttribute("transform"));
+	return [Number(x), Number(y)];
+}
+
+/**
+ * Shown is how the drawing is zoomed and positioned: the point (x, y) of the
+ * drawing is shown at (left + zoom * x, top + zoom * y) in the viewer.
+ */
+interface Shown {
+	left: number;
+	top: number;
+	zoom: number;
+}
+
+/** shown returns how the drawing on screen is zoomed and positioned. */
+function shown(): Shown {
+	const transform = container.querySelector("g.zoom").getAttribute("transform");
+	const [, left, top, zoom] = /translate\(([^,]+),([^)]+)\)\s*scale\(([^)]+)\)/.exec(transform);
+	return {left: Number(left), top: Number(top), zoom: Number(zoom)};
+}
+
+/** drawingAt returns the coordinate, on the given axis, of the drawing point shown at screen. */
+function drawingAt(view: Shown, axis: "x" | "y", screen: number): number {
+	return (screen - (axis === "x" ? view.left : view.top)) / view.zoom;
+}
+
+function click(target: Element): void {
+	act(() => {
+		target.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true}));
+	});
+}
+
+function key(target: Element, name: string, modifiers: KeyboardEventInit = {}): KeyboardEvent {
+	const event = new KeyboardEvent("keydown", {key: name, bubbles: true, cancelable: true, ...modifiers});
+	act(() => {
+		target.dispatchEvent(event);
+	});
+	return event;
+}
+
+// model has a customer with a URL, and a shop system with a gateway, an
+// orders service and a database. The shop has a container view, so the
+// editor links it; the context view shows the shop and the customer.
+function model() {
+	const rel = (id: string, key: string | undefined, sourceId: string, destinationId: string, description: string) => ({
+		id, key, sourceId, destinationId, description, tags: "Relationship", technology: "", interactionStyle: "Synchronous",
+	});
+	return {
+		name: "Shop", description: "", version: "1",
+		model: {
+			enterprise: {name: "Example"},
+			people: [{
+				id: "cu", key: "customer", name: "Customer", tags: "Element,Person", url: "https://example.com/customers",
+				relationships: [rel("r0", "browse", "cu", "s1", "Browses")],
+			}],
+			deploymentNodes: [] as unknown[],
+			softwareSystems: [{
+				id: "s1", key: "shop", name: "Shop", tags: "Element,Software System", containers: [
+					{id: "gw2", key: "gateway", name: "Gateway", tags: "Element,Container", relationships: [
+						rel("r1", "place", "gw2", "or2", "Calls"), rel("r2", "query", "gw2", "or2", "Calls"),
+					]},
+					{id: "or2", key: "orders", name: "Order Service", tags: "Element,Container", relationships: [
+						rel("r3", undefined, "or2", "db", "Reads and writes"),
+					]},
+					{id: "db", name: "Orders Database", tags: "Element,Container"},
+				],
+			}],
+		},
+		views: {
+			componentViews: [] as unknown[], dynamicViews: [] as unknown[], deploymentViews: [] as unknown[],
+			styles: {
+				elements: [{tag: "Container", icon: "https://example.com/icon.png"}],
+				relationships: [] as unknown[],
+			},
+			systemLandscapeViews: [{
+				key: "context", title: "Context", description: "",
+				elements: ["s1", "cu"].map(id => ({id})),
+				relationships: [{id: "r0"}],
+			}],
+			containerViews: [{
+				key: "containers", title: "Containers", description: "", softwareSystemId: "s1",
+				elements: ["gw2", "or2", "db"].map(id => ({id})),
+				relationships: ["r1", "r2", "r3"].map(id => ({id})),
+			}],
+		},
+	};
+}

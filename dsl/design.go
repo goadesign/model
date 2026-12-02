@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"net/url"
+	"strings"
 
 	"goa.design/goa/v3/eval"
 	"goa.design/model/expr"
@@ -147,6 +148,10 @@ func AddImpliedRelationships() {
 	}
 }
 
+// scriptSchemes lists the URL schemes that make a browser run or render
+// content given in the URL itself rather than open a location.
+var scriptSchemes = map[string]bool{"javascript": true, "data": true, "vbscript": true, "blob": true}
+
 // Tag defines a set of tags on the given element. Tags are used in views to
 // identify group of elements that should be rendered together for example.
 //
@@ -183,7 +188,9 @@ func Tag(first string, t ...string) {
 // URL may appear in Person, SoftwareSystem, Container, Component,
 // DeploymentNode, InfrastructureNode or HealthCheck.
 //
-// URL takes exactly one argument: a valid URL.
+// URL takes exactly one argument: a valid URL. URLs with the "javascript",
+// "data", "vbscript" or "blob" scheme are refused: diagrams turn the URL of
+// an element into a link.
 //
 // Example:
 //
@@ -193,8 +200,13 @@ func Tag(first string, t ...string) {
 //	    })
 //	})
 func URL(u string) {
-	if _, err := url.Parse(u); err != nil {
+	parsed, err := url.Parse(u)
+	if err != nil {
 		eval.ReportError("URL: invalid value %q: %s", u, err.Error())
+	} else if scriptSchemes[strings.ToLower(parsed.Scheme)] {
+		// Diagrams turn the URL of an element into a link: a URL that runs
+		// code would run it in the page of whoever follows the link.
+		eval.ReportError("URL: invalid value %q: scheme %q is not allowed", u, parsed.Scheme)
 	}
 	switch e := eval.Current().(type) {
 	case *expr.Person:
@@ -239,11 +251,13 @@ func External() {
 	}
 }
 
-// Prop defines arbitrary key-value pairs. They are shown in the diagram
-// tooltip and can be used to store metadata (e.g. team name).
+// Prop defines arbitrary key-value pairs that can be used to store metadata
+// (e.g. team name). The properties of an element are shown in the diagram
+// tooltip; those of a relationship are carried by the generated JSON.
 //
 // Prop must appear in Person, SoftwareSystem, Container, Component,
-// DeploymentNode, InfrastructureNode or ContainerInstance.
+// DeploymentNode, InfrastructureNode, ContainerInstance, Uses, InteractsWith
+// or Delivers.
 //
 // Prop accepts two arguments: the name and value of a property.
 //
@@ -288,6 +302,11 @@ func Prop(name, value string) {
 		}
 		props = e.Properties
 	case *expr.ContainerInstance:
+		if e.Properties == nil {
+			e.Properties = make(map[string]string)
+		}
+		props = e.Properties
+	case *expr.Relationship:
 		if e.Properties == nil {
 			e.Properties = make(map[string]string)
 		}

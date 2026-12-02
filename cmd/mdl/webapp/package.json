@@ -11,8 +11,7 @@
 		"react": "^19.2.8",
 		"react-dom": "^19.2.8",
 		"react-is": "^19.2.8",
-		"react-router-dom": "^7.18.2",
-		"svg-editor-tools": "github:dvictor/svg-editor-tools#1.0.1"
+		"react-router-dom": "^7.18.2"
 	},
 	"devDependencies": {
 		"@babel/core": "^8.0.1",
@@ -33,6 +32,7 @@
 		"file-loader": "^6.2.0",
 		"html-loader": "^5.1.0",
 		"html-webpack-plugin": "^5.6.8",
+		"jsdom": "^31.0.1",
 		"react-refresh": "^0.18.0",
 		"style-loader": "^4.0.0",
 		"typescript": "^5.9.3",
@@ -44,6 +44,7 @@
 	"scripts": {
 		"build": "NODE_ENV=production webpack",
 		"build:static": "NODE_ENV=production webpack --config webpack.config.static.js",
+		"build:viewer": "NODE_ENV=production webpack --config webpack.config.viewer.js",
 		"test": "vitest run",
 		"start": "webpack-dev-server",
 		"watch": "NODE_ENV=production webpack -w",

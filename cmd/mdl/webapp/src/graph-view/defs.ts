@@ -1,15 +1,35 @@
-import fontFaces from "../fonts.css?inline";
-import fontLicense from "@fontsource/inter/LICENSE?raw";
+/**
+ * EmbeddedFont is a font every graph carries in its own SVG, so that a saved
+ * file is drawn with the font its text was measured with.
+ */
+interface EmbeddedFont {
+	/** faces is the CSS that declares the font faces, with the font data inline. */
+	faces: string;
+	/** license is the copyright and license text that must accompany the font. */
+	license: string;
+}
+
+let embeddedFont: EmbeddedFont | undefined;
+
+/**
+ * embedDiagramFont makes every graph built afterwards carry the given font
+ * faces and their license. Pages that save standalone SVG files call it once
+ * at startup. Without it graphs carry no font and their text is drawn, and
+ * measured, with the fonts of the page that shows them.
+ */
+export function embedDiagramFont(faces: string, license: string): void {
+	embeddedFont = {faces, license};
+}
 
 /**
  * defs returns one graph's shared SVG definitions. Every id starts with prefix,
  * the graph's idPrefix, so definitions of graphs on the same page stay distinct.
  */
 export const defs = (prefix: string) => `
-<defs>
-	<style>${fontFaces}</style>
-	<metadata id="${prefix}inter-font-license">${fontLicense.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</metadata>
-	<marker id="${prefix}arrow" viewBox="0 0 10 10" refX="9" refY="5" 
+<defs>${embeddedFont ? `
+	<style>${embeddedFont.faces}</style>
+	<metadata id="${prefix}inter-font-license">${embeddedFont.license.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</metadata>` : ""}
+	<marker id="${prefix}arrow" viewBox="0 0 10 10" refX="9" refY="5"
 		markerWidth="8" markerHeight="8" orient="auto" markerUnits="strokeWidth">
 		<path fill="context-stroke" stroke="none" d="M0,0 L10,5 L0,10 Z" class="arrowHead"/>
 	</marker>

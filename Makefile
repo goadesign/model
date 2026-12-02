@@ -24,7 +24,7 @@ GO_PACKAGES=$(shell go list ./... | grep -v '/cmd/mdl/webapp/node_modules/')
 WEBAPP_DIR=cmd/mdl/webapp
 PNPM=pnpm
 WEBAPP_SRC_FILES=$(shell find $(WEBAPP_DIR)/src -type f \( -name '*.tsx' -o -name '*.ts' -o -name '*.css' -o -name '*.html' \) 2>/dev/null || true)
-WEBAPP_CONFIG_FILES=$(WEBAPP_DIR)/package.json $(WEBAPP_DIR)/tsconfig.json $(WEBAPP_DIR)/webpack.config.js $(WEBAPP_DIR)/webpack.config.base.js $(WEBAPP_DIR)/.babelrc.js
+WEBAPP_CONFIG_FILES=$(WEBAPP_DIR)/package.json $(WEBAPP_DIR)/tsconfig.json $(WEBAPP_DIR)/webpack.config.js $(WEBAPP_DIR)/webpack.config.base.js $(WEBAPP_DIR)/webpack.config.viewer.js $(WEBAPP_DIR)/.babelrc.js
 WEBAPP_BUILD_OUTPUT=$(WEBAPP_DIR)/dist/main.js
 
 # Only list test and build dependencies
@@ -66,6 +66,8 @@ $(WEBAPP_DIR)/node_modules/.install-timestamp: $(WEBAPP_DIR)/package.json $(WEBA
 $(WEBAPP_BUILD_OUTPUT): $(WEBAPP_SRC_FILES) $(WEBAPP_CONFIG_FILES) $(WEBAPP_DIR)/node_modules/.install-timestamp
 	@echo "Building React app..."
 	@cd $(WEBAPP_DIR) && $(PNPM) run build
+	@echo "Building embeddable viewer..."
+	@cd $(WEBAPP_DIR) && $(PNPM) run build:viewer
 
 # Phony target that depends on the actual build output
 build-ui: $(WEBAPP_BUILD_OUTPUT)
@@ -75,6 +77,7 @@ build-ui-force:
 	@echo "Force building React app..."
 	@cd $(WEBAPP_DIR) && $(PNPM) install --frozen-lockfile
 	@cd $(WEBAPP_DIR) && $(PNPM) run build
+	@cd $(WEBAPP_DIR) && $(PNPM) run build:viewer
 
 build:
 	@cd cmd/mdl && go install
@@ -86,7 +89,7 @@ serve: build
 # Clean build artifacts
 clean-ui:
 	@echo "Cleaning React build artifacts..."
-	@rm -rf $(WEBAPP_DIR)/dist/*
+	@rm -rf $(WEBAPP_DIR)/dist/* $(WEBAPP_DIR)/dist-viewer/*
 	@rm -f $(WEBAPP_DIR)/node_modules/.install-timestamp
 
 clean: clean-ui

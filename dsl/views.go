@@ -896,7 +896,9 @@ func Add(element any, dsl ...func()) {
 //
 // Link takes the relationship as defined by its source, destination and when
 // needed to distinguish its description as first arguments and an optional
-// function as last argument.
+// function as last argument. When several relationships between the source
+// and destination have the same description, the function names the one to
+// show with Key.
 //
 // The source and destination are identified by reference or by path. The path
 // consists of the element name if a top level element (person or software system)

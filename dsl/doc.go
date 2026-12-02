@@ -62,5 +62,13 @@ general shape of the DSL is:
 	        ├── Tag                             └── RelationshipStyle
 	        ├── HealthCheck
 	        └── Prop                        (* minus EnterpriseBoundaryVisible)
+
+Key and PreviousNames may also appear in Person, SoftwareSystem, Container,
+Component, DeploymentNode and InfrastructureNode: they keep what is saved for
+an element (its position in diagrams for example) across renames.
+
+Uses, Delivers and InteractsWith accept a function that may call Tag, Key,
+Prop, Transport, Calls, Publishes, Subscribes, Dispatches and Processes to
+describe the relationship.
 */
 package dsl

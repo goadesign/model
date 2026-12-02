@@ -2,6 +2,7 @@ package expr
 
 import (
 	"fmt"
+	"slices"
 
 	"goa.design/goa/v3/eval"
 )
@@ -226,22 +227,44 @@ func (vs *Views) Validate() error {
 				destID = dci.ContainerID
 			}
 
+			// A design may declare one relationship several times, by
+			// element and by path for example: these all match and any of
+			// them will do. Matches with different keys are different
+			// relationships and the link must say which one it shows.
+			var first *Relationship
+			ambiguous := false
 			IterateRelationships(func(r *Relationship) {
 				if r.Destination == nil {
 					return // a validation error was already created in model.Validate
 				}
-				if r.Source.ID == srcID && r.Destination.ID == destID && r.Description == desc {
+				if r.Source.ID == srcID && r.Destination.ID == destID && rv.matches(r) {
+					if first == nil {
+						first = r
+					} else if r.Key != first.Key {
+						ambiguous = true
+					}
 					if srcIsCI && destIsCI {
 						rci := r.Dup(sci.Element, dci.Element)
 						rci.LinkedRelationshipID = r.ID
-						sci.Relationships = append(sci.Relationships, rci)
+						// The instance has the copy already when the design
+						// declares the relationship twice.
+						if !slices.ContainsFunc(sci.Relationships, func(o *Relationship) bool { return o.ID == rci.ID }) {
+							sci.Relationships = append(sci.Relationships, rci)
+						}
 						r = rci
 					}
 					rv.RelationshipID = r.ID
 				}
 			})
 			if rv.RelationshipID == "" {
-				verr.Add(rv, "could not find relationship %q [%s -> %s] to add to view %q", desc, rv.Source.Name, rv.Destination.Name, v.Key)
+				if rv.Key != "" {
+					verr.Add(rv, "could not find relationship with key %q [%s -> %s] to add to view %q", rv.Key, rv.Source.Name, rv.Destination.Name, v.Key)
+				} else {
+					verr.Add(rv, "could not find relationship %q [%s -> %s] to add to view %q", desc, rv.Source.Name, rv.Destination.Name, v.Key)
+				}
+			}
+			if ambiguous {
+				verr.Add(rv, "Link: there exists multiple relationships between %q and %q with description %q, specify the relationship key.", rv.Source.Name, rv.Destination.Name, desc)
 			}
 		}
 		for _, selector := range v.SelectedRelationships {

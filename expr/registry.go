@@ -74,7 +74,7 @@ func Identify(element any) {
 		} else {
 			dest = e.DestinationPath
 		}
-		id = idify(e.Source.ID + ":" + dest + ":" + e.Description)
+		id = relationshipID(e.Source.ID, dest, e.Description, e.identityKey())
 		e.ID = id
 	default:
 		panic(fmt.Sprintf("element of type %T does not have an ID", element)) // bug

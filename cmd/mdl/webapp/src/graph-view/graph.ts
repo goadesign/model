@@ -1,6 +1,5 @@
 import {defs} from "./defs";
 import {create, setPosition} from "./svg-create";
-import {cursorInteraction} from "svg-editor-tools/lib/cursor-interaction";
 import {shapeLabelOffsetY, shapes} from "./shapes";
 import {
 	boxesOverlap,
@@ -52,6 +51,7 @@ import {
 	NodeContentLayout
 } from "./node-content";
 import {ValidatedLayout} from "./geometry";
+import {Identities, isPosition, tokenLayout} from "../viewer/identity";
 
 
 // Point and BBox interfaces are now imported from constants
@@ -146,6 +146,26 @@ export class GraphData {
 	metadata: any;
 	layoutDirection?: LayoutDirection;
 	validatedLayout?: ValidatedLayout;
+	/**
+	 * identities lists, for each node and edge, its ID, its key and the IDs it
+	 * used to have. The graph is built and drawn with IDs; saved layouts name
+	 * a node or edge by its key when it has one, so that renaming it keeps
+	 * its position.
+	 */
+	identities: Identities = {nodes: [], edges: []};
+	/**
+	 * confirmLeave makes the editor ask for confirmation before the page is
+	 * left with changes that were not saved. A page that saves each change
+	 * as it happens turns it off.
+	 */
+	confirmLeave = true;
+	/**
+	 * pageShortcuts makes the editor handle its keyboard shortcuts wherever
+	 * the keyboard is in the page, which suits a page that only shows the
+	 * editor. A page that shows a diagram among other content turns it off
+	 * and handles the keys it wants on the diagram itself.
+	 */
+	pageShortcuts = true;
 	colorToVarMap: Map<string, string> = new Map(); // For CSS custom properties theming
 	/**
 	 * svg is the element this graph draws into. Each graph has its own element,
@@ -588,7 +608,7 @@ export class GraphData {
 		// Inject metadata with current layout
 		const script = document.createElement('script')
 		script.setAttribute('type', 'application/json')
-		this.metadata.layout = this.exportLayout()
+		this.metadata.layout = tokenLayout(this.exportLayout(), this.identities)
 		script.append('<![CDATA[' + escapeCdata(JSON.stringify(this.metadata, null, 2)) + ']]>')
 		exportSvg.insertBefore(script, exportSvg.firstChild)
 		
@@ -769,7 +789,9 @@ export class GraphData {
 				n.y = point.y
 				continue
 			}
-			if (k.endsWith('-deleted')) {
+			// A position is the entry of a node, whatever its name looks
+			// like: a node may be keyed "e-mail" or "cache-deleted".
+			if (k.endsWith('-deleted') && !isPosition(v)) {
 				const edgeId = k.slice(2, -8); // Remove 'e-' prefix and '-deleted' suffix
 				const edge = this.edges.find(candidate => candidate.id === edgeId)
 				if (!edge || v !== true) {
@@ -778,7 +800,7 @@ export class GraphData {
 				edge.userDeletedVertices = true
 				continue
 			}
-			if (k.startsWith('e-')) {
+			if (k.startsWith('e-') && !isPosition(v)) {
 				const edge = this.edges.find(candidate => candidate.id === k.slice(2))
 				if (!edge || !Array.isArray(v)) {
 					throw new Error(`invalid edge layout entry ${k}`)
@@ -951,8 +973,26 @@ export class GraphData {
 		this.updateEdgesSel()
 	}
 
-	// Fit the entire graph to the current viewport
-	fitToView() {
+	/**
+	 * resize adapts the drawing to the current size of the element that
+	 * contains it, keeping the zoom and position. Pages call it when that
+	 * element changes size.
+	 */
+	resize() {
+		updatePanning(this)
+	}
+
+	/**
+	 * fitToView zooms and pans so that the whole drawing shows in the element
+	 * that contains the svg, centered with 40 pixels of padding, at a zoom
+	 * no larger than 2 and no smaller than minZoom. A drawing that does not
+	 * fit at minZoom is shown at minZoom: centered on an axis where it fits,
+	 * and with its top or left edge at the padding on an axis where it does
+	 * not, so that it reads from its start. The editor keeps the default;
+	 * the embeddable viewer passes the smallest zoom at which a diagram is
+	 * still readable when it fits a view by itself.
+	 */
+	fitToView(minZoom = 0.1) {
 		const contentBounds = this.calculateContentBounds()
 		
 		// Handle edge case where there's no content
@@ -973,7 +1013,7 @@ export class GraphData {
 		const optimalZoom = Math.min(zoomX, zoomY)
 		
 		// Clamp zoom between reasonable bounds
-		const finalZoom = Math.max(Math.min(optimalZoom, 2), 0.1)
+		const finalZoom = Math.max(Math.min(optimalZoom, 2), minZoom)
 		
 		// Calculate content center in drawing coordinates
 		const contentCenterX = contentBounds.x + contentBounds.width / 2
@@ -984,9 +1024,19 @@ export class GraphData {
 		const viewportCenterY = viewportHeight / 2
 		
 		// Calculate translation needed to center content in viewport
-		// With translate(x,y) scale(zoom), translation is in screen coordinates
-		const translateX = viewportCenterX - (contentCenterX * finalZoom)
-		const translateY = viewportCenterY - (contentCenterY * finalZoom)
+		// With translate(x,y) scale(zoom), translation is in screen coordinates.
+		// Centering puts the left (top) edge of the content at the padding or
+		// beyond when the content fits on that axis, and before it when it
+		// does not: the larger of the two translations centers what fits and
+		// aligns the rest to its left (top) edge.
+		const translateX = Math.max(
+			viewportCenterX - (contentCenterX * finalZoom),
+			padding - contentBounds.x * finalZoom,
+		)
+		const translateY = Math.max(
+			viewportCenterY - (contentCenterY * finalZoom),
+			padding - contentBounds.y * finalZoom,
+		)
 		
 		// Apply zoom and translation transform
 		const zoomGroup = this.svg.querySelector('g.zoom') as SVGGElement
@@ -1863,14 +1913,18 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 			{ element, event: 'mousedown', handler: onMouseDownHandler as any },
 			{ element, event: 'touchstart', handler: onMouseDownHandler as any }
 		)
+		// A drag in progress listens on the document until the button is
+		// released: the cleanup must end it too.
+		return removeListeners
 	}
 
-	addDnd(svg)
+	const endDrag = addDnd(svg)
 	svg.addEventListener('click', onClick)
 	eventListeners.push({ element: svg, event: 'click', handler: onClick })
 	
 	// Return cleanup function
 	return () => {
+		endDrag()
 		eventListeners.forEach(({ element, event, handler }) => {
 			element.removeEventListener(event, handler)
 		})
@@ -1900,7 +1954,7 @@ export function addCursorInteraction(data: GraphData, dragMode: 'pan' | 'select'
 	const eventListeners: Array<{ element: Element | Window, event: string, handler: EventListener }> = []
 
 	const beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-		if (!data.changed()) return
+		if (!data.confirmLeave || !data.changed()) return
 		e.preventDefault()
 		e.returnValue = ''
 	}
@@ -2035,8 +2089,10 @@ export function addCursorInteraction(data: GraphData, dragMode: 'pan' | 'select'
 				break
 		}
 	}
-	window.addEventListener('keydown', keyDownHandler)
-	eventListeners.push({ element: window, event: 'keydown', handler: keyDownHandler })
+	if (data.pageShortcuts) {
+		window.addEventListener('keydown', keyDownHandler)
+		eventListeners.push({ element: window, event: 'keydown', handler: keyDownHandler })
+	}
 
 	// Custom cursor interaction with pan-first behavior
 	const customInteractionCleanup = addCustomCursorInteraction(data, {
@@ -2294,7 +2350,9 @@ export function restoreViewState(data: GraphData): boolean {
 	// Restore zoom and transform
 	const zoomGroup = data.svg.querySelector('g.zoom') as SVGGElement;
 	if (zoomGroup) {
-		zoomGroup.setAttribute('transform', `scale(${state.zoom}) translate(${state.transform.x}, ${state.transform.y})`);
+		// The position is in page units: it comes before the zoom, as
+		// fitToView and the pan and zoom handlers write it.
+		zoomGroup.setAttribute('transform', `translate(${state.transform.x}, ${state.transform.y}) scale(${state.zoom})`);
 		updatePanning(data);
 	}
 	

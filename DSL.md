@@ -22,6 +22,20 @@ var _ = Design("[name]", "[description]", func() {
     var Person = Person("<name>", "[description]", func() {
         Tag("<name>", "[name]") // as many tags as needed
 
+        // Key sets an identifier that stays the same when the element is
+        // renamed. Diagram layouts are saved by key when there is one. Key
+        // may also appear in SoftwareSystem, Container, Component,
+        // DeploymentNode, InfrastructureNode and in the relationship
+        // functions below.
+        Key("<key>")
+
+        // PreviousNames lists earlier names of the element so that data
+        // saved under its earlier IDs can be found: its own, and that of its
+        // children and relationships, which a key on the element does not
+        // cover. PreviousNames may also appear in SoftwareSystem, Container,
+        // Component, DeploymentNode and InfrastructureNode.
+        PreviousNames("<name>", "[name]") // as many names as needed
+
         // URL where more information about this system can be found.
         URL("<url>")
 
@@ -34,6 +48,40 @@ var _ = Design("[name]", "[description]", func() {
         // Adds a uni-directional relationship between this person and the given element.
         Uses(Element, "<description>", "[technology]", Synchronous /* or Asynchronous */, func() {
             Tag("<name>", "[name]") // as many tags as needed
+
+            // Key identifies the relationship. Two relationships between the
+            // same elements with the same description are distinct when
+            // their keys differ.
+            Key("<key>")
+
+            // Prop defines an arbitrary set of associated key-value pairs.
+            Prop("<name>", "<value>")
+
+            // The functions below describe what the relationship carries.
+            // Diagrams ignore them; tools that read the generated JSON
+            // (documentation, code generators, checks) use them. They may
+            // appear in Uses, InteractsWith and Delivers.
+
+            // Transport names the protocol used to call the destination:
+            // "grpc", "http", "mcp", "amqp" and so on.
+            Transport("<protocol>")
+
+            // Calls lists what is invoked on the destination: its methods,
+            // or whatever the transport calls. The names must be methods of
+            // the Goa service a destination container is defined from,
+            // unless Transport names a protocol other than "grpc" and "http".
+            Calls("<name>", "[name]") // as many names as needed
+
+            // Publishes and Subscribes list the topics of a Pulse
+            // (https://github.com/goadesign/pulse) event stream published
+            // for or consumed from the destination.
+            Publishes("<stream>", "[topic]")  // as many topics as needed
+            Subscribes("<stream>", "[topic]") // as many topics as needed
+
+            // Dispatches and Processes list the jobs of a Pulse worker pool
+            // handed to the destination or run for it.
+            Dispatches("<pool>", "[job]") // as many jobs as needed
+            Processes("<pool>", "[job]")  // as many jobs as needed
         })
 
         // Adds an interaction between this person and another.
@@ -89,8 +137,10 @@ var _ = Design("[name]", "[description]", func() {
 
         // Container may also refer to a Goa service in which case the name
         // and description are taken from the given service definition and
-        // the technology is set to "Go and Goa v3".
-        var Container = Container(GoaService, func() {
+        // the technology is set to "Go and Goa v3". The service may be
+        // followed by the name to show instead of the service name. The
+        // generated JSON records the service name in either case.
+        var Container = Container(GoaService, "[name]", func() {
             // ... see above
 
             // Component defines a component within a container.
@@ -384,6 +434,11 @@ var _ = Design("[name]", "[description]", func() {
 
             // Set of relationships that make up dynamic diagram.
             Link(Source, Destination, func() {
+
+                // Key names the relationship to show when several
+                // relationships between the two elements have the same
+                // description.
+                Key("<key>")
 
                 // Vertices lists the x and y coordinate of the vertices used to
                 // render the relationship. The number of arguments must be even.

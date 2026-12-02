@@ -153,3 +153,128 @@ yarn watch
 
 `yarn watch` will watch for changes in the webapp files and recompile. 
 Simply refresh the browser to see the changes.
+
+## Embeddable viewer
+
+Other pages can show a view of a model with the `ModelViewer` React
+component. It draws the view with the editor's code, lets the user pan, zoom,
+select and move nodes, and tells the page what happened.
+
+`mdl viewer-bundle` writes the component out of the `mdl` binary:
+
+```
+mdl viewer-bundle -out vendor/model-viewer
+```
+
+| File | Content |
+| --- | --- |
+| `model-viewer.js` | One ES module exporting `ModelViewer`. It imports `react` and `react/jsx-runtime` from the page. |
+| `model-viewer.d.ts` | Type declarations of the component, its props and its ref. |
+| `LICENSE.elk.txt` | License of the ELK layout engine the module contains. |
+| `manifest.json` | `modelVersion`, the `goa.design/model` version the viewer was built from, and `sha256`, the digest of `model-viewer.js`. |
+
+Run the `mdl` of the `goa.design/model` version your project depends on (for
+example `go run goa.design/model/cmd/mdl viewer-bundle -out DIR`) so that the
+viewer reads the JSON that version produces. `modelVersion` and `sha256` let
+a build check that the copy it keeps is the one that version wrote.
+
+```tsx
+import {ModelViewer} from "./vendor/model-viewer/model-viewer.js";
+
+<ModelViewer
+    modelJson={modelJson}       // JSON written by "mdl gen" or mdl.RunDSL
+    viewKey="containers"
+    layoutJson={layoutJson}     // {"containers": {"orders": {"x": 0, "y": 380}}}
+    badges={{orders: {label: "Checked", tone: "success"}}}
+    diffMarks={{gateway: "changed"}}
+    highlightedKeys={new Set(["orders"])}
+    selectedKey={selected}
+    onSelect={setSelected}
+    onSaveLayout={(viewKey, layout) => save(viewKey, layout)}
+/>
+```
+
+Every prop that names an element or relationship uses its key (see `Key` in
+the DSL), or its ID when it has no key.
+
+The viewer is made to sit among other content. A click selects: it never
+follows the link of an element. It handles the keyboard only while the
+keyboard is on it, and leaves every key it has no use for to the page.
+
+- **Layout.** `layoutJson` holds the saved layout of each view by view key:
+  the position of each node and the routes of relationships, shaped by the
+  user or computed when the layout was reset.
+  Nodes with a saved position are drawn there and never move by themselves;
+  nodes without one are placed just outside them; with no saved position the
+  whole view is laid out automatically. Relationships between the same two
+  nodes are bent apart; these bend points follow the nodes and are not saved
+  until the user moves them. `onSaveLayout` receives the layout of the view
+  each time the user changes it or it is reset: store it as given and hand
+  it back under the view key. A layout from the page is drawn when it
+  differs from what the viewer shows. It is the layout the `mdl` editor
+  keeps in the SVG files it saves, which `mdl serve` also answers at
+  `/data/layout.json`, so a layout made in the editor can be given to the
+  viewer. A position saved under a key survives renames of that element;
+  what was saved under IDs is found again after a rename declared with
+  `PreviousNames`.
+- **Overlays.** `badges` draws a short label on an element, `diffMarks` marks
+  elements and relationships as added, changed or removed, `highlightedKeys`
+  emphasizes them, and `proposed` draws elements and relationships that are
+  not in the model as dashed proposals. A proposed element that names a
+  `parentKey` is drawn inside that element's boundary when the view shows it.
+  Proposals are not part of the saved layout or of the exported SVG.
+- **Menu.** `contextActions` returns the entries of the menu opened with the
+  secondary button on an element or relationship, or with Enter, the Menu
+  key or Shift+F10 on the selection.
+- **Zoom.** A view is shown whole when it is first drawn, when it gains,
+  loses or moves nodes and when its layout is reset, unless that takes a
+  zoom below 60%, where element titles and relationship labels become too
+  small to read. Such a view is shown at 60%, from its top or left edge
+  where it does not fit, and the user pans or zooms to see the rest. Until
+  the user zooms or pans, a change of the viewer's size fits the view again
+  the same way. Three buttons at the bottom right of the viewer zoom in,
+  zoom out and show the whole diagram however small. They are drawn when
+  the view has something to show, and are part of neither the exported SVG
+  nor the layout.
+- **Keyboard.** The arrow keys move the selection from one element or
+  relationship to the next, Escape clears it, and `+`, `-` and `0` zoom in,
+  zoom out and show the whole diagram, like the buttons, which Tab reaches.
+- **Ref.** `exportSVG()` returns the diagram as an SVG document (and fails,
+  like saving in the editor, when the layout breaks the rules a saved diagram
+  must follow), `resetLayout()` lays the view out again, and `fit()` shows
+  the whole diagram, however small.
+
+What the viewer needs from the page:
+
+- **React.** The module imports `react` and `react/jsx-runtime`; the page
+  provides them.
+- **Styles and markup.** The viewer adds one `<style>` element to the
+  document head: a content security policy must allow inline styles for it
+  to apply. It builds part of its drawing by assigning markup to an
+  element, which a page that enforces Trusted Types must allow.
+- **Images.** The icons of element styles are images at the URLs the design
+  gives. A page that must not load images from other sites passes
+  `icons={false}`; the viewer then loads nothing from outside the page.
+- **Font.** Diagram text asks for Inter and falls back to the system
+  sans-serif font. Unlike the editor, the viewer does not carry Inter: load
+  it in the page, before the viewer is shown, for diagrams that look like
+  the ones `mdl` writes. The size of a text is measured once per page, so a
+  font that arrives after the first diagram is drawn changes the size of
+  nothing, in that diagram or in later ones. The SVG `exportSVG()` returns
+  names Inter without embedding it.
+- **Links.** The viewer does not follow the URL of an element. The page
+  learns what was selected from `onSelect` and can open the URL it finds in
+  the model, or offer it in the menu through `contextActions`.
+
+Colors come from CSS custom properties (`--mdl-accent`, `--mdl-success`,
+`--mdl-warning`, `--mdl-neutral`, `--mdl-danger`, `--mdl-selection`,
+`--mdl-surface`, `--mdl-text`) that a page may set on or above the viewer,
+for example on the element that holds it to give it a dark theme. The
+viewer never sets them itself; each one the page leaves unset takes the
+viewer's own light color. Badges and difference marks write their label in
+the surface color on their tone, so a page that darkens the surface picks
+light tones.
+
+Build the viewer with `pnpm run build:viewer`; `make build-ui` builds it with
+the editor. The output in `dist-viewer/` is committed, like `dist/`, because
+the `mdl` binary embeds it.

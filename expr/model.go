@@ -2,6 +2,7 @@ package expr
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"goa.design/goa/v3/eval"
@@ -86,6 +87,9 @@ func (m *Model) Validate() error {
 		r.Destination = eh.GetElement()
 	})
 
+	m.validateKeys(verr)
+	validateCalls(verr)
+
 	return verr
 }
 
@@ -108,7 +112,11 @@ func (m *Model) Finalize() {
 					if eci.ContainerID == dc.ID {
 						rc := r.Dup(ci.Element, eci.Element)
 						rc.LinkedRelationshipID = r.ID
-						ci.Relationships = append(ci.Relationships, rc)
+						// A deployment view may already have copied the
+						// relationship onto the instance.
+						if !slices.ContainsFunc(ci.Relationships, func(o *Relationship) bool { return o.ID == rc.ID }) {
+							ci.Relationships = append(ci.Relationships, rc)
+						}
 					}
 				})
 			}
@@ -331,8 +339,8 @@ func (m *Model) AddDeploymentNode(d *DeploymentNode) *DeploymentNode {
 // addImpliedRelationships adds relationships from src to element with ID destID
 // and its parents (container system software and component container) based on
 // the properties of existing. It only adds a relationship if one doesn't
-// already exist with the same description. It also does not add relationships
-// between elements that belong to the same lineage.
+// already exist with the same description and key. It also does not add
+// relationships between elements that belong to the same lineage.
 func addImpliedRelationships(src ElementHolder, destElem *Element, existing *Relationship) {
 	var (
 		srcElem = src.GetElement()
@@ -356,7 +364,8 @@ func addImpliedRelationships(src ElementHolder, destElem *Element, existing *Rel
 	// Make sure there isn't an existing relationship.
 	exists := false
 	for _, r := range srcElem.Relationships {
-		if r.Destination.ID == destElem.ID && r.Description == existing.Description {
+		if r.Destination.ID == destElem.ID && r.Description == existing.Description &&
+			r.identityKey() == existing.identityKey() {
 			exists = true
 			break
 		}

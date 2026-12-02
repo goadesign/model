@@ -1,0 +1,213 @@
+// This file draws what a page lays over a diagram: badges, difference marks,
+// emphasis, selection and the look of proposals. Each function redraws its
+// overlay from scratch on a drawn graph, so calling it again with other data
+// replaces what it drew before.
+//
+// Nodes and relationships are styled by different functions because the
+// editor draws a relationship again, as a new element, each time one of its
+// nodes moves: styleRelationships runs again then, and leaves nodes alone.
+//
+// Badges and difference marks are drawn in a layer of their own, above the
+// nodes, and never inside a node: the size of a node is measured from what
+// its group contains, and that size decides where relationships attach and
+// how the diagram is laid out.
+
+import {create} from "../graph-view/svg-create";
+import {GraphData} from "../graph-view/graph";
+import {Badge, DiffMark} from "./types";
+
+/** diffLabels spells out each difference so that color is never the only cue. */
+const diffLabels: Record<DiffMark, string> = {
+	added: "+ Added",
+	changed: "~ Changed",
+	removed: "− Removed",
+};
+
+/** diffClasses lists the class a node or relationship gets for each difference. */
+const diffClasses = Object.keys(diffLabels).map(mark => `mdl-diff-${mark}`);
+
+/** RelationshipStyles is what a page lays over the relationships of a diagram, by graph ID. */
+export interface RelationshipStyles {
+	/** proposed lists the relationships that are proposals rather than part of the model. */
+	proposed: ReadonlySet<string>;
+	/** marks holds the difference of each marked relationship. */
+	marks: ReadonlyMap<string, DiffMark>;
+	/** highlighted lists the relationships to emphasize. */
+	highlighted: ReadonlySet<string>;
+	/** selected is the selected relationship, if one is. */
+	selected?: string;
+}
+
+const layerClass = "mdl-overlays";
+const pillHeight = 26;
+const pillInset = 8;
+
+/** applyBadges draws the badge of each node at its top right corner. */
+export function applyBadges(graph: GraphData, badges: Map<string, Badge>): void {
+	const layer = overlayLayer(graph);
+	removeAll(layer, "g.mdl-badge");
+	for (const node of graph.nodes()) {
+		const badge = badges.get(node.id);
+		if (!badge) {
+			continue;
+		}
+		const pill = drawPill(badge.label, node.id, "right", "mdl-badge", `mdl-tone-${badge.tone}`);
+		if (badge.detail) {
+			const title = create.element("title");
+			title.textContent = badge.detail;
+			pill.append(title);
+		}
+		layer.append(pill);
+	}
+	positionOverlays(graph);
+}
+
+/**
+ * applyDiffMarks labels each marked node at its top left corner and tags it
+ * with a class per difference.
+ */
+export function applyDiffMarks(graph: GraphData, marks: ReadonlyMap<string, DiffMark>): void {
+	const layer = overlayLayer(graph);
+	removeAll(layer, "g.mdl-diff-mark");
+	for (const node of graph.nodes()) {
+		node.ref.classList.remove(...diffClasses);
+		const mark = marks.get(node.id);
+		if (!mark) {
+			continue;
+		}
+		node.ref.classList.add(`mdl-diff-${mark}`);
+		layer.append(drawPill(diffLabels[mark], node.id, "left", "mdl-diff-mark", `mdl-diff-mark-${mark}`));
+	}
+	positionOverlays(graph);
+}
+
+/**
+ * positionOverlays moves every badge and difference mark to the corner of
+ * its node. Callers run it again whenever nodes may have moved.
+ */
+export function positionOverlays(graph: GraphData): void {
+	const layer = graph.svg.querySelector<SVGGElement>(`g.${layerClass}`);
+	if (!layer) {
+		return;
+	}
+	for (const pill of layer.querySelectorAll<SVGGElement>("g[data-node]")) {
+		const node = graph.nodesMap.get(pill.dataset.node);
+		if (!node) {
+			pill.remove();
+			continue;
+		}
+		const half = node.width / 2 - Number(pill.dataset.width) / 2 - pillInset;
+		const x = node.x + (pill.dataset.side === "right" ? half : -half);
+		pill.setAttribute("transform", `translate(${x}, ${node.y - node.height / 2})`);
+	}
+}
+
+/**
+ * removeOverlayLayer removes the layer of badges and marks from the drawing.
+ * The functions that draw them create it again when needed.
+ */
+export function removeOverlayLayer(graph: GraphData): void {
+	graph.svg.querySelector(`g.${layerClass}`)?.remove();
+}
+
+/** applyHighlights emphasizes the given nodes and no others. */
+export function applyHighlights(graph: GraphData, ids: ReadonlySet<string>): void {
+	for (const node of graph.nodes()) {
+		node.ref.classList.toggle("mdl-highlighted", ids.has(node.id));
+	}
+}
+
+/** applySelection shows the node with the given ID, if any, as the only selected node. */
+export function applySelection(graph: GraphData, id: string | undefined): void {
+	for (const node of graph.nodes()) {
+		if (Boolean(node.selected) !== (node.id === id)) {
+			graph.setNodeSelected(node, node.id === id);
+		}
+	}
+}
+
+/** markProposed tags the nodes that are proposals rather than part of the model. */
+export function markProposed(graph: GraphData, ids: ReadonlySet<string>): void {
+	for (const node of graph.nodes()) {
+		node.ref.classList.toggle("mdl-proposed", ids.has(node.id));
+	}
+}
+
+/**
+ * styleRelationships tags every relationship of the graph for what the page
+ * lays over it: the look of a proposal, a difference, emphasis and
+ * selection. The editor draws a relationship again, without any of these,
+ * each time one of its nodes moves and each time the view is laid out, so
+ * callers run it again then. It touches no node: nodes the user selected
+ * together stay selected.
+ */
+export function styleRelationships(graph: GraphData, styles: RelationshipStyles): void {
+	for (const edge of graph.edges) {
+		const classes = edge.ref.classList;
+		classes.toggle("mdl-proposed", styles.proposed.has(edge.id));
+		classes.toggle("mdl-highlighted", styles.highlighted.has(edge.id));
+		classes.toggle("mdl-selected", edge.id === styles.selected);
+		const mark = styles.marks.get(edge.id);
+		classes.remove(...diffClasses);
+		removeAll(edge.ref, "title.mdl-diff-title");
+		if (mark) {
+			classes.add(`mdl-diff-${mark}`);
+			// A title takes no room, so it does not change the size of the edge.
+			const title = create.element("title", {}, "mdl-diff-title");
+			title.textContent = diffLabels[mark];
+			edge.ref.append(title);
+		}
+	}
+}
+
+/** overlayLayer returns the layer drawn above the nodes, creating it once per drawing. */
+function overlayLayer(graph: GraphData): SVGGElement {
+	const zoom = graph.svg.querySelector("g.zoom");
+	let layer = zoom.querySelector<SVGGElement>(`:scope > g.${layerClass}`);
+	if (!layer) {
+		layer = create.element("g", {}, layerClass) as SVGGElement;
+		zoom.append(layer);
+	}
+	return layer;
+}
+
+/**
+ * drawPill builds a rounded label sized to its text, with the given classes.
+ * It records the node and the corner it belongs to; positionOverlays places it.
+ */
+function drawPill(label: string, nodeID: string, side: "left" | "right", ...classes: string[]): SVGGElement {
+	const group = create.element("g") as SVGGElement;
+	group.classList.add(...classes);
+	const text = create.element("text", {
+		"font-size": "14",
+		"font-weight": "600",
+		"dominant-baseline": "central",
+		"text-anchor": "middle",
+	}) as SVGTextElement;
+	text.textContent = label;
+	// The text must be in the document to be measured with the font it is
+	// drawn with.
+	const probe = create.element("svg", {width: "0", height: "0"}) as SVGSVGElement;
+	probe.append(text);
+	document.body.append(probe);
+	const width = Math.ceil(text.getBBox().width) + 20;
+	probe.remove();
+
+	const background = create.element("rect", {
+		x: String(-width / 2),
+		y: String(-pillHeight / 2),
+		width: String(width),
+		height: String(pillHeight),
+		rx: String(pillHeight / 2),
+	});
+	group.append(background, text);
+	group.dataset.node = nodeID;
+	group.dataset.side = side;
+	group.dataset.width = String(width);
+	return group;
+}
+
+/** removeAll removes the descendants of root that match the selector. */
+function removeAll(root: Element, selector: string): void {
+	root.querySelectorAll(selector).forEach(element => element.remove());
+}

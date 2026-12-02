@@ -11,6 +11,9 @@ type (
 		*Element
 		Components Components
 		System     *SoftwareSystem
+		// ServiceName is the name of the Goa service the container was
+		// defined from, empty if the container was defined by name.
+		ServiceName string
 	}
 
 	// Containers is a slice of containers that can be easily
