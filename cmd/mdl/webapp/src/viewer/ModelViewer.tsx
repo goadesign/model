@@ -151,7 +151,7 @@ const viewerStyles = `
 	.edge.selected path, .edge.selected rect { stroke: ${color.selection}; }
 	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
 
-	.mdl-dim-unhighlighted :is(.node, .edge):not(.mdl-highlighted, .selected, .mdl-selected, :hover) {
+	.mdl-dim-unhighlighted :is(g.node, g.edge):not(.mdl-highlighted, .selected, .mdl-selected, :hover) {
 		opacity: 0.35;
 	}
 
