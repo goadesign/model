@@ -18,7 +18,7 @@ import React, {
 } from "react";
 
 import graphStyles from "../graph-view/graph.css?inline";
-import {buildGraph, buildGraphView, getZoom, GraphData, limitManualZoom, setZoomCentered} from "../graph-view/graph";
+import {buildGraph, buildGraphView, getZoom, GraphData, limitViewerZoom, setZoomCentered} from "../graph-view/graph";
 import {elementStyle, parseView} from "../parseModel";
 import {
 	Box,
@@ -991,7 +991,9 @@ async function draw(
 		graph.importLayout(layout as Parameters<GraphData["importLayout"]>[0]);
 	}
 
-	const view = buildGraph(graph, () => {}, "pan");
+	const view = buildGraph(graph, () => {}, "pan", (current, direction) =>
+		limitViewerZoom(graph, current * zoomStep ** -direction, current),
+	);
 	container.querySelector("svg")?.remove();
 	container.prepend(view.svg);
 	markProposed(graph, proposedIDs);
@@ -1172,12 +1174,12 @@ function fit(drawing: Drawing, how: Fit): void {
 
 /**
  * zoomBy zooms the drawing by factor around the center of the viewer.
- * A view already shown below ten percent can zoom back to its whole fit.
+ * A wide view can zoom out to its whole fit below ten percent.
  */
 function zoomBy(drawing: Drawing, factor: number): void {
 	const graph = drawing.graph;
 	const current = getZoom(graph);
-	setZoomCentered(graph, limitManualZoom(graph, current * factor, current));
+	setZoomCentered(graph, limitViewerZoom(graph, current * factor, current));
 }
 
 /**

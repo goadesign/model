@@ -1195,8 +1195,14 @@ function escapeCdata(code: string) {
  * editor's mouse, wheel, and keyboard handling to that graph. Calling it again
  * for the same graph redraws the same svg and replaces the earlier handlers.
  * onNodeSelect receives the selected node; the caller places the returned svg.
+ * A viewer can supply its own wheel zoom to match its zoom buttons.
  */
-export const buildGraph = (data: GraphData, onNodeSelect: (n: Node) => void, dragMode: 'pan' | 'select') => {
+export const buildGraph = (
+	data: GraphData,
+	onNodeSelect: (n: Node) => void,
+	dragMode: 'pan' | 'select',
+	wheelZoom?: (current: number, direction: number) => number,
+) => {
 	const svg = data.svg
 	svg.setAttribute('width', '100%')
 	svg.setAttribute('height', '100%')
@@ -1212,7 +1218,7 @@ export const buildGraph = (data: GraphData, onNodeSelect: (n: Node) => void, dra
 	data.updateGridDisplay()
 
 	// Call addCursorInteraction with dragMode
-	addCursorInteraction(data, dragMode)
+	addCursorInteraction(data, dragMode, wheelZoom)
 
 	return {
 		svg,
@@ -1927,7 +1933,12 @@ function addCustomCursorInteraction(data: GraphData, conn: {
  * an earlier call. The cleanup function is stored as the svg's
  * __cursorInteractionCleanup; the editor calls it when it removes the graph.
  */
-export function addCursorInteraction(data: GraphData, dragMode: 'pan' | 'select') {
+export function addCursorInteraction(
+	data: GraphData,
+	dragMode: 'pan' | 'select',
+	wheelZoom = (current: number, direction: number) =>
+		Math.max(minimumManualZoom, Math.min(maximumManualZoom, current - direction * 0.1)),
+) {
 	const svg = data.svg
 	// Clean up any existing event listeners to prevent conflicts
 	const existingCleanup = (svg as any).__cursorInteractionCleanup
@@ -2008,12 +2019,8 @@ export function addCursorInteraction(data: GraphData, dragMode: 'pan' | 'select'
 	const wheelHandler = (e: WheelEvent) => {
 		// Handle wheel zoom directly without relying on shortcuts
 		// deltaY > 0 means scrolling down (zoom out), deltaY < 0 means scrolling up (zoom in)
-		const direction = Math.sign(e.deltaY)
 		const currentZoom = getZoom(data)
-		const targetZoom = currentZoom < minimumManualZoom
-			? currentZoom * 1.2 ** -direction
-			: currentZoom - direction * 0.1
-		const newZoom = limitManualZoom(data, targetZoom, currentZoom)
+		const newZoom = wheelZoom(currentZoom, Math.sign(e.deltaY))
 		
 		if (newZoom !== currentZoom) {
 			// Convert absolute screen coordinates to SVG-relative coordinates
@@ -2289,10 +2296,10 @@ function updatePanningOptimized(graphData: GraphData) {
 	svg.setAttribute('height', String(h * zoom))
 }
 
-/** limitManualZoom lets a user zoom within the range of the view's current fit. */
-export function limitManualZoom(graph: GraphData, target: number, current: number): number {
-	const floor = target < minimumManualZoom && current < minimumManualZoom
-		? Math.min(minimumManualZoom, viewportFit(graph).scale)
+/** limitViewerZoom allows a smaller whole fit without zooming in after a resize. */
+export function limitViewerZoom(graph: GraphData, target: number, current: number): number {
+	const floor = target < minimumManualZoom
+		? Math.min(minimumManualZoom, current, viewportFit(graph).scale)
 		: minimumManualZoom
 	return Math.min(maximumManualZoom, Math.max(floor, target))
 }
