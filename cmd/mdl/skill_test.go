@@ -141,6 +141,9 @@ func TestInstallSkills(t *testing.T) {
 			assert.NoFileExists(t, path)
 		}
 		assert.Equal(t, "Personal notes", readSkillFile(t, nearby))
+		for _, path := range obsolete[1:] {
+			assert.NoDirExists(t, filepath.Dir(path))
+		}
 		assert.NoFileExists(t, skillFile(root, agentsSkillsDir, arrangingSkillName))
 	})
 

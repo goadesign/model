@@ -22,9 +22,9 @@ Use this order when design goals conflict:
    meaning.
 
 Never omit, reverse, reparent, or relabel architecture merely to make a diagram
-look cleaner. If a truthful view is unreadable, check its scope and try the layout controls. Split it into focused
-views when one drawing cannot communicate the whole question clearly. Keep the
-main view representative of the whole system.
+look cleaner. When a truthful view is hard to read, check its scope and try the
+layout controls. Split it into focused views when one drawing cannot answer
+the whole question clearly. Keep the main view representative of the system.
 
 ## Workflow
 
@@ -176,8 +176,10 @@ rendered result.
   its description.
 - Give every element a name and a short description of what it does. For
   example, describe a Catalog as “Finds archived editions by title.” Make the
-  element kind clear in the rendered view. Use the exposed metadata or explain
-  the visual distinction in the key.
+  element kind clear in the rendered view. Model shows a metadata line by
+  default, such as `[Container: Go]`. Use `ShowMetadata()` in an
+  `ElementStyle` to enable the line explicitly, or explain the visual
+  distinction in the key.
 - Name the technology of every container and component once the design
   establishes it, including stores and workers. For example, declare
   `Container("Catalog", "Finds archived editions by title.", "Go")`.
@@ -267,7 +269,7 @@ use `Unlink` when an incidental relationship is outside that purpose.
 ### Fit the complete view
 
 Keep the automatic result when its hierarchy, spacing, labels, and edge routing
-communicate the view's question clearly. For a view that looks too wide or tall
+communicate the view's question clearly. If a valid drawing is too wide or tall
 at its intended size, choose an `AutoLayout` direction that fits the flow. Set
 `RankSeparation`, `NodeSeparation`, and `EdgeSeparation` inside `AutoLayout`
 when the ranks, neighbouring boxes, or lines need different spacing. Use

@@ -223,9 +223,12 @@ clients, it uses `.agents/skills`.
 
 If a project has an unchanged `editing-model-diagrams` skill from an earlier
 release, the installer removes that copy after writing the selected skills.
+It also removes the previous skill directory when it is empty.
 Re-running the command with unchanged files is safe. A locally edited file
 stops installation and the message names the path. Use `-force` to replace or
 remove local edits explicitly.
+
+Go applications can read both guides from the `goa.design/model/skills` package.
 
 #### Showing diagrams in your own pages
 

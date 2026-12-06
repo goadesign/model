@@ -201,11 +201,32 @@ func installSkills(
 		results = append(results, skillInstallResult{agent: state.agent, path: state.path, changed: state.changed})
 	}
 	for _, path := range obsolete {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, nil, fmt.Errorf("remove previous diagram skill %s: %w", path, err)
+		if err := removeCombinedSkill(path); err != nil {
+			return nil, nil, err
 		}
 	}
 	return results, obsolete, nil
+}
+
+// removeCombinedSkill retires the old file and its directory when empty.
+func removeCombinedSkill(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove previous diagram skill %s: %w", path, err)
+	}
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("inspect previous diagram skill directory %s: %w", dir, err)
+	case len(entries) > 0:
+		return nil
+	}
+	if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove empty diagram skill directory %s: %w", dir, err)
+	}
+	return nil
 }
 
 // selectedDiagramSkills returns both shipped skills when the operator omits a name.
