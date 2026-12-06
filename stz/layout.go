@@ -55,8 +55,9 @@ func (w *Workspace) Layout() WorkspaceLayout {
 	return layout
 }
 
-// ApplyLayout merges the layout into the views of w. Each relationship shown
-// once keeps its bend by ID. Repeated relationships match by ID and order.
+// ApplyLayout merges the layout into the views of w. A relationship use
+// matches by ID and order. A single saved bend can follow a renumbered
+// relationship when the view shows it once.
 func (w *Workspace) ApplyLayout(layout WorkspaceLayout) {
 	for _, v := range allViews(w.Views) {
 		if vl, ok := layout[v.Key]; ok {
@@ -74,40 +75,35 @@ func (w *Workspace) ApplyLayout(layout WorkspaceLayout) {
 	}
 }
 
-// applyRelationshipLayout matches a single use by ID even when it is
-// renumbered. A repeated use needs a unique order in the view and layout.
-// Structurizr layouts cannot name different uses at the same order.
+// applyRelationshipLayout prefers the unique match for the current order.
+// When both the view and layout contain one use, the ID alone can match it
+// across renumbering. Structurizr cannot name different uses at the same order.
 func applyRelationshipLayout(current, saved []*mdl.RelationshipView) {
 	type use struct{ id, order string }
 	byID := make(map[string]int)
-	for _, link := range current {
-		byID[link.ID]++
-	}
-	slotOf := func(link *mdl.RelationshipView) use {
-		if byID[link.ID] == 1 {
-			return use{id: link.ID}
-		}
-		return use{id: link.ID, order: link.Order}
-	}
 	byOrder := make(map[use]int)
 	for _, link := range current {
-		byOrder[slotOf(link)]++
+		byID[link.ID]++
+		byOrder[use{link.ID, link.Order}]++
 	}
-	layouts := make(map[use]*mdl.RelationshipView)
+	savedByID := make(map[string][]*mdl.RelationshipView)
+	savedByOrder := make(map[use][]*mdl.RelationshipView)
 	for _, link := range saved {
-		slot := slotOf(link)
-		if _, duplicate := layouts[slot]; duplicate {
-			layouts[slot] = nil
-		} else {
-			layouts[slot] = link
-		}
+		slot := use{link.ID, link.Order}
+		savedByID[link.ID] = append(savedByID[link.ID], link)
+		savedByOrder[slot] = append(savedByOrder[slot], link)
 	}
 	for _, link := range current {
-		slot := slotOf(link)
+		slot := use{link.ID, link.Order}
 		if byOrder[slot] != 1 || (slot.order == "" && byID[link.ID] != 1) {
 			continue
 		}
-		if layout := layouts[slot]; layout != nil {
+		matches := savedByOrder[slot]
+		if len(matches) != 1 && byID[link.ID] == 1 {
+			matches = savedByID[link.ID]
+		}
+		if len(matches) == 1 {
+			layout := matches[0]
 			link.Vertices = layout.Vertices
 			link.Routing = layout.Routing
 			link.Position = layout.Position
