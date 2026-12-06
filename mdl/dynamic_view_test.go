@@ -43,6 +43,28 @@ func TestDynamicViewKeepsEqualOrderUses(t *testing.T) {
 	assert.Equal(t, expected, actual)
 }
 
+// TestDynamicViewKeepsExplicitResponse checks that a response imported with a
+// dynamic view reaches the sequence renderer when the model is exported.
+func TestDynamicViewKeepsExplicitResponse(t *testing.T) {
+	var view mdl.DynamicView
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"key": "flow",
+		"relationships": [
+			{"id": "lookup", "order": "1"},
+			{"id": "lookup", "order": "2", "response": true}
+		]
+	}`), &view))
+	data, err := json.Marshal(&view)
+	require.NoError(t, err)
+	var exported struct {
+		Relationships []map[string]any
+	}
+	require.NoError(t, json.Unmarshal(data, &exported))
+	require.Len(t, exported.Relationships, 2)
+	assert.NotContains(t, exported.Relationships[0], "response")
+	assert.Equal(t, true, exported.Relationships[1]["response"])
+}
+
 // TestDynamicViewOrdersLinks checks that the serialized view numbers links
 // in their declared order and leaves relationships added for context unnumbered.
 func TestDynamicViewOrdersLinks(t *testing.T) {

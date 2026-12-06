@@ -1242,6 +1242,67 @@ describe("name-only views", () => {
 	});
 });
 
+describe("sequence presentation", () => {
+	it("uses ordered links and common viewer keys while ignoring the spatial layout", async () => {
+		const sample = model();
+		sample.model.softwareSystems[0].containers[0].relationships[1].interactionStyle = "Asynchronous";
+		sample.views.dynamicViews.push({
+			...sample.views.containerViews[0], key: "flow",
+			relationships: [
+				{id: "r1", order: "3", description: "Retries"},
+				{id: "r1", order: "1", description: "Starts"},
+				{id: "r2", order: "2.10", description: "Notifies"},
+				{id: "r2", order: "2.2", description: "Checks status"},
+				{id: "r3", order: "2.2", description: "Returns status", response: true},
+			],
+		});
+		const ref = createRef<ModelViewerHandle>();
+		const onSaveLayout = vi.fn();
+		const onSelect = vi.fn();
+		const layoutJson = layout("flow", {gateway: [600, 0], orders: [0, 400], db: [500, 400]});
+		const props = {modelJson: JSON.stringify(sample), viewKey: "flow", layoutJson, onSaveLayout, onSelect};
+		await mount({...props, nameOnly: true, presentation: "sequence", highlightedKeys: new Set(["step:place:3:1"])}, ref);
+		const edges = [...container.querySelectorAll("g.edges > g.edge")];
+		expect(edges.map(edge => edge.querySelector("text").textContent)).toEqual([
+			"1 Starts", "2.2 Checks status", "2.2 Returns status", "2.10 Notifies", "3 Retries",
+		]);
+		expect(edges[2].getAttribute("data-from")).toBe("db");
+		expect(edges[2].getAttribute("data-to")).toBe("or2");
+		expect(container.querySelector("g.sequence-band text").textContent).toBe("2.2 · At the same time");
+		expect(edges[0].querySelector("path").hasAttribute("stroke-dasharray")).toBe(false);
+		expect(edges[1].querySelector("path").hasAttribute("stroke-dasharray")).toBe(true);
+		expect(edges[2].querySelector("path").getAttribute("opacity")).toBe("0.65");
+		expect(edges[4].classList.contains("mdl-highlighted")).toBe(true);
+		click(edges[4].querySelector("path.edge"));
+		expect(onSelect).toHaveBeenLastCalledWith("step:place:3:1");
+		expect(position("gw2")).not.toEqual([600, 0]);
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(onSaveLayout).not.toHaveBeenCalled();
+		let svg: string;
+		act(() => { svg = ref.current.exportSVG(); });
+		const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+		expect(JSON.parse(doc.querySelector('script[type="application/json"]').textContent)).not.toHaveProperty("layout");
+
+		await mount(props, ref);
+		expect(position("gw2")).toEqual([600, 0]);
+		expect(container.querySelector("g.sequence-band")).toBeNull();
+	});
+
+	it("draws the number and both participants for one step with no label", async () => {
+		const sample = model();
+		const relationship = sample.model.softwareSystems[0].containers[1].relationships[0];
+		relationship.description = "";
+		sample.views.dynamicViews.push({
+			...sample.views.containerViews[0], key: "single",
+			relationships: [{id: "r3", order: "1"}],
+		});
+		await mount({modelJson: JSON.stringify(sample), viewKey: "single", presentation: "sequence"});
+		expect(container.querySelectorAll("g.nodes > g.node")).toHaveLength(2);
+		expect(node("db").querySelector("text[data-field=name]").textContent).toBe("Orders Database");
+		expect(container.querySelector("g.edges > g.edge > text").textContent).toBe("1");
+	});
+});
+
 /** mount renders the viewer with the given props and waits for its drawing. */
 async function mount(overrides: Partial<ModelViewerProps>, ref?: React.Ref<ModelViewerHandle>): Promise<void> {
 	await act(async () => {

@@ -268,6 +268,17 @@ keyboard is on it, and leaves every key it has no use for to the page.
   this diagram lasts until it is redrawn, and only the detailed form can
   save an arrangement. A name-only SVG contains the compact drawing with
   no saved arrangement. The editor and `mdl svg` continue to draw detailed views.
+- **Sequence view.** Pass `presentation="sequence"` with a dynamic
+  `viewKey` to see even the receiving-only participants and follow their
+  numbered messages from top to bottom. Equal orders share an “At the same
+  time” band. Asynchronous messages use dashes, and an explicit response in
+  imported model data uses a quieter dashed arrow in the reverse direction.
+  The viewer starts by fitting the whole sequence. It uses compact participant
+  headings and lays out the arrows from the step order. Sequence views ignore
+  `nameOnly`, `layoutJson` and `proposed`, and never call `onSaveLayout`.
+  Remove `presentation` to return to your saved arrangement. `resetLayout()`
+  fits the whole sequence again, and `exportSVG()` includes the complete
+  sequence without saved positions.
 - **Repeated steps.** A dynamic view can show the same relationship in
   steps 1 and 3 with separate labels, routes and selection. The viewer
   reports the selected use as `step:<relationship>:<order>:<index>`, with

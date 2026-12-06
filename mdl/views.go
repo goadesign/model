@@ -149,6 +149,8 @@ type (
 		Description string `json:"description,omitempty"`
 		// Order of relationship in dynamic views.
 		Order string `json:"order,omitempty"`
+		// Response explicitly reverses the relationship direction in a sequence.
+		Response bool `json:"response,omitempty"`
 		// Set of vertices used to render relationship
 		Vertices []*Vertex `json:"vertices,omitempty"`
 		// Routing algorithm used to render relationship.

@@ -13,6 +13,7 @@ import {
 } from "./intersect";
 import {autoLayout, LayoutOptions, validateCurrentLayout} from "./layout";
 import {clearViewportPresentation} from "./viewport-presentation";
+import {drawSequence, SequenceStep} from "./sequence";
 import {Undo} from "./undo";
 import {
 	ADD_LABEL_VERTEX,
@@ -149,6 +150,8 @@ export class GraphData {
 	metadata: any;
 	/** nameOnly lays out the view around titles and draws unlabeled relationship paths. */
 	readonly nameOnly: boolean;
+	/** sequence holds the ordered occurrences whose layout is fixed by their order. */
+	sequence?: SequenceStep[];
 	/** layoutOptions holds the view's settings for automatic arrangements. */
 	layoutOptions: Omit<LayoutOptions, "compactLayout"> = {};
 	validatedLayout?: ValidatedLayout;
@@ -316,6 +319,7 @@ export class GraphData {
 		if (vertices) {
 			edge.vertices = vertices.map(p => edge.initVertex(p))
 		}
+		return edge
 	}
 
 	addGroup(id: string, name: string, nodesOrGroups: string[], style: NodeStyle) {
@@ -556,7 +560,7 @@ export class GraphData {
 	}
 
 	exportSVG() {
-		if (!this.validatedLayout) {
+		if (!this.sequence && !this.validatedLayout) {
 			this.validatedLayout = validateCurrentLayout(this)
 		}
 		// Get the original SVG
@@ -587,9 +591,9 @@ export class GraphData {
 			exportElastic.remove()
 		}
 		
-		// Export the exact bounds that passed geometry validation. Recomputing
-		// them here can omit routed relationship labels from the SVG canvas.
-		const contentBounds = this.validatedLayout.bounds
+		// Use the drawn bounds for a sequence. Spatial exports use the
+		// validated bounds, which include the routed relationship labels.
+		const contentBounds = this.sequence ? this.calculateContentBounds() : this.validatedLayout.bounds
 		
 		// Add padding around content
 		const padding = 50
@@ -620,7 +624,7 @@ export class GraphData {
 		// Inject metadata with current layout
 		const script = document.createElement('script')
 		script.setAttribute('type', 'application/json')
-		if (!this.nameOnly) {
+		if (!this.nameOnly && !this.sequence) {
 			this.metadata.layout = tokenLayout(this.exportLayout(), this.identities)
 		}
 		script.append('<![CDATA[' + escapeCdata(JSON.stringify(this.metadata, null, 2)) + ']]>')
@@ -657,6 +661,9 @@ export class GraphData {
 
 	// Calculate the actual bounds of all content including nodes, edges, and groups
 	calculateContentBounds(): BBox {
+		if (this.sequence) {
+			return this.svg.querySelector<SVGGElement>("g.zoom").getBBox();
+		}
 		let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
 		
 		// Process nodes (including their actual dimensions)
@@ -1233,6 +1240,11 @@ const _buildGraph = (data: GraphData) => {
 	const groupsG = create.element('g', {}, 'groups') as SVGGElement
 	zoomG.append(groupsG, edgesG, nodesG)
 
+	if (data.sequence) {
+		drawSequence(data.sequence, data.nodes(), data.idPrefix, nodesG, edgesG, groupsG, node => buildNode(node, data));
+		data.svg.append(zoomG);
+		return;
+	}
 
 	data.nodesMap.forEach((n) => {
 		buildNode(n, data)
@@ -1960,7 +1972,7 @@ export function addCursorInteraction(
 
 	// show moving dot along edge when ALT is pressed
 	const mouseMoveHandler = (e: MouseEvent) => {
-		if (!e.altKey) return
+		if (data.sequence || !e.altKey) return
 		const fnd = findClosestSegment(data, mouseToDrawing(data, e))
 		if (fnd) {
 			const {prj} = fnd
@@ -1993,6 +2005,7 @@ export function addCursorInteraction(
 	}
 
 	const clickHandler = (e: MouseEvent) => {
+		if (data.sequence) return;
 		const key = findShortcut(e, true)
 		if (key != ADD_LABEL_VERTEX && key != ADD_VERTEX) return
 		const fnd = findClosestSegment(data, mouseToDrawing(data, e))
@@ -2088,6 +2101,7 @@ export function addCursorInteraction(
 	const customInteractionCleanup = addCustomCursorInteraction(data, {
 		nodeFromEvent(e: MouseEvent): Handle {
 			e.preventDefault()
+			if (data.sequence) return null;
 			// node clicked
 			let el = (e.target as SVGElement).closest('g.nodes g.node') as SVGElement
 			if (el) return getData(el)
@@ -2123,6 +2137,7 @@ export function addCursorInteraction(
 			}
 		},
 		boxSelection(box: DOMRect, add) {
+			if (data.sequence) return;
 			// Box is now already in drawing coordinates, no need to scale
 			// nodes
 			data.nodesMap.forEach(n => {
@@ -2314,6 +2329,7 @@ const viewStateCache = new Map<string, { zoom: number; transform: { x: number; y
 
 // Save data's current view state (zoom and pan) under its view id
 export function saveViewState(data: GraphData) {
+	if (data.sequence) return;
 	const zoom = getZoom(data);
 	const transform = getCurrentTransform(data);
 	
