@@ -131,6 +131,12 @@ export interface ModelViewerProps {
 	 * sets it to false.
 	 */
 	icons?: boolean;
+	/**
+	 * minimumTextSize hides labels and text-only badges smaller than this many
+	 * CSS pixels on screen. Zooming restores them. The diagram keeps the same
+	 * positions, and exported SVG includes its labels at every zoom.
+	 */
+	minimumTextSize?: number;
 	/** badges holds the badge of each element, by key (or ID). */
 	badges?: Record<string, Badge>;
 	/** diffMarks marks elements and relationships as added, changed or removed, by key (or ID). */
