@@ -319,7 +319,7 @@ func (vs *Views) Finalize() {
 			addDefaultElements(view)
 		}
 		for _, e := range vp.AddNeighbors {
-			addNeighbors(e, vp)
+			addNeighbors(e, view)
 		}
 		addMissingElementsAndRelationships(vp)
 		addAnimationStepRelationships(vp)
