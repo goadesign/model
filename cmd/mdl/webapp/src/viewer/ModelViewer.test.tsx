@@ -1344,6 +1344,41 @@ describe("sequence presentation", () => {
 		expect(container.querySelector("g.node[id$='-cu']")).toBeNull();
 	});
 
+	it("draws separately selectable notes sharing an order, with or without a message", async () => {
+		const sample = model();
+		const notes = [
+			{elementId: "or2", order: "3", text: "Checks the address"},
+			{elementId: "or2", order: "3", text: "Reviews the payment"},
+			{elementId: "db", order: "3", text: "Counts the stored records"},
+			{elementId: "or2", order: "1", text: "Opens the order"},
+		];
+		sample.views.dynamicViews.push(
+			{key: "mixed", relationships: [{id: "r1", order: "3"}], notes},
+			{key: "local", notes},
+		);
+		const onSelect = vi.fn();
+		const keys = ["note:orders:1:1", "note:orders:3:1", "note:orders:3:2", "note:db:3:1"];
+		for (const [viewKey, arrows] of [["mixed", 1], ["local", 0]] as const) {
+			await mount({modelJson: JSON.stringify(sample), viewKey, presentation: "sequence", onSelect});
+			const rows = [...container.querySelectorAll("g.sequence-note")];
+			expect(rows.map(row => row.id.replace(/^g[0-9]+-/, ""))).toEqual(keys);
+			expect(container.querySelectorAll("g.edges > g.edge")).toHaveLength(arrows);
+			const bands = [...container.querySelectorAll(".sequence-band")];
+			expect(bands).toHaveLength(1);
+			expect(bands[0].querySelector("text").textContent).toBe("3 · At the same time");
+			const bandTop = Number(bands[0].querySelector("rect").getAttribute("y"));
+			const positions = rows.map(row => Number(row.querySelector("rect").getAttribute("y")));
+			expect(positions[0]).toBeLessThan(bandTop);
+			expect(positions[1]).toBeGreaterThan(bandTop);
+			expect(positions[1]).toBeLessThan(positions[2]);
+			expect(positions[2]).toBeLessThan(positions[3]);
+			for (const [index, row] of rows.entries()) {
+				click(row.querySelector("rect"));
+				expect(onSelect).toHaveBeenLastCalledWith(keys[index]);
+			}
+		}
+	});
+
 	it("draws a flow with only local notes", async () => {
 		const sample = model();
 		sample.views.dynamicViews.push({

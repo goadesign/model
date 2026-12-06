@@ -217,6 +217,51 @@ func TestDynamicViewNotesAndLinkOrder(t *testing.T) {
 	assert.Empty(t, projected["LocalWork"].RelationshipViews)
 }
 
+// TestDynamicViewExplicitNoteOrder preserves tied, earlier and nonconsecutive
+// orders in Model JSON and uses the highest order for the next implicit step.
+func TestDynamicViewExplicitNoteOrder(t *testing.T) {
+	design := run(t, func() {
+		inventory := SoftwareSystem("Inventory")
+		orders := SoftwareSystem("Orders", func() { Uses(inventory, "Checks stock") })
+		Views(func() {
+			DynamicView(Global, "CheckStock", func() {
+				Note(orders, "Read the order", func() { Order(3) })
+				Note(orders, "Check the address", func() { Order(3) })
+				Note(inventory, "Read the stock count", func() { Order(3) })
+				Link(orders, inventory, "Checks stock", func() { Order(4) })
+				Note(orders, "Review the results", func() { Order(12) })
+				Note(orders, "Save the decision")
+				Note(orders, "Open the order", func() { Order(1) })
+			})
+			DynamicView(Global, "CheckAgain", func() {
+				Link(orders, inventory, "Checks stock", func() { Order(4) })
+				Note(orders, "Confirm the item", func() { Order(12) })
+				Note(orders, "Open the order", func() { Order(1) })
+				Link(orders, inventory, "Checks stock")
+			})
+		})
+	})
+	data, err := json.Marshal(design)
+	require.NoError(t, err)
+	var model mdl.Design
+	require.NoError(t, json.Unmarshal(data, &model))
+
+	notes := make(map[string][]string)
+	links := make(map[string][]string)
+	for _, view := range model.Views.DynamicViews {
+		for _, note := range view.Notes {
+			notes[view.Key] = append(notes[view.Key], note.Order)
+		}
+		for _, link := range view.RelationshipViews {
+			links[view.Key] = append(links[view.Key], link.Order)
+		}
+	}
+	assert.Equal(t, []string{"3", "3", "3", "12", "13", "1"}, notes["CheckStock"])
+	assert.Equal(t, []string{"12", "1"}, notes["CheckAgain"])
+	assert.Equal(t, []string{"4"}, links["CheckStock"])
+	assert.ElementsMatch(t, []string{"4", "13"}, links["CheckAgain"])
+}
+
 // TestSequenceAuthoringErrors checks that DSL evaluation rejects a bad order
 // or a note whose text, participant, or enclosing view is invalid.
 func TestSequenceAuthoringErrors(t *testing.T) {
@@ -241,7 +286,46 @@ func TestSequenceAuthoringErrors(t *testing.T) {
 					Link(source, destination, "Calls", func() { Order(2) })
 				})
 			},
-			want: "Order must be used on a Link in a DynamicView",
+			want: "Order must be used on a Link or Note in a DynamicView",
+		},
+		{
+			name: "nonpositive note order",
+			run: func(source, _ *expr.SoftwareSystem) {
+				DynamicView(Global, "flow", func() {
+					Note(source, "Checks the order", func() { Order(-1) })
+				})
+			},
+			want: "expected a positive integer, got -1",
+		},
+		{
+			name: "conflicting note orders",
+			run: func(source, _ *expr.SoftwareSystem) {
+				DynamicView(Global, "flow", func() {
+					Note(source, "Checks the order", func() {
+						Order(2)
+						Order(3)
+					})
+				})
+			},
+			want: "order already set to 2",
+		},
+		{
+			name: "unrelated note option",
+			run: func(source, _ *expr.SoftwareSystem) {
+				DynamicView(Global, "flow", func() {
+					Note(source, "Checks the order", func() { Description("Accepts the order") })
+				})
+			},
+			want: "in dynamic view note",
+		},
+		{
+			name: "multiple note options functions",
+			run: func(source, _ *expr.SoftwareSystem) {
+				DynamicView(Global, "flow", func() {
+					Note(source, "Checks the order", func() { Order(2) }, func() { Order(3) })
+				})
+			},
+			want: "expected at most one options function",
 		},
 		{
 			name: "empty note text",
