@@ -1,6 +1,6 @@
 import {GraphData, LayoutDirection, NodeLink} from "./graph-view/graph";
 import {EdgeStyle, NodeStyle} from "./graph-view/constants";
-import {orderedSequence, sequenceEndpoints, SequenceStep} from "./graph-view/sequence";
+import {orderedSequence, sequenceParticipants, SequenceStep} from "./graph-view/sequence";
 import {EdgeIdentity, Identity, loadSavedLayout, relationshipUse, SavedLayout} from "./viewer/identity";
 
 
@@ -96,6 +96,7 @@ interface View {
 		vertices: { x: number; y: number }[];
 		routing: string; // takes priority over style
 	}[];
+	notes?: {elementId: string; order: string; text: string}[];
 	softwareSystemId?: string;
 	containerId?: string;
 	externalContainersBoundariesVisible?: boolean;
@@ -243,8 +244,15 @@ export const parseView = (
 			participants.add(relationship.sourceId);
 			participants.add(relationship.destinationId);
 		}
+		for (const note of view.notes ?? []) {
+			if (typeof note.order !== "string" || !note.order || typeof note.text !== "string" ||
+				!note.text.trim() || !elements.has(note.elementId)) {
+				throw new Error(`A note in "${viewKey}" requires an order, text and a model participant.`);
+			}
+			participants.add(note.elementId);
+		}
 		if (participants.size === 0) {
-			throw new Error(`Dynamic view "${viewKey}" has no ordered relationship uses.`);
+			throw new Error(`Dynamic view "${viewKey}" has no ordered steps.`);
 		}
 	}
 	const automaticLayout = view.automaticLayout
@@ -404,6 +412,7 @@ export const parseView = (
 			);
 			if (steps) {
 				steps.push({
+					kind: "link",
 					edge,
 					order: ref.order,
 					label: [ref.order, ref.description || rel.description, rel.technology && `[${rel.technology}]`]
@@ -470,9 +479,19 @@ export const parseView = (
 		edges,
 	}
 	if (steps) {
+		const ties = new Map<string, number>();
+		for (const {elementId, order, text} of view.notes ?? []) {
+			const participant = elements.get(elementId);
+			const slot = `${encodeURIComponent(participant.key || elementId)}:${encodeURIComponent(order)}`;
+			const index = (ties.get(slot) ?? 0) + 1;
+			ties.set(slot, index);
+			steps.push({
+				kind: "note", id: `note:${slot}:${index}`, node: graph.nodesMap.get(elementId), order, text,
+			});
+		}
 		graph.sequence = orderedSequence(steps);
-		graph.edges = graph.sequence.map(step => step.edge);
-		graph.nodesMap = new Map(graph.sequence.flatMap(sequenceEndpoints).map(node => [node.id, node]));
+		graph.edges = graph.sequence.flatMap(step => step.kind === "link" ? [step.edge] : []);
+		graph.nodesMap = new Map(graph.sequence.flatMap(sequenceParticipants).map(node => [node.id, node]));
 		return graph;
 	}
 	const saved = layouts[graph.id]

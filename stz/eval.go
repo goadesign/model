@@ -23,6 +23,11 @@ func WorkspaceFromDesign(d *expr.Design) *Workspace {
 	design := mdl.ModelizeDesign(d)
 	structurizrOnly(design.Model)
 	v := design.Views
+	// Structurizr dynamic views contain ordered relationship uses. The
+	// notes in Model sequences have no corresponding workspace field.
+	for _, dynamic := range v.DynamicViews {
+		dynamic.Notes = nil
+	}
 
 	return &Workspace{
 		Name:        d.Name,

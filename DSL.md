@@ -454,9 +454,12 @@ var _ = Design("[name]", "[description]", func() {
                 // Description used in dynamic views.
                 Description("<description>")
 
-                // Order of relationship in dynamic views, e.g. 1.0, 1.1, 2.0
-                Order("<order>")
+                // Give the link a positive step number.
+                Order(2)
             })
+
+            // Draw work performed by Destination on its own lifeline.
+            Note(Destination, "Validates the request")
         })
 
         // DynamicView on software system or container uses the corresponding
@@ -526,3 +529,30 @@ var _ = Design("[name]", "[description]", func() {
     })
 })
 ```
+
+## Numbering a sequence
+
+A dynamic view assigns step 1 to its first `Link` or `Note` by default.
+Each subsequent step takes one more than the highest number assigned so far.
+Use `Order(n)` inside a dynamic `Link` to assign a positive Go integer.
+A link can use a lower order than an earlier declaration. The sequence sorts
+the steps by their numbers, and steps with the same number share an
+“At the same time” band.
+
+```go
+DynamicView(Global, "ReceiveOrder", func() {
+    Link(Customer, Orders, "Places an order")
+    Note(Orders, "Validates the order")
+    Link(Orders, Inventory, "Checks availability", func() { Order(2) })
+    Link(Orders, Customer, "Confirms receipt")
+})
+```
+
+The note and availability check both use step 2. The confirmation takes step
+3. Each note needs a model participant and nonempty text. You can draw work
+that stays inside one participant by defining a dynamic view with only notes.
+
+Model's sequence view and sequence SVG show notes on their participants'
+lifelines. The spatial diagram and Structurizr export carry the relationships
+and their existing step numbers. A note appears in the Model JSON for the
+dynamic view so the browser and SVG export draw the same step.

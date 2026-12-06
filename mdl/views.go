@@ -75,6 +75,18 @@ type (
 		*ViewProps
 		// ElementID is the identifier of the element this view is associated with.
 		ElementID string `json:"elementId"`
+		// Notes holds ordered local steps for the sequence presentation.
+		Notes []*DynamicViewNote `json:"notes,omitempty"`
+	}
+
+	// DynamicViewNote describes what one participant does during a sequence.
+	DynamicViewNote struct {
+		// ElementID identifies the participant in the model.
+		ElementID string `json:"elementId"`
+		// Order is the step number shared with the dynamic view's links.
+		Order string `json:"order"`
+		// Text describes the local work without claiming a relationship.
+		Text string `json:"text"`
 	}
 
 	// DeploymentView describes a deployment view.

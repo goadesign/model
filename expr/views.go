@@ -54,6 +54,15 @@ type (
 	DynamicView struct {
 		*ViewProps
 		ElementID string
+		Notes     []*DynamicViewNote
+		lastOrder int
+	}
+
+	// DynamicViewNote records work done by one participant at an ordered step.
+	DynamicViewNote struct {
+		Element *Element
+		Order   string
+		Text    string
 	}
 
 	// DeploymentView describes a deployment view.
