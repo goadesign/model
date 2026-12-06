@@ -58,9 +58,8 @@ describe("resolveAutomatic", () => {
 			const layout = await resolveAutomatic(diagram, {direction});
 
 			validateResolvedLayout(diagram, layout);
-			// Fit a 1040 by 540 viewport with 40px padding on each edge.
-			const scale = Math.min(960 / layout.bounds.width, 460 / layout.bounds.height);
-			expect(scale).toBeGreaterThan(0.2);
+			const scale = widescreenFit(layout);
+			expect(scale).toBeGreaterThan(0.4);
 			const consoleBox = layout.nodes.find(node => node.id === "console")!.bounds;
 			const stationBoxes = layout.nodes.filter(node => node.id.startsWith("station-"));
 			for (const {bounds} of stationBoxes) {
@@ -103,10 +102,10 @@ describe("resolveAutomatic", () => {
 	});
 
 	it.each([
-		{direction: "DOWN", count: 4, minimumScale: 460 / 2389},
-		{direction: "RIGHT", count: 4, minimumScale: 960 / 3483},
-		{direction: "DOWN", count: 12, minimumScale: 460 / 2389},
-		{direction: "RIGHT", count: 12, minimumScale: 0.23},
+		{direction: "DOWN", count: 4, minimumScale: 900 / 2389},
+		{direction: "RIGHT", count: 4, minimumScale: 1600 / 3483},
+		{direction: "DOWN", count: 12, minimumScale: 900 / 2389},
+		{direction: "RIGHT", count: 12, minimumScale: 900 / 2163},
 	] as const)(
 		"keeps the better fit with $count unconnected nodes in $direction",
 		async ({direction, count, minimumScale}) => {
@@ -114,10 +113,8 @@ describe("resolveAutomatic", () => {
 			const layout = await resolveAutomatic(diagram, {direction});
 
 			validateResolvedLayout(diagram, layout);
-			// The ungrouped layout defines the minimum fit for the first three
-			// cases. In the fourth, packing improves the fit from 0.213 to 0.239.
-			const scale = Math.min(960 / layout.bounds.width, 460 / layout.bounds.height);
-			expect(scale).toBeGreaterThanOrEqual(minimumScale);
+			// The ungrouped layout defines the minimum fit in this frame.
+			expect(widescreenFit(layout)).toBeGreaterThanOrEqual(minimumScale);
 		},
 	);
 
@@ -174,6 +171,11 @@ describe("resolveAutomatic", () => {
 		expect(routeLength(layout)).toBeLessThan(4000);
 	});
 });
+
+/** widescreenFit measures how large a drawing appears in a 1600 × 900 frame. */
+function widescreenFit({bounds}: ResolvedLayout): number {
+	return Math.min(1600 / bounds.width, 900 / bounds.height);
+}
 
 /** stationDiagram represents a connected service alongside an unconnected inventory. */
 function stationDiagram(): MeasuredDiagram {

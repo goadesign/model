@@ -40,6 +40,9 @@ const defaultOptions: AutomaticLayoutOptions = {
 	layerSpacing: 80,
 };
 
+/** referenceAspectRatio gives automatic layout a consistent widescreen target. */
+const referenceAspectRatio = 16 / 9;
+
 /**
  * resolveAutomatic lays out the measured diagram in ELK. It packs unconnected
  * siblings when packing improves the fit. Each placement uses the shorter
@@ -79,9 +82,9 @@ export async function resolveAutomatic(
 	return referenceFit(packed) > referenceFit(unpacked) ? packed : unpacked;
 }
 
-/** referenceFit measures the zoom in a 1040 × 540 frame with 40px padding on each side. */
+/** referenceFit compares zooms in a frame with a unit height and the reference width. */
 function referenceFit({bounds}: ResolvedLayout): number {
-	return Math.min(960 / bounds.width, 460 / bounds.height);
+	return Math.min(referenceAspectRatio / bounds.width, 1 / bounds.height);
 }
 
 /**
