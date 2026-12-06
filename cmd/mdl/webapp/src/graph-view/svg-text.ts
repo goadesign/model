@@ -57,7 +57,6 @@ export function svgTextWrap(
 	width: number,
 	attrs: TextAttributes,
 ): WrappedText {
-	let maxW = 0;
 	const lines = text.trim().split("\n").flatMap(paragraph => {
 		const paragraphLines: string[] = [];
 		let currentLine: string[] = [];
@@ -70,7 +69,6 @@ export function svgTextWrap(
 				const parts = breakLongWord(word, width, attrs);
 				for (const part of parts.slice(0, -1)) {
 					paragraphLines.push(part);
-					maxW = Math.max(maxW, measureSVGText(part, attrs).width);
 				}
 				currentLine = parts.slice(-1);
 				continue;
@@ -82,17 +80,15 @@ export function svgTextWrap(
 				paragraphLines.push(currentLine.join(" "));
 				currentLine = [word];
 			} else {
-				maxW = Math.max(maxW, size.width);
 				currentLine = nextLine;
 			}
 		}
 		if (currentLine.length > 0) {
-			const line = currentLine.join(" ");
-			paragraphLines.push(line);
-			maxW = Math.max(maxW, measureSVGText(line, attrs).width);
+			paragraphLines.push(currentLine.join(" "));
 		}
 		return paragraphLines;
 	});
+	const maxW = lines.reduce((widest, line) => Math.max(widest, measureSVGText(line, attrs).width), 0);
 	return {lines, maxW};
 }
 
@@ -118,7 +114,7 @@ function measurementKey(text: string, attrs: TextAttributes): string {
 	return JSON.stringify([text, attributes]);
 }
 
-/** breakLongWord splits one word only when it cannot fit on an empty line. */
+/** breakLongWord prefers a hyphen or underscore to a break inside a name. */
 function breakLongWord(
 	word: string,
 	maxWidth: number,
@@ -126,13 +122,34 @@ function breakLongWord(
 ): string[] {
 	const parts: string[] = [];
 	let currentPart = "";
-	for (const character of word) {
-		const nextPart = currentPart + character;
-		if (measureSVGText(nextPart, attrs).width > maxWidth && currentPart.length > 0) {
+	// Keep separators with the segment before them. A leading run, such as
+	// the underscore in a private name, stays with the first segment.
+	const segments = word.match(/[_-]*[^_-]+[_-]*|[_-]+/gu) ?? [];
+	for (const segment of segments) {
+		const joined = currentPart + segment;
+		if (measureSVGText(joined, attrs).width <= maxWidth) {
+			currentPart = joined;
+			continue;
+		}
+		if (currentPart && !/^[_-]+$/u.test(currentPart)) {
 			parts.push(currentPart);
-			currentPart = character;
-		} else {
-			currentPart = nextPart;
+			currentPart = "";
+		}
+		if (!currentPart && measureSVGText(segment, attrs).width <= maxWidth) {
+			currentPart = segment;
+			continue;
+		}
+
+		// Split a segment that is too wide or whose leading separators
+		// would otherwise sit on a line by themselves.
+		for (const character of segment) {
+			const nextPart = currentPart + character;
+			if (currentPart && measureSVGText(nextPart, attrs).width > maxWidth) {
+				parts.push(currentPart);
+				currentPart = character;
+			} else {
+				currentPart = nextPart;
+			}
 		}
 	}
 	if (currentPart.length > 0) {
