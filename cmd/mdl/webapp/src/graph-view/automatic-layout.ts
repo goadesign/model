@@ -28,6 +28,12 @@ export interface AutomaticLayoutOptions {
 	edgeSpacing?: number;
 }
 
+/** LayoutTree identifies the temporary packing groups in one ELK input. */
+interface LayoutTree {
+	graph: ElkNode;
+	packingGroupIDs: ReadonlySet<string>;
+}
+
 const defaultOptions: AutomaticLayoutOptions = {
 	direction: "DOWN",
 	nodeSpacing: 80,
@@ -35,9 +41,9 @@ const defaultOptions: AutomaticLayoutOptions = {
 };
 
 /**
- * resolveAutomatic lays out the measured diagram in ELK. If two nodes exchange
- * arrows across a group boundary, it also tries routing the return on the same
- * side of the boundary and keeps the layout with less total routing.
+ * resolveAutomatic lays out the measured diagram in ELK. It packs unconnected
+ * siblings when packing improves the fit. Each placement uses the shorter
+ * total route when ELK tries another way through a group boundary.
  */
 export async function resolveAutomatic(
 	diagram: MeasuredDiagram,
@@ -49,19 +55,33 @@ export async function resolveAutomatic(
 		layerSpacing: options.layerSpacing ?? defaultOptions.layerSpacing,
 		edgeSpacing: options.edgeSpacing,
 	};
-	const {graph, packingGroupIDs} = buildLayoutTree(diagram, settings);
+	const packedTree = buildLayoutTree(diagram, settings, true);
 	const ELK = await import("elkjs/lib/elk.bundled.js").then(module => module.default);
 	const elk = new ELK();
-	const initial = readResolvedLayout(diagram, await elk.layout(graph), packingGroupIDs);
-	const reversedEdges = boundaryReturns(initial, settings.direction);
-	if (reversedEdges.size === 0) {
-		return initial;
+	const place = async ({graph, packingGroupIDs}: LayoutTree): Promise<ResolvedLayout> => {
+		const initial = readResolvedLayout(diagram, await elk.layout(graph), packingGroupIDs);
+		const reversedEdges = boundaryReturns(initial, settings.direction);
+		if (reversedEdges.size === 0) {
+			return initial;
+		}
+		const reroute = buildLayoutTree(diagram, settings, packingGroupIDs.size > 0, reversedEdges);
+		const routed = readResolvedLayout(
+			diagram, await elk.layout(reroute.graph), reroute.packingGroupIDs, reversedEdges,
+		);
+		return totalRouteLength(routed) < totalRouteLength(initial) ? routed : initial;
+	};
+
+	const packed = await place(packedTree);
+	if (packedTree.packingGroupIDs.size === 0) {
+		return packed;
 	}
-	const reroute = buildLayoutTree(diagram, settings, reversedEdges);
-	const routed = readResolvedLayout(
-		diagram, await elk.layout(reroute.graph), reroute.packingGroupIDs, reversedEdges,
-	);
-	return totalRouteLength(routed) < totalRouteLength(initial) ? routed : initial;
+	const unpacked = await place(buildLayoutTree(diagram, settings, false));
+	return referenceFit(packed) > referenceFit(unpacked) ? packed : unpacked;
+}
+
+/** referenceFit measures the zoom in a 1040 × 540 frame with 40px padding on each side. */
+function referenceFit({bounds}: ResolvedLayout): number {
+	return Math.min(960 / bounds.width, 460 / bounds.height);
 }
 
 /**
@@ -125,18 +145,21 @@ function totalRouteLength(layout: ResolvedLayout): number {
 function buildLayoutTree(
 	diagram: MeasuredDiagram,
 	options: AutomaticLayoutOptions,
+	packIsolated: boolean,
 	reversedEdges?: ReadonlySet<string>,
-): {graph: ElkNode; packingGroupIDs: ReadonlySet<string>} {
+): LayoutTree {
 	const nodes = new Map(diagram.nodes.map(node => [node.id, node]));
 	const groups = new Map(diagram.groups.map(group => [group.id, group]));
 	checkMeasuredLinks(diagram, nodes, groups);
 
 	const connectedNodeIDs = new Set<string>();
-	const authoredIDs = new Set([diagram.id, ...nodes.keys(), ...groups.keys()]);
-	for (const edge of diagram.edges) {
-		connectedNodeIDs.add(edge.sourceId);
-		connectedNodeIDs.add(edge.targetId);
-		authoredIDs.add(edge.id);
+	const edgeIDs = new Set<string>();
+	if (packIsolated) {
+		for (const {id, sourceId, targetId} of diagram.edges) {
+			connectedNodeIDs.add(sourceId);
+			connectedNodeIDs.add(targetId);
+			edgeIDs.add(id);
+		}
 	}
 	const childrenByParent = new Map<string | undefined, MeasuredNode[]>();
 	for (const node of diagram.nodes) {
@@ -153,7 +176,7 @@ function buildLayoutTree(
 	const buildChildren = (parentId: string | undefined): ElkNode[] => {
 		const childGroups = (groupsByParent.get(parentId) ?? []).map(buildGroup);
 		const childNodes = childrenByParent.get(parentId) ?? [];
-		const isolated = childNodes.filter(node => !connectedNodeIDs.has(node.id));
+		const isolated = packIsolated ? childNodes.filter(node => !connectedNodeIDs.has(node.id)) : [];
 		if (isolated.length < 2) {
 			return [...childGroups, ...childNodes.map(buildNode)];
 		}
@@ -161,7 +184,7 @@ function buildLayoutTree(
 		let id: string;
 		do {
 			id = `isolated-pack-${nextPackingGroup++}`;
-		} while (authoredIDs.has(id));
+		} while (id === diagram.id || nodes.has(id) || groups.has(id) || edgeIDs.has(id));
 		packingGroupIDs.add(id);
 		// Separate layout is safe for these nodes because no edge crosses this
 		// temporary boundary. Layered places the resulting box after the start

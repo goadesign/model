@@ -103,6 +103,25 @@ describe("resolveAutomatic", () => {
 	});
 
 	it.each([
+		{direction: "DOWN", count: 4, minimumScale: 460 / 2389},
+		{direction: "RIGHT", count: 4, minimumScale: 960 / 3483},
+		{direction: "DOWN", count: 12, minimumScale: 460 / 2389},
+		{direction: "RIGHT", count: 12, minimumScale: 0.23},
+	] as const)(
+		"keeps the better fit with $count unconnected nodes in $direction",
+		async ({direction, count, minimumScale}) => {
+			const diagram = dispatchDiagram(count);
+			const layout = await resolveAutomatic(diagram, {direction});
+
+			validateResolvedLayout(diagram, layout);
+			// The ungrouped layout defines the minimum fit for the first three
+			// cases. In the fourth, packing improves the fit from 0.213 to 0.239.
+			const scale = Math.min(960 / layout.bounds.width, 460 / layout.bounds.height);
+			expect(scale).toBeGreaterThanOrEqual(minimumScale);
+		},
+	);
+
+	it.each([
 		{direction: "DOWN", axis: "y", routeBudget: 2000},
 		{direction: "RIGHT", axis: "x", routeBudget: 2300},
 		{direction: "UP", axis: "y", routeBudget: 2000},
@@ -164,12 +183,7 @@ function stationDiagram(): MeasuredDiagram {
 			node("console", undefined, 140, 70),
 			node("gateway", "service", 140, 70),
 			node("store", "service", 140, 70),
-			...Array.from({length: 97}, (_, index) => node(
-				`station-${index}`,
-				undefined,
-				125 + index % 5 * 31,
-				60 + index % 3 * 24,
-			)),
+			...stations(97),
 		],
 		groups: [{id: "service", titleSize: {width: 80, height: 24}}],
 		edges: [
@@ -177,6 +191,49 @@ function stationDiagram(): MeasuredDiagram {
 			edge("persist", "gateway", "store", 70),
 		],
 	};
+}
+
+/** dispatchDiagram combines a branch and cross-boundary routes with idle stations. */
+function dispatchDiagram(stationCount: number): MeasuredDiagram {
+	return {
+		id: "dispatch-diagram",
+		nodes: [
+			node("operator", undefined, 140, 70),
+			node("terminal", undefined, 140, 70),
+			node("classifier", "dispatch", 140, 70),
+			node("planner", "dispatch", 140, 70),
+			node("inventory", "dispatch", 140, 70),
+			node("relay", "dispatch", 140, 70),
+			node("worker", "dispatch", 140, 70),
+			node("receiver", undefined, 140, 70),
+			node("audit", undefined, 140, 70),
+			node("observer", undefined, 140, 70),
+			...stations(stationCount),
+		],
+		groups: [{id: "dispatch", titleSize: {width: 80, height: 24}}],
+		edges: [
+			["operator", "terminal"],
+			["terminal", "classifier"],
+			["classifier", "planner"],
+			["classifier", "inventory"],
+			["planner", "relay"],
+			["relay", "worker"],
+			["inventory", "worker"],
+			["worker", "receiver"],
+			["receiver", "audit"],
+			["audit", "observer"],
+		].map(([source, target], index) => edge(`action-${index}`, source, target, 70)),
+	};
+}
+
+/** stations returns unconnected siblings with different measured sizes. */
+function stations(count: number) {
+	return Array.from({length: count}, (_, index) => node(
+		`station-${index}`,
+		undefined,
+		125 + index % 5 * 31,
+		60 + index % 3 * 24,
+	));
 }
 
 /** warehouseDiagram gives crossing relationships sibling nodes to route around. */

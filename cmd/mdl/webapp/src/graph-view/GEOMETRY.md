@@ -21,7 +21,12 @@ declared ownership to ELK and copies ELK's result without repairs. When at least
 two sibling nodes have no incoming or outgoing relationships in the view, ELK
 packs them into a compact rectangle and places it toward the end of the
 connected flow. Model reads the individual positions, keeping each node in
-its declared boundary. Only authored groups appear in the drawing.
+its declared boundary. Only authored groups appear in the drawing. When packing
+is possible, Model compares the packed and unpacked placements in a reference
+frame of 1,040 by 540 pixels. After 40 pixels of padding on each side, each
+placement fits into 960 by 460 pixels. Model uses the packed placement only
+when it fits at a larger scale. The reference is the same for the editor,
+embedded viewer, and SVG export.
 
 When the same two nodes have relationships in both directions across a group
 boundary, Model uses their positions in the first layout to find which arrow
