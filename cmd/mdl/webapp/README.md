@@ -261,6 +261,7 @@ keyboard is on it, and leaves every key it has no use for to the page.
   usual widths take over as they grow above these minimums. Arrowheads, the
   areas that respond to pointer input, the layout and SVG exports keep their
   original sizes. Omit the option to use the usual outlines at every zoom.
+  These rules require native CSS nesting, which the viewer already uses.
 - **Name-only view.** Pass `nameOnly` to size each shape to its title and
   draw relationships as paths without labels. The viewer lays out this form
   automatically. Omit the saved layout for the selected view. A move on
