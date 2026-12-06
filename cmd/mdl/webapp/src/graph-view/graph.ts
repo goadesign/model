@@ -12,7 +12,7 @@ import {
 	uncenterBox
 } from "./intersect";
 import {autoLayout, LayoutOptions, validateCurrentLayout} from "./layout";
-import {clearTextVisibility} from "./text-visibility";
+import {clearViewportPresentation} from "./viewport-presentation";
 import {Undo} from "./undo";
 import {
 	ADD_LABEL_VERTEX,
@@ -565,7 +565,7 @@ export class GraphData {
 		
 		// Clone the SVG for export (completely separate from the live one)
 		const exportSvg = originalSvg.cloneNode(true) as SVGSVGElement
-		clearTextVisibility(exportSvg)
+		clearViewportPresentation(exportSvg)
 		// Standalone files keep the ids saved files have always used: the root id
 		// "graph", written before the other root attributes as in earlier files,
 		// and this graph's own ids without the live idPrefix.

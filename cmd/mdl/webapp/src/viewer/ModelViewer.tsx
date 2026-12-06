@@ -19,7 +19,7 @@ import React, {
 
 import graphStyles from "../graph-view/graph.css?inline";
 import {buildGraph, buildGraphView, getZoom, GraphData, limitViewerZoom, setZoomCentered} from "../graph-view/graph";
-import {watchTextVisibility} from "../graph-view/text-visibility";
+import {markedOutline, markedStrokeSource, watchViewportPresentation} from "../graph-view/viewport-presentation";
 import {elementStyle, parseView} from "../parseModel";
 import {
 	Box,
@@ -99,6 +99,10 @@ const color = {
  * color. Selection comes last so that it shows on marked and emphasized
  * elements too.
  */
+const nodeOutline = `:is(.nodeBorder, .${markedOutline})`;
+const edgeOutline = `:is(.edge, .${markedOutline})`;
+const differences = ".mdl-diff-added, .mdl-diff-changed, .mdl-diff-removed";
+
 const viewerStyles = `
 .mdl-viewer {
 	position: relative;
@@ -128,25 +132,57 @@ const viewerStyles = `
 	.mdl-diff-mark-changed rect { fill: ${color.warning}; }
 	.mdl-diff-mark-removed rect { fill: ${color.danger}; }
 
-	.node.mdl-diff-added .nodeBorder { stroke: ${color.success}; stroke-width: 4; }
-	.node.mdl-diff-changed .nodeBorder { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
-	.node.mdl-diff-removed .nodeBorder { stroke: ${color.danger}; stroke-width: 4; stroke-dasharray: 3 5; }
+	.node.mdl-diff-added ${nodeOutline}, .edge.mdl-diff-added ${edgeOutline} {
+		stroke: ${color.success};
+		--mdl-outline-width: 4px;
+	}
+	.node.mdl-diff-changed ${nodeOutline}, .edge.mdl-diff-changed ${edgeOutline} {
+		stroke: ${color.warning};
+		--mdl-outline-width: 4px;
+		stroke-dasharray: max(12px, calc(var(--mdl-outline-floor, 0px) * 3))
+			max(4px, calc(var(--mdl-outline-floor, 0px) * 1.5));
+	}
+	.node.mdl-diff-removed ${nodeOutline}, .edge.mdl-diff-removed ${edgeOutline} {
+		stroke: ${color.danger};
+		stroke-dasharray: max(3px, var(--mdl-outline-floor, 0px))
+			max(5px, calc(var(--mdl-outline-floor, 0px) * 3));
+	}
+	.node.mdl-diff-removed ${nodeOutline} { --mdl-outline-width: 4px; }
+	.edge.mdl-diff-removed ${edgeOutline} { --mdl-outline-width: 3px; }
 	.node.mdl-diff-removed { opacity: 0.6; }
-	.edge.mdl-diff-added path.edge { stroke: ${color.success}; stroke-width: 4; }
-	.edge.mdl-diff-changed path.edge { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
-	.edge.mdl-diff-removed path.edge { stroke: ${color.danger}; stroke-width: 3; stroke-dasharray: 3 5; }
 
-	.node.mdl-highlighted .nodeBorder { stroke: ${color.accent}; stroke-width: 6; }
-	.edge.mdl-highlighted path.edge { stroke: ${color.accent}; stroke-width: 5; }
+	.node.mdl-highlighted ${nodeOutline} { stroke: ${color.accent}; --mdl-outline-width: 6px; }
+	.edge.mdl-highlighted ${edgeOutline} { stroke: ${color.accent}; --mdl-outline-width: 5px; }
 
 	.node.mdl-proposed { opacity: 0.6; }
-	.node.mdl-proposed .nodeBorder { stroke-dasharray: 10 6; }
 	.edge.mdl-proposed { opacity: 0.6; }
-	.edge.mdl-proposed path.edge { stroke-dasharray: 10 6; }
+	.node.mdl-proposed ${nodeOutline}, .edge.mdl-proposed ${edgeOutline} {
+		stroke-dasharray: max(10px, calc(var(--mdl-outline-floor, 0px) * 3))
+			max(6px, calc(var(--mdl-outline-floor, 0px) * 1.5));
+	}
 
-	.node.selected .nodeBorder { stroke: ${color.selection}; stroke-width: 5; }
 	.edge.selected path, .edge.selected rect { stroke: ${color.selection}; }
-	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
+	.node.selected ${nodeOutline}, .edge.mdl-selected ${edgeOutline} {
+		stroke: ${color.selection};
+		--mdl-outline-width: 5px;
+	}
+	.node:is(${differences}, .mdl-highlighted, .selected) ${nodeOutline},
+	.edge:is(${differences}, .mdl-highlighted, .mdl-selected) ${edgeOutline} {
+		stroke-width: max(var(--mdl-outline-width), var(--mdl-outline-floor, 0px));
+	}
+	.${markedStrokeSource} { stroke-opacity: 0; }
+	.${markedOutline} {
+		fill: none;
+		pointer-events: none;
+		--mdl-outline-floor: var(--mdl-stroke-floor);
+	}
+	:is(.node, .edge).mdl-highlighted .${markedOutline} {
+		--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 6);
+	}
+	.node.selected .${markedOutline}, .edge.mdl-selected .${markedOutline} {
+		--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 3);
+		stroke-dasharray: none;
+	}
 
 	.mdl-dim-unhighlighted :is(g.node, g.edge):not(.mdl-highlighted, .selected, .mdl-selected, :hover) {
 		opacity: 0.35;
@@ -263,8 +299,8 @@ interface Drawing {
 	 * viewer changes size.
 	 */
 	fitted?: {fit: Fit; transform: string | undefined};
-	/** stopTextVisibility removes the live viewer's optional text presentation. */
-	stopTextVisibility?: () => void;
+	/** stopViewportPresentation removes optional screen-sized paint from the drawing. */
+	stopViewportPresentation?: () => void;
 }
 
 /**
@@ -314,7 +350,7 @@ interface OpenMenu {
 export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(function ModelViewer(props, ref) {
 	const {
 		modelJson, layoutJson, viewKey, badges, diffMarks, proposed, highlightedKeys,
-		dimUnhighlighted, selectedKey, minimumTextSize, nameOnly = false,
+		dimUnhighlighted, selectedKey, minimumTextSize, minimumMarkedStrokeWidth, nameOnly = false,
 	} = props;
 	const icons = props.icons !== false;
 	const host = useRef<HTMLDivElement>(null);
@@ -462,14 +498,16 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					graph.svg.querySelector("g.zoom")?.setAttribute("transform", before.transform);
 					graph.resize();
 				}
-				setMinimumTextSize(result.drawing, latest.current.minimumTextSize);
+				setViewportPresentation(
+					result.drawing, latest.current.minimumTextSize, latest.current.minimumMarkedStrokeWidth,
+				);
 				drawing.current = result.drawing;
 				dispose = () => {
 					const transform = transformOf(graph);
 					if (transform) {
 						shown.current.set(presentationKey, {placement: placement(graph), transform, fitted: result.drawing.fitted});
 					}
-					result.drawing.stopTextVisibility?.();
+					result.drawing.stopViewportPresentation?.();
 					result.dispose();
 				};
 				setError(null);
@@ -495,9 +533,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 
 	useEffect(() => {
 		if (drawing.current) {
-			setMinimumTextSize(drawing.current, minimumTextSize);
+			setViewportPresentation(drawing.current, minimumTextSize, minimumMarkedStrokeWidth);
 		}
-	}, [minimumTextSize]);
+	}, [minimumTextSize, minimumMarkedStrokeWidth]);
 
 	// Overlays are redrawn on the current drawing when it or their data change.
 	useEffect(() => {
@@ -520,7 +558,8 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		}
 		applySelection(current.graph, selection.current === null ? undefined : current.ids.get(selection.current));
 		restyle();
-	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey, restyle]);
+	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey,
+		minimumTextSize, minimumMarkedStrokeWidth, restyle]);
 
 	// The drawing follows the size of the viewer.
 	useEffect(() => {
@@ -1206,10 +1245,13 @@ function fit(drawing: Drawing, how: Fit): void {
 	drawing.fitted = {fit: how, transform: transformOf(drawing.graph)};
 }
 
-/** setMinimumTextSize changes the text presentation of the current drawing in place. */
-function setMinimumTextSize(drawing: Drawing, minimum: number | undefined): void {
-	drawing.stopTextVisibility?.();
-	drawing.stopTextVisibility = minimum === undefined ? undefined : watchTextVisibility(drawing.graph, minimum);
+/** setViewportPresentation applies the page's screen-size preferences in place. */
+function setViewportPresentation(drawing: Drawing, minimumText: number | undefined, minimumStroke: number | undefined): void {
+	drawing.stopViewportPresentation?.();
+	const stroke = Number.isFinite(minimumStroke) && minimumStroke > 0 ? minimumStroke : undefined;
+	drawing.stopViewportPresentation = minimumText === undefined && stroke === undefined
+		? undefined
+		: watchViewportPresentation(drawing.graph, minimumText, stroke);
 }
 
 /**

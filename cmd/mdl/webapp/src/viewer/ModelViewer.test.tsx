@@ -613,6 +613,55 @@ describe("zoom", () => {
 		}
 	});
 
+	it("updates marked outlines with the viewport and exports the drawing without them", async () => {
+		Object.defineProperty(SVGElement.prototype, "getScreenCTM", {
+			configurable: true,
+			value: () => ({c: 0, d: shown().zoom}),
+		});
+		const ref = createRef<ModelViewerHandle>();
+		const options: Partial<ModelViewerProps> = {
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [1800, 0], db: [3600, 0]}),
+			diffMarks: {gateway: "changed", orders: "removed", r1: "changed"},
+			selectedKey: "r1",
+		};
+		const exported = () => {
+			let svg: string;
+			act(() => { svg = ref.current.exportSVG(); });
+			return svg;
+		};
+		const floor = () => {
+			const style = container.querySelector("svg + style");
+			const width = /--mdl-stroke-floor: ([\d.]+)px/.exec(style?.textContent ?? "");
+			return width ? Number(width[1]) : undefined;
+		};
+		try {
+			await mount(options, ref);
+			const original = exported();
+			await mount({...options, minimumMarkedStrokeWidth: 1.5}, ref);
+			await act(async () => ref.current.fit());
+			const fitFloor = floor();
+			expect(fitFloor * shown().zoom).toBeCloseTo(1.5);
+			expect(node("gw2").querySelector(".mdl-marked-outline")).not.toBeNull();
+			expect(node("or2").querySelector(".mdl-marked-outline")).not.toBeNull();
+			expect(node("db").querySelector(".mdl-marked-outline")).toBeNull();
+			const relationship = container.querySelector("g.edge.mdl-selected");
+			const path = relationship.querySelector("path.edge");
+			const paint = relationship.querySelector(".mdl-marked-outline");
+			expect(paint.getAttribute("d")).toBe(path.getAttribute("d"));
+			expect(paint.hasAttribute("marker-end")).toBe(false);
+			expect(path.hasAttribute("marker-end")).toBe(true);
+			await act(async () => click(button("Zoom in")));
+			expect(floor()).toBeLessThan(fitFloor);
+			expect(relationship.querySelector(".mdl-marked-outline")).toBe(paint);
+			expect(exported()).toBe(original);
+			await mount(options, ref);
+			expect(container.querySelector(".mdl-marked-outline")).toBeNull();
+			expect(floor()).toBeUndefined();
+		} finally {
+			Reflect.deleteProperty(SVGElement.prototype, "getScreenCTM");
+		}
+	});
+
 	it("fits a diagram that needs a scale below ten percent and zooms from that fit", async () => {
 		const spread = layout("containers", {gateway: [0, 0], orders: [12000, 0], db: [24000, 0]});
 		await mount({layoutJson: spread});

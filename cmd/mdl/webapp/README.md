@@ -252,6 +252,15 @@ keyboard is on it, and leaves every key it has no use for to the page.
   omit the option to show labels at every zoom. With the option enabled,
   element names are available to screen readers and as native tooltips at
   every zoom. SVG exports include the drawing's labels at their original size.
+- **Small outlines.** Set `minimumMarkedStrokeWidth={1.5}` to keep marks
+  visible when the viewer fits a large diagram. Added, changed and removed
+  elements and relationships have a 1.5 CSS pixel minimum. Highlighted
+  outlines use five-sixths of the supplied minimum (1.25 px here). The
+  selected element or relationship gets a solid outline with five-thirds of
+  the minimum (2.5 px here). Dash gaps grow with the painted stroke, and the
+  usual widths take over as they grow above these minimums. Arrowheads, the
+  areas that respond to pointer input, the layout and SVG exports keep their
+  original sizes. Omit the option to use the usual outlines at every zoom.
 - **Name-only view.** Pass `nameOnly` to size each shape to its title and
   draw relationships as paths without labels. The viewer lays out this form
   automatically. Omit the saved layout for the selected view. A move on

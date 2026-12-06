@@ -138,6 +138,13 @@ export interface ModelViewerProps {
 	 */
 	minimumTextSize?: number;
 	/**
+	 * minimumMarkedStrokeWidth sets the minimum stroke in CSS pixels for
+	 * added, changed and removed elements and relationships. Highlighted
+	 * outlines have five-sixths of that floor, and the selected outline
+	 * is solid with five-thirds of the floor. This only affects live paint.
+	 */
+	minimumMarkedStrokeWidth?: number;
+	/**
 	 * nameOnly fits each node to its title and draws relationships without
 	 * labels. This view always starts with automatic layout. A saved layout
 	 * for this view is an error, and local arrangement changes stay in the
