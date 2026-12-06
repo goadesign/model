@@ -150,7 +150,10 @@ function tagColor(tag: string, property: "bg" | "stroke" | "color", fallback: st
 	return `var(--mdl-${slug}-${property}, ${fallback})`;
 }
 
-export const parseView = (model: Model, layouts: Layouts, viewKey: string, presentation?: "name-only" | "sequence") => {
+export const parseView = (
+	model: Model, layouts: Layouts, viewKey: string, presentation?: "name-only" | "sequence",
+	spatialExportDirectory = "",
+) => {
 
 	const elements = new Map<string, Element>();
 	const relations = new Map<string, Relation>();
@@ -323,7 +326,7 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, prese
 			sub,
 			(el && el.description) ? el.description : '',
 			style,
-			nodeLink(el, elementViewKey)
+			nodeLink(el, elementViewKey, spatialExportDirectory)
 		)
 		el && metadata.elements.push({
 			id: el.id,
@@ -487,12 +490,14 @@ function identityOf(id: string, source: Element | Relation | undefined): Identit
 	return {id, key: source?.key, legacyIds: source?.legacyIds}
 }
 
-function nodeLink(element: Element | undefined, elementViewKey: string | undefined): NodeLink | undefined {
+function nodeLink(
+	element: Element | undefined, elementViewKey: string | undefined, spatialExportDirectory: string,
+): NodeLink | undefined {
 	if (elementViewKey) {
 		const encodedViewKey = encodeURIComponent(elementViewKey)
 		return {
 			href: `?id=${encodedViewKey}`,
-			exportHref: `${encodedViewKey}.svg`,
+			exportHref: `${spatialExportDirectory}${encodedViewKey}.svg`,
 		}
 	}
 	if (element?.url) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/xml"
 	"fmt"
@@ -327,6 +328,45 @@ func TestEdgePointPreviewStyle(t *testing.T) {
 	if style.RuleFill == "" || style.Fill != style.RuleFill || style.Stroke != style.RuleStroke {
 		t.Fatalf("preview dot fill %q stroke %q, want circle.prj rule fill %q stroke %q",
 			style.Fill, style.Stroke, style.RuleFill, style.RuleStroke)
+	}
+}
+
+// TestSVGSequencePreservesSpatialExport verifies that exporting a dynamic
+// view in both forms leaves two complete drawings in the output directory.
+func TestSVGSequencePreservesSpatialExport(t *testing.T) {
+	if !hasChrome() {
+		t.Skip("skipping: Chrome/Chromium not available in PATH")
+	}
+
+	const pkg = "goa.design/model/examples/big_bank_plc/model"
+	cfg := config{dir: t.TempDir(), views: SliceFlag{"SignIn"}, timeout: 30 * time.Second}
+	if err := runSVG(pkg, cfg); err != nil {
+		t.Fatalf("export spatial view: %v", err)
+	}
+	spatialPath := filepath.Join(cfg.dir, "SignIn.svg")
+	before, err := os.ReadFile(spatialPath)
+	if err != nil {
+		t.Fatalf("read spatial export: %v", err)
+	}
+
+	cfg.sequence = true
+	if err := runSVG(pkg, cfg); err != nil {
+		t.Fatalf("export sequence view: %v", err)
+	}
+	after, err := os.ReadFile(spatialPath)
+	if err != nil {
+		t.Fatalf("read spatial export after exporting sequence: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("exporting the sequence changed the spatial export")
+	}
+	sequencePath := filepath.Join(cfg.dir, "sequence", "SignIn.svg")
+	drawn, err := os.ReadFile(sequencePath)
+	if err != nil {
+		t.Fatalf("read sequence export: %v", err)
+	}
+	if !bytes.Contains(drawn, []byte("sequence-lifeline")) {
+		t.Fatal("sequence export does not include participant lifelines")
 	}
 }
 

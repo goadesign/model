@@ -48,7 +48,10 @@ async function run(): Promise<void> {
 		}
 		const model = await response.json();
 		await loadDiagramFonts();
-		const graph = parseView(model, {}, request.viewId, request.sequence ? "sequence" : undefined);
+		// Sequence exports sit below the directory containing the spatial SVGs.
+		const graph = request.sequence
+			? parseView(model, {}, request.viewId, "sequence", "../")
+			: parseView(model, {}, request.viewId);
 		if (!graph) {
 			throw new Error(`model does not contain view ${request.viewId}`);
 		}

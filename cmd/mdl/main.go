@@ -132,7 +132,7 @@ func parseArgs() config {
 		"override the view auto-layout direction: DOWN|UP|LEFT|RIGHT",
 	)
 	flag.BoolVar(&cfg.compact, "compact", false, "enable compact auto-layout")
-	flag.BoolVar(&cfg.sequence, "sequence", false, "draw dynamic views as sequences")
+	flag.BoolVar(&cfg.sequence, "sequence", false, "draw dynamic views as sequences in a sequence subdirectory")
 	flag.DurationVar(&cfg.timeout, "timeout", cfg.timeout, "timeout per view (e.g. 15s)")
 	flag.BoolVar(&cfg.force, "force", false, "replace a locally modified installed skill")
 
@@ -262,6 +262,9 @@ func runSVG(pkg string, cfg config) error {
 	absDir, err := filepath.Abs(cfg.dir)
 	if err != nil {
 		return err
+	}
+	if cfg.sequence {
+		absDir = filepath.Join(absDir, "sequence")
 	}
 	if err := os.MkdirAll(absDir, 0700); err != nil {
 		return err

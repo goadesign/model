@@ -1283,6 +1283,10 @@ describe("sequence presentation", () => {
 		const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
 		expect(JSON.parse(doc.querySelector('script[type="application/json"]').textContent)).not.toHaveProperty("layout");
 
+		await mount({...props, layoutJson: "{unreadable", presentation: "sequence"}, ref);
+		expect(container.querySelector("g.sequence-band")).not.toBeNull();
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+
 		await mount(props, ref);
 		expect(position("gw2")).toEqual([600, 0]);
 		expect(container.querySelector("g.sequence-band")).toBeNull();
