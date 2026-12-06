@@ -382,9 +382,13 @@ func modelizeRelationshipViews(rvs []*expr.RelationshipView) []*RelationshipView
 		for i, v := range rv.Vertices {
 			vertices[i] = &Vertex{v.X, v.Y}
 		}
+		description := rv.Description
+		if rv.Label != "" {
+			description = rv.Label
+		}
 		res[i] = &RelationshipView{
 			ID:          rv.RelationshipID,
-			Description: rv.Description,
+			Description: description,
 			Order:       rv.Order,
 			Vertices:    vertices,
 			Routing:     RoutingKind(rv.Routing),

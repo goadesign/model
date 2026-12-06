@@ -48,7 +48,10 @@ type (
 	RelationshipView struct {
 		Source      *Element
 		Destination *Element
+		// Description identifies the model relationship when a Link does not name a key.
 		Description string
+		// Label is the optional display description of a dynamic Link.
+		Label string
 		// Key is the key of the relationship to show, set with the Key DSL
 		// function. It tells apart relationships between the same elements
 		// that have the same description.

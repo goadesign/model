@@ -92,6 +92,35 @@ describe("authored visual styles", () => {
 	});
 });
 
+describe("dynamic view labels", () => {
+	it("uses authored order and description on dynamic links", () => {
+		const model = componentModel();
+		const view = model.views.componentViews[0];
+		const handler = model.model.softwareSystems[0].containers[0].components[0];
+		handler.relationships[0].technology = "HTTPS";
+		const notify = handler.relationships[2];
+		notify.description = "";
+		notify.technology = "gRPC";
+		view.elements.push({id: "neighbor"});
+		const [save, submit, read] = view.relationships;
+		const relationships = [
+			{...save, order: "2.1", description: "Records the accepted order"},
+			{...submit, order: "1"},
+			read,
+			{id: "notify", order: "3", vertices: [], routing: ""},
+		];
+		model.views.dynamicViews.push({...view, key: "order", relationships});
+		view.relationships = relationships;
+
+		expect(parseView(model, {}, "order").edges.map(edge => edge.label)).toEqual([
+			"2.1. Records the accepted order\n[HTTPS]", "1. submit", "read", "3\n[gRPC]",
+		]);
+		expect(parseView(model, {}, "components").edges.map(edge => edge.label)).toEqual([
+			"save\n[HTTPS]", "submit", "read", "\n[gRPC]",
+		]);
+	});
+});
+
 describe("authored layout spacing", () => {
 	it("uses renderer defaults for legacy JSON and honors only marked settings for new JSON", () => {
 		const model = componentModel();
