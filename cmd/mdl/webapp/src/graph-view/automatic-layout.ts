@@ -49,16 +49,18 @@ export async function resolveAutomatic(
 		layerSpacing: options.layerSpacing ?? defaultOptions.layerSpacing,
 		edgeSpacing: options.edgeSpacing,
 	};
-	const graph = buildLayoutTree(diagram, settings);
+	const {graph, packingGroupIDs} = buildLayoutTree(diagram, settings);
 	const ELK = await import("elkjs/lib/elk.bundled.js").then(module => module.default);
 	const elk = new ELK();
-	const initial = readResolvedLayout(diagram, await elk.layout(graph));
+	const initial = readResolvedLayout(diagram, await elk.layout(graph), packingGroupIDs);
 	const reversedEdges = boundaryReturns(initial, settings.direction);
 	if (reversedEdges.size === 0) {
 		return initial;
 	}
-	const routedGraph = buildLayoutTree(diagram, settings, reversedEdges);
-	const routed = readResolvedLayout(diagram, await elk.layout(routedGraph), reversedEdges);
+	const reroute = buildLayoutTree(diagram, settings, reversedEdges);
+	const routed = readResolvedLayout(
+		diagram, await elk.layout(reroute.graph), reroute.packingGroupIDs, reversedEdges,
+	);
 	return totalRouteLength(routed) < totalRouteLength(initial) ? routed : initial;
 }
 
@@ -116,19 +118,26 @@ function totalRouteLength(layout: ResolvedLayout): number {
 }
 
 /**
- * buildLayoutTree creates one ELK tree. Nodes belong to their declared group,
- * groups belong to their declared parent, and each edge belongs to the nearest
- * group shared by both connected nodes.
+ * buildLayoutTree creates one ELK tree. Each edge belongs to the nearest group
+ * shared by both endpoints. Each group keeps its declared children, with a
+ * temporary ELK group to pack its unconnected nodes when there are at least two.
  */
 function buildLayoutTree(
 	diagram: MeasuredDiagram,
 	options: AutomaticLayoutOptions,
 	reversedEdges?: ReadonlySet<string>,
-): ElkNode {
+): {graph: ElkNode; packingGroupIDs: ReadonlySet<string>} {
 	const nodes = new Map(diagram.nodes.map(node => [node.id, node]));
 	const groups = new Map(diagram.groups.map(group => [group.id, group]));
 	checkMeasuredLinks(diagram, nodes, groups);
 
+	const connectedNodeIDs = new Set<string>();
+	const authoredIDs = new Set([diagram.id, ...nodes.keys(), ...groups.keys()]);
+	for (const edge of diagram.edges) {
+		connectedNodeIDs.add(edge.sourceId);
+		connectedNodeIDs.add(edge.targetId);
+		authoredIDs.add(edge.id);
+	}
 	const childrenByParent = new Map<string | undefined, MeasuredNode[]>();
 	for (const node of diagram.nodes) {
 		append(childrenByParent, node.parentId, node);
@@ -139,13 +148,43 @@ function buildLayoutTree(
 	}
 
 	const elkGroups = new Map<string, ElkNode>();
+	const packingGroupIDs = new Set<string>();
+	let nextPackingGroup = 0;
+	const buildChildren = (parentId: string | undefined): ElkNode[] => {
+		const childGroups = (groupsByParent.get(parentId) ?? []).map(buildGroup);
+		const childNodes = childrenByParent.get(parentId) ?? [];
+		const isolated = childNodes.filter(node => !connectedNodeIDs.has(node.id));
+		if (isolated.length < 2) {
+			return [...childGroups, ...childNodes.map(buildNode)];
+		}
+
+		let id: string;
+		do {
+			id = `isolated-pack-${nextPackingGroup++}`;
+		} while (authoredIDs.has(id));
+		packingGroupIDs.add(id);
+		// Separate layout is safe for these nodes because no edge crosses this
+		// temporary boundary. Layered places the resulting box after the start
+		// of the connected flow, sharing its last layer when there is room.
+		const pack: ElkNode = {
+			id,
+			children: isolated.map(buildNode),
+			layoutOptions: {
+				"elk.algorithm": "rectpacking",
+				"elk.hierarchyHandling": "SEPARATE_CHILDREN",
+				"elk.expandNodes": "false",
+				"elk.spacing.nodeNode": String(options.nodeSpacing),
+				"elk.padding": "[top=0,left=0,bottom=0,right=0]",
+				"elk.layered.layering.layerConstraint": "LAST",
+			},
+		};
+		const connected = childNodes.filter(node => connectedNodeIDs.has(node.id));
+		return [...childGroups, ...connected.map(buildNode), pack];
+	};
 	const buildGroup = (group: MeasuredGroup): ElkNode => {
 		const child: ElkNode = {
 			id: group.id,
-			children: [
-				...(groupsByParent.get(group.id) ?? []).map(buildGroup),
-				...(childrenByParent.get(group.id) ?? []).map(buildNode),
-			],
+			children: buildChildren(group.id),
 			edges: [],
 			labels: [{
 				text: group.id,
@@ -160,10 +199,7 @@ function buildLayoutTree(
 
 	const root: ElkNode = {
 		id: diagram.id,
-		children: [
-			...(groupsByParent.get(undefined) ?? []).map(buildGroup),
-			...(childrenByParent.get(undefined) ?? []).map(buildNode),
-		],
+		children: buildChildren(undefined),
 		edges: [],
 		layoutOptions: rootLayoutOptions(options),
 	};
@@ -176,7 +212,7 @@ function buildLayoutTree(
 		}
 		container.edges?.push(buildEdge(edge, reversedEdges?.has(edge.id) ?? false));
 	}
-	return root;
+	return {graph: root, packingGroupIDs};
 }
 
 /** buildNode passes the measured node size to ELK without padding or guesses. */
@@ -305,6 +341,7 @@ function parentGroups(
 function readResolvedLayout(
 	diagram: MeasuredDiagram,
 	root: ElkNode,
+	packingGroupIDs: ReadonlySet<string>,
 	reversedEdges?: ReadonlySet<string>,
 ): ResolvedLayout {
 	if (root.width === undefined || root.height === undefined) {
@@ -322,6 +359,7 @@ function readResolvedLayout(
 		0,
 		measuredNodes,
 		measuredGroups,
+		packingGroupIDs,
 		nodes,
 		groups,
 		edges,
@@ -346,8 +384,8 @@ function readResolvedLayout(
 }
 
 /**
- * readContainer walks one ELK group, adding its parent's position exactly once
- * to each child, edge point, and label box.
+ * readContainer walks one ELK group and adds its offset to each child, edge
+ * point, and label. A packing group contributes only its offset.
  */
 function readContainer(
 	container: ElkNode,
@@ -355,6 +393,7 @@ function readContainer(
 	parentY: number,
 	measuredNodes: Map<string, MeasuredNode>,
 	measuredGroups: Map<string, MeasuredGroup>,
+	packingGroupIDs: ReadonlySet<string>,
 	nodes: ResolvedNode[],
 	groups: ResolvedGroup[],
 	edges: ResolvedEdge[],
@@ -376,27 +415,29 @@ function readContainer(
 			continue;
 		}
 		const measuredGroup = measuredGroups.get(child.id);
-		if (!measuredGroup) {
+		if (measuredGroup) {
+			const label = requiredLabel(child.labels?.[0], child.id);
+			groups.push({
+				id: child.id,
+				parentId: measuredGroup.parentId,
+				bounds: {x: childX, y: childY, width, height},
+				titleBounds: {
+					x: childX + requiredNumber(label.x, child.id, "title x"),
+					y: childY + requiredNumber(label.y, child.id, "title y"),
+					width: requiredNumber(label.width, child.id, "title width"),
+					height: requiredNumber(label.height, child.id, "title height"),
+				},
+			});
+		} else if (!packingGroupIDs.has(child.id)) {
 			throw new Error(`ELK returned unknown node ${child.id}`);
 		}
-		const label = requiredLabel(child.labels?.[0], child.id);
-		groups.push({
-			id: child.id,
-			parentId: measuredGroup.parentId,
-			bounds: {x: childX, y: childY, width, height},
-			titleBounds: {
-				x: childX + requiredNumber(label.x, child.id, "title x"),
-				y: childY + requiredNumber(label.y, child.id, "title y"),
-				width: requiredNumber(label.width, child.id, "title width"),
-				height: requiredNumber(label.height, child.id, "title height"),
-			},
-		});
 		readContainer(
 			child,
 			containerX,
 			containerY,
 			measuredNodes,
 			measuredGroups,
+			packingGroupIDs,
 			nodes,
 			groups,
 			edges,
