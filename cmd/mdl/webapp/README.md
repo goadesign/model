@@ -228,6 +228,8 @@ keyboard is on it, and leaves every key it has no use for to the page.
   brings it into focus. `proposed` draws elements and relationships that are
   not in the model as dashed proposals. A proposed element that names a
   `parentKey` is drawn inside that element's boundary when the view shows it.
+  Proposed elements use the model's `Element` style and the style for their
+  `kind`, such as `Container`.
   Proposals are not part of the saved layout or of the exported SVG.
 - **Menu.** `contextActions` returns the entries of the menu opened with the
   secondary button on an element or relationship, or with Enter, the Menu

@@ -258,6 +258,39 @@ describe("layouts from the page", () => {
 });
 
 describe("proposals", () => {
+	it("draws a proposed element with the same authored style as its kind", async () => {
+		const design = model();
+		const styled = {
+			...design,
+			views: {
+				...design.views,
+				styles: {
+					...design.views.styles,
+					elements: [
+						{tag: "Element", stroke: "#236158"},
+						{tag: "Container", shape: "Circle", background: "#d4f4ec", icon: "https://example.com/icon.png"},
+					],
+				},
+			},
+		};
+		await mount({
+			modelJson: JSON.stringify(styled),
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			icons: false,
+			proposed: {elements: [{key: "notifier", name: "Notifier", kind: "Container"}], relationships: []},
+		});
+
+		const real = node("or2").querySelector(".nodeBorder");
+		const proposal = node("proposed:notifier");
+		const border = proposal.querySelector(".nodeBorder");
+		expect(real.tagName).toBe("ellipse");
+		expect(border.tagName).toBe(real.tagName);
+		expect(border.getAttribute("stroke")).toBe("#236158");
+		expect(border.getAttribute("fill")).toBe("#d4f4ec");
+		expect(proposal.classList.contains("mdl-proposed")).toBe(true);
+		expect(proposal.querySelector("image")).toBeNull();
+	});
+
 	it("shows only the latest proposals when they change quickly", async () => {
 		const base = {layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})};
 		const proposal = (key: string) => ({

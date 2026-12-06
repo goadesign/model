@@ -25,7 +25,7 @@ export interface ProposedElement {
 	key: string;
 	/** name is the title drawn in the box. */
 	name: string;
-	/** kind is drawn under the name, for example "Container". */
+	/** kind is drawn under the name and selects the matching style tag, for example "Container". */
 	kind?: string;
 	/** technology is drawn after the kind, for example "Go". */
 	technology?: string;
