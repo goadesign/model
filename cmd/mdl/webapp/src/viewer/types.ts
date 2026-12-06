@@ -139,7 +139,7 @@ export interface ModelViewerProps {
 	minimumTextSize?: number;
 	/**
 	 * minimumMarkedStrokeWidth sets the minimum stroke in CSS pixels for
-	 * added, changed and removed elements and relationships. Highlighted
+	 * added, changed and removed elements, relationships and sequence notes. Highlighted
 	 * outlines have five-sixths of that floor, and the selected outline
 	 * is solid with five-thirds of the floor. This only affects live paint.
 	 */
@@ -159,7 +159,7 @@ export interface ModelViewerProps {
 	presentation?: "sequence";
 	/** badges holds the badge of each element, by key (or ID). */
 	badges?: Record<string, Badge>;
-	/** diffMarks marks elements and relationships as added, changed or removed, by key (or ID). */
+	/** diffMarks marks elements, relationships and sequence notes by key (or ID). */
 	diffMarks?: Record<string, DiffMark>;
 	/**
 	 * proposed lists elements and relationships that are not in the model,
@@ -167,7 +167,7 @@ export interface ModelViewerProps {
 	 * or of the exported SVG.
 	 */
 	proposed?: {elements: ProposedElement[]; relationships: ProposedRelationship[]};
-	/** highlightedKeys lists the elements and relationships to emphasize, by key (or ID). */
+	/** highlightedKeys lists elements, relationships and sequence notes to emphasize by key (or ID). */
 	highlightedKeys?: ReadonlySet<string>;
 	/**
 	 * dimUnhighlighted draws the surrounding diagram at reduced opacity when
@@ -176,16 +176,16 @@ export interface ModelViewerProps {
 	 */
 	dimUnhighlighted?: boolean;
 	/**
-	 * selectedKey selects an element or relationship by key (or ID). A
-	 * repeated relationship's model key selects all its uses, and a use's
-	 * key selects that step alone.
+	 * selectedKey selects an element, relationship or sequence note by key
+	 * (or ID). A repeated relationship's model key selects all its uses,
+	 * and a use's key selects that step alone.
 	 */
 	selectedKey?: string | null;
 	/** contextActions returns the menu entries for a target; no entries means no menu. */
 	contextActions?: (target: ViewerTarget) => MenuAction[];
 	/**
-	 * onSelect receives the selected element's or relationship's key (or
-	 * ID), a repeated relationship use's key, or null when nothing is selected.
+	 * onSelect receives the key (or ID) of the selected element, relationship
+	 * use or note, or null when nothing is selected.
 	 */
 	onSelect?: (key: string | null) => void;
 	/**

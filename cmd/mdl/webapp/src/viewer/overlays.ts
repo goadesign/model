@@ -5,7 +5,7 @@
 //
 // Nodes and relationships are styled by different functions because the
 // editor draws a relationship again, as a new element, each time one of its
-// nodes moves: styleRelationships runs again then, and leaves nodes alone.
+// nodes moves: styleRelationshipsAndNotes runs again then, and leaves nodes alone.
 //
 // Badges and difference marks are drawn in a layer of their own, above the
 // nodes, and never inside a node: the size of a node is measured from what
@@ -142,34 +142,38 @@ export function markProposed(graph: GraphData, ids: ReadonlySet<string>): void {
 }
 
 /**
- * styleRelationships tags every relationship of the graph for what the page
- * lays over it: the look of a proposal, a difference, emphasis and
- * selection. The editor draws a relationship again, without any of these,
- * each time one of its nodes moves and each time the view is laid out, so
- * callers run it again then. It touches no node: nodes the user selected
- * together stay selected.
+ * styleRelationshipsAndNotes draws differences, emphasis and selection for
+ * relationship lines and sequence notes. Spatial relationships are restyled
+ * after their lines are redrawn when a node moves or layout changes.
  */
-export function styleRelationships(graph: GraphData, styles: RelationshipStyles): void {
+export function styleRelationshipsAndNotes(graph: GraphData, styles: RelationshipStyles): void {
 	const paintMarkedStrokes = graph.svg.hasAttribute(markedStrokeAttribute);
-	for (const edge of graph.edges) {
-		const classes = edge.ref.classList;
-		const highlighted = styles.highlighted.has(edge.id);
-		const selected = styles.selected?.has(edge.id) ?? false;
-		classes.toggle("mdl-proposed", styles.proposed.has(edge.id));
+	const style = (ref: SVGGElement, id: string, border: string) => {
+		const classes = ref.classList;
+		const highlighted = styles.highlighted.has(id);
+		const selected = styles.selected?.has(id) ?? false;
+		classes.toggle("mdl-proposed", styles.proposed.has(id));
 		classes.toggle("mdl-highlighted", highlighted);
 		classes.toggle("mdl-selected", selected);
-		const mark = styles.marks.get(edge.id);
+		const mark = styles.marks.get(id);
 		classes.remove(...diffClasses);
-		removeAll(edge.ref, "title.mdl-diff-title");
+		removeAll(ref, "title.mdl-diff-title");
 		if (mark) {
 			classes.add(`mdl-diff-${mark}`);
-			// A title takes no room, so it does not change the size of the edge.
 			const title = create.element("title", {}, "mdl-diff-title");
 			title.textContent = diffLabels[mark];
-			edge.ref.append(title);
+			ref.append(title);
 		}
 		if (paintMarkedStrokes) {
-			paintMarkedOutline(edge.ref.querySelector("path.edge"), Boolean(mark) || highlighted || selected);
+			paintMarkedOutline(ref.querySelector(border), Boolean(mark) || highlighted || selected);
+		}
+	};
+	for (const edge of graph.edges) {
+		style(edge.ref, edge.id, "path.edge");
+	}
+	for (const step of graph.sequence ?? []) {
+		if (step.kind === "note") {
+			style(step.ref, step.id, "rect.sequence-note-border");
 		}
 	}
 }

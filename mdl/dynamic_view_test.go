@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	. "goa.design/model/dsl"
+	"goa.design/model/expr"
 	"goa.design/model/mdl"
+	"goa.design/model/stz"
 )
 
 // TestDynamicViewKeepsEqualOrderUses checks that marshaling an imported
@@ -134,4 +136,142 @@ func TestLinkWithOnlyOptions(t *testing.T) {
 	require.Len(t, links, 1)
 	assert.Equal(t, design.Model.Systems[1].Relationships[0].ID, links[0].ID)
 	assert.Equal(t, "Finds the customer's order", links[0].Description)
+}
+
+// TestDynamicViewNotesAndLinkOrder uses the authoring API and compares the
+// ordered steps written by Model with the relationships Structurizr receives.
+func TestDynamicViewNotesAndLinkOrder(t *testing.T) {
+	generated := run(t, func() {
+		store := SoftwareSystem("Store")
+		worker := SoftwareSystem("Worker", func() { Uses(store, "Records work") })
+		auditor := SoftwareSystem("Auditor", func() { Key("auditor") })
+		Views(func() {
+			DynamicView(Global, "RunWork", func() {
+				Link(worker, store, "Records work")
+				Note(auditor, "Verifies the record")
+				Link(worker, store, "Records work", func() { Order(2) })
+				Link(worker, store, "Records work", func() { Order(5) })
+				Link(worker, store, "Records work", func() { Order(4) })
+				Note("Auditor", "Records the decision")
+				Link(worker, store, "Records work")
+			})
+			DynamicView(Global, "LocalWork", func() {
+				Note(auditor, "Opens the record")
+				Note(auditor, "Checks the total")
+			})
+		})
+	})
+	data, err := json.Marshal(generated)
+	require.NoError(t, err)
+	var model mdl.Design
+	require.NoError(t, json.Unmarshal(data, &model))
+	require.Len(t, model.Views.DynamicViews, 2)
+	var participant string
+	for _, system := range model.Model.Systems {
+		if system.Key == "auditor" {
+			participant = system.ID
+		}
+	}
+	require.NotEmpty(t, participant)
+
+	byKey := func(views []*mdl.DynamicView) map[string]*mdl.DynamicView {
+		index := make(map[string]*mdl.DynamicView, len(views))
+		for _, view := range views {
+			index[view.Key] = view
+		}
+		return index
+	}
+	native := byKey(model.Views.DynamicViews)
+	mixed, local := native["RunWork"], native["LocalWork"]
+	require.NotNil(t, mixed)
+	require.NotNil(t, local)
+	assert.Equal(t, []*mdl.DynamicViewNote{
+		{ElementID: participant, Order: "2", Text: "Verifies the record"},
+		{ElementID: participant, Order: "6", Text: "Records the decision"},
+	}, mixed.Notes)
+	assert.Equal(t, []*mdl.DynamicViewNote{
+		{ElementID: participant, Order: "1", Text: "Opens the record"},
+		{ElementID: participant, Order: "2", Text: "Checks the total"},
+	}, local.Notes)
+	assert.Empty(t, local.ElementViews)
+	assert.Empty(t, local.RelationshipViews)
+	var orders []string
+	for _, link := range mixed.RelationshipViews {
+		orders = append(orders, link.Order)
+	}
+	assert.ElementsMatch(t, []string{"1", "2", "4", "5", "7"}, orders)
+	for _, element := range mixed.ElementViews {
+		assert.NotEqual(t, participant, element.ID, "the note-only participant has no spatial element")
+	}
+
+	workspace, err := json.Marshal(stz.WorkspaceFromDesign(expr.Root))
+	require.NoError(t, err)
+	assert.NotContains(t, string(workspace), `"notes":`)
+	var exported stz.Workspace
+	require.NoError(t, json.Unmarshal(workspace, &exported))
+	require.Len(t, exported.Views.DynamicViews, 2)
+	projected := byKey(exported.Views.DynamicViews)
+	require.NotNil(t, projected["RunWork"])
+	require.NotNil(t, projected["LocalWork"])
+	assert.Equal(t, mixed.RelationshipViews, projected["RunWork"].RelationshipViews)
+	assert.Empty(t, projected["LocalWork"].RelationshipViews)
+}
+
+// TestSequenceAuthoringErrors checks that DSL evaluation rejects a bad order
+// or a note whose text, participant, or enclosing view is invalid.
+func TestSequenceAuthoringErrors(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		run  func(source, destination *expr.SoftwareSystem)
+		want string
+	}{
+		{
+			name: "nonpositive order",
+			run: func(source, destination *expr.SoftwareSystem) {
+				DynamicView(Global, "flow", func() {
+					Link(source, destination, "Calls", func() { Order(0) })
+				})
+			},
+			want: "expected a positive integer, got 0",
+		},
+		{
+			name: "order on a spatial link",
+			run: func(source, destination *expr.SoftwareSystem) {
+				SystemLandscapeView("landscape", func() {
+					Link(source, destination, "Calls", func() { Order(2) })
+				})
+			},
+			want: "Order must be used on a Link in a DynamicView",
+		},
+		{
+			name: "empty note text",
+			run: func(source, _ *expr.SoftwareSystem) {
+				DynamicView(Global, "flow", func() { Note(source, " ") })
+			},
+			want: "text must not be empty",
+		},
+		{
+			name: "unknown note participant",
+			run: func(_, _ *expr.SoftwareSystem) {
+				DynamicView(Global, "flow", func() { Note("Missing", "Checks the order") })
+			},
+			want: "Note:",
+		},
+		{
+			name: "note in a spatial view",
+			run: func(source, _ *expr.SoftwareSystem) {
+				SystemLandscapeView("landscape", func() { Note(source, "Checks the order") })
+			},
+			want: "Note must be used in a DynamicView",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := runInvalid(t, func() {
+				destination := SoftwareSystem("Destination")
+				source := SoftwareSystem("Source", func() { Uses(destination, "Calls") })
+				Views(func() { test.run(source, destination) })
+			})
+			assert.ErrorContains(t, err, test.want)
+		})
+	}
 }

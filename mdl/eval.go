@@ -94,6 +94,7 @@ func ModelizeDesign(d *expr.Design) *Design {
 		views.DynamicViews[i] = &DynamicView{
 			ViewProps: modelizeProps(dv.Props()),
 			ElementID: dv.ElementID,
+			Notes:     modelizeDynamicViewNotes(dv.Notes),
 		}
 	}
 	views.DeploymentViews = make([]*DeploymentView, len(v.DeploymentViews))
@@ -373,6 +374,16 @@ func modelizeElementViews(evs []*expr.ElementView) []*ElementView {
 		}
 	}
 	return res
+}
+
+// modelizeDynamicViewNotes copies the numbered notes without adding elements
+// or relationships to the spatial form of the view.
+func modelizeDynamicViewNotes(notes []*expr.DynamicViewNote) []*DynamicViewNote {
+	out := make([]*DynamicViewNote, len(notes))
+	for i, note := range notes {
+		out[i] = &DynamicViewNote{ElementID: note.Element.ID, Order: note.Order, Text: note.Text}
+	}
+	return out
 }
 
 func modelizeRelationshipViews(rvs []*expr.RelationshipView) []*RelationshipView {

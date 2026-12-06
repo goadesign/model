@@ -197,6 +197,8 @@ does not need a saved arrangement. Omit `-view` to export every dynamic view in
 the design. The `-direction` and `-compact` flags apply to spatial exports.
 To display the same sequence on a web page, see the
 [embedded viewer](cmd/mdl/webapp/README.md#embeddable-viewer).
+Use the [Model DSL](DSL.md#numbering-a-sequence) to author simultaneous
+steps and local steps on a participant's lifeline.
 
 #### Installing the diagram-editing skill
 

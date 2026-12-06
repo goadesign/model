@@ -22,6 +22,7 @@ import {buildGraph, buildGraphView, getZoom, GraphData, limitViewerZoom, setZoom
 import {
 	markedOutline, markedStrokeAttribute, markedStrokeSource, watchViewportPresentation,
 } from "../graph-view/viewport-presentation";
+import {sequenceStepID} from "../graph-view/sequence";
 import {elementStyle, parseView} from "../parseModel";
 import {
 	Box,
@@ -44,7 +45,7 @@ import {
 	applySelection,
 	markProposed,
 	RelationshipStyles,
-	styleRelationships,
+	styleRelationshipsAndNotes,
 	positionOverlays,
 	removeOverlayLayer,
 } from "./overlays";
@@ -53,6 +54,8 @@ import {MenuAction, ModelViewerHandle, ModelViewerProps, ViewerTarget} from "./t
 /** Model is the parsed JSON model a view is drawn from. */
 type Model = Parameters<typeof parseView>[0];
 type Presentation = Parameters<typeof parseView>[3];
+/** SelectionTarget adds sequence notes to the model targets that can be selected. */
+type SelectionTarget = ViewerTarget | {kind: "note"; key: string};
 
 /** nodeGap separates nodes placed without a saved position from the others. */
 const nodeGap = 80;
@@ -151,6 +154,16 @@ const viewerStyles = `
 	.edge.selected path, .edge.selected rect { stroke: ${color.selection}; }
 	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
 
+	.sequence-note.mdl-diff-added .sequence-note-border { stroke: ${color.success}; stroke-width: 4; }
+	.sequence-note.mdl-diff-changed .sequence-note-border {
+		stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4;
+	}
+	.sequence-note.mdl-diff-removed .sequence-note-border {
+		stroke: ${color.danger}; stroke-width: 3; stroke-dasharray: 3 5;
+	}
+	.sequence-note.mdl-highlighted .sequence-note-border { stroke: ${color.accent}; stroke-width: 5; }
+	.sequence-note.mdl-selected .sequence-note-border { stroke: ${color.selection}; stroke-width: 5; }
+
 	/* The host opts in to this paint. The original strokes above still size
 	   arrowheads and handle pointer input. */
 	svg[${markedStrokeAttribute}] {
@@ -177,18 +190,18 @@ const viewerStyles = `
 			stroke-dasharray: max(3px, var(--mdl-outline-floor))
 				max(5px, calc(var(--mdl-outline-floor) * 3));
 		}
-		:where(.edge).mdl-diff-removed .${markedOutline} { --mdl-outline-width: 3px; }
+		:where(.edge, .sequence-note).mdl-diff-removed .${markedOutline} { --mdl-outline-width: 3px; }
 		.mdl-highlighted .${markedOutline} {
 			stroke: ${color.accent};
 			--mdl-outline-width: 6px;
 			--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 6);
 		}
-		:where(.edge).mdl-highlighted .${markedOutline} { --mdl-outline-width: 5px; }
+		:where(.edge, .sequence-note).mdl-highlighted .${markedOutline} { --mdl-outline-width: 5px; }
 		.mdl-proposed .${markedOutline} {
 			stroke-dasharray: max(10px, calc(var(--mdl-outline-floor) * 3))
 				max(6px, calc(var(--mdl-outline-floor) * 1.5));
 		}
-		.node.selected .${markedOutline}, .edge.mdl-selected .${markedOutline} {
+		.node.selected .${markedOutline}, :is(.edge, .sequence-note).mdl-selected .${markedOutline} {
 			stroke: ${color.selection};
 			--mdl-outline-width: 5px;
 			--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 3);
@@ -196,7 +209,7 @@ const viewerStyles = `
 		}
 	}
 
-	.mdl-dim-unhighlighted :is(g.node, g.edge):not(.mdl-highlighted, .selected, .mdl-selected, :hover) {
+	.mdl-dim-unhighlighted :is(g.node, g.edge, g.sequence-note):not(.mdl-highlighted, .selected, .mdl-selected, :hover) {
 		opacity: 0.35;
 	}
 
@@ -424,7 +437,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	const restyle = useCallback(() => {
 		const current = drawing.current;
 		if (current) {
-			styleRelationships(current.graph, relationshipStyles(current, latest.current, selection.current));
+			styleRelationshipsAndNotes(current.graph, relationshipStyles(current, latest.current, selection.current));
 		}
 	}, []);
 
@@ -641,7 +654,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		};
 		const onContextMenu = (event: MouseEvent) => {
 			const target = targetOf(drawing.current, event.target);
-			if (!target) {
+			if (!target || target.kind === "note") {
 				setMenu(null);
 				return;
 			}
@@ -670,8 +683,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				case "ArrowDown":
 				case "ArrowLeft":
 				case "ArrowUp": {
-					const order = [...current.graph.nodes().map(node => node.id), ...current.graph.edges.map(edge => edge.id)]
-						.map(id => current.tokens.get(id));
+					const {graph} = current;
+					const steps = graph.sequence?.map(sequenceStepID) ?? graph.edges.map(edge => edge.id);
+					const order = [...graph.nodes().map(node => node.id), ...steps].map(id => current.tokens.get(id));
 					if (order.length === 0) {
 						return;
 					}
@@ -806,7 +820,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				applyDiffMarks(current.graph, new Map());
 				applyHighlights(current.graph, new Set());
 				applySelection(current.graph, undefined);
-				styleRelationships(current.graph, {proposed: new Set(), marks: new Map(), highlighted: new Set()});
+				styleRelationshipsAndNotes(current.graph, {proposed: new Set(), marks: new Map(), highlighted: new Set()});
 				removeOverlayLayer(current.graph);
 				try {
 					svg = current.graph.exportSVG();
@@ -1054,6 +1068,16 @@ async function draw(
 			uses.push(edge.id);
 			relationshipUses.set(key, uses);
 		}
+	}
+	for (const step of graph.sequence ?? []) {
+		if (step.kind !== "note") {
+			continue;
+		}
+		if (ids.has(step.id) || relationshipUses.has(step.id)) {
+			throw new Error(`Sequence note "${step.id}" has the same key as a displayed model item.`);
+		}
+		ids.set(step.id, step.id);
+		tokens.set(step.id, step.id);
 	}
 	const proposedIDs = addProposed(graph, model, proposal, ids, tokens);
 	const bent = new Set<string>();
@@ -1363,21 +1387,24 @@ function rebend(drawing: Drawing): void {
 }
 
 /**
- * targetOf returns the element or relationship drawn at the given event
- * target, if any. A badge or mark stands for the element it is drawn on.
+ * targetOf returns the element, relationship, or note under the event.
+ * A badge or mark stands for the element it is drawn on.
  */
-function targetOf(drawing: Drawing | null, target: EventTarget | null): ViewerTarget | undefined {
+function targetOf(drawing: Drawing | null, target: EventTarget | null): SelectionTarget | undefined {
 	if (!drawing || !(target instanceof Element)) {
 		return undefined;
 	}
 	const pill = target.closest<SVGGElement>("g[data-node]");
-	const group = pill ? null : target.closest("g.node, g.edge");
+	const group = pill ? null : target.closest("g.node, g.edge, g.sequence-note");
 	const id = pill ? pill.dataset.node : group?.id.slice(drawing.graph.idPrefix.length);
 	const key = id === undefined ? undefined : drawing.tokens.get(id);
 	if (key === undefined) {
 		return undefined;
 	}
-	return {kind: pill || group.classList.contains("node") ? "element" : "relationship", key};
+	if (pill || group.classList.contains("node")) {
+		return {kind: "element", key};
+	}
+	return {kind: group.classList.contains("sequence-note") ? "note" : "relationship", key};
 }
 
 /** matchingIDs resolves a specific name, or all uses of a model relationship. */

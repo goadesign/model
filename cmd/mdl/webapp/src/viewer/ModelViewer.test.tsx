@@ -1305,6 +1305,60 @@ describe("sequence presentation", () => {
 		expect(node("db").querySelector("text[data-field=name]").textContent).toBe("Orders Database");
 		expect(container.querySelector("g.edges > g.edge > text").textContent).toBe("1");
 	});
+
+	it("draws a note-only participant and marks and selects the shared-order note by key", async () => {
+		const sample = model();
+		sample.views.dynamicViews.push({
+			...sample.views.containerViews[0], key: "flow",
+			relationships: [{id: "r1", order: "1"}, {id: "r3", order: "2"}],
+			notes: [{elementId: "cu", order: "2", text: "Checks the confirmation"}],
+		});
+		const onSelect = vi.fn();
+		const ref = createRef<ModelViewerHandle>();
+		const noteKey = "note:customer:2:1";
+		const props = {modelJson: JSON.stringify(sample), viewKey: "flow", onSelect};
+		await mount({...props, presentation: "sequence", highlightedKeys: new Set([noteKey]),
+			diffMarks: {[noteKey]: "changed"}}, ref);
+		const note = container.querySelector("g.sequence-note");
+		expect(node("cu").querySelector("text").textContent).toBe("Customer");
+		expect(note.id.endsWith(noteKey)).toBe(true);
+		expect(note.querySelector("text").textContent).toBe("2 Checks the confirmation");
+		expect(note.classList.contains("mdl-highlighted")).toBe(true);
+		expect(note.classList.contains("mdl-diff-changed")).toBe(true);
+		expect(note.querySelector("path")).toBeNull();
+		expect(container.querySelector("g.sequence-band text").textContent).toBe("2 · At the same time");
+		click(note.querySelector("rect"));
+		expect(note.classList.contains("mdl-selected")).toBe(true);
+		expect(onSelect).toHaveBeenLastCalledWith(noteKey);
+		key(container.querySelector(".mdl-viewer"), "ArrowLeft");
+		expect(onSelect).toHaveBeenLastCalledWith("r3");
+
+		let svg: string;
+		act(() => { svg = ref.current.exportSVG(); });
+		const exported = new DOMParser().parseFromString(svg, "image/svg+xml");
+		expect(exported.querySelector("g.sequence-note").id).toBe(noteKey);
+		expect(exported.querySelector("g.sequence-note").classList.contains("mdl-diff-changed")).toBe(false);
+
+		await mount(props, ref);
+		expect(container.querySelector("g.sequence-note")).toBeNull();
+		expect(container.querySelector("g.node[id$='-cu']")).toBeNull();
+	});
+
+	it("draws a flow with only local notes", async () => {
+		const sample = model();
+		sample.views.dynamicViews.push({
+			key: "local", notes: [
+				{elementId: "or2", order: "2", text: "Records the result"},
+				{elementId: "or2", order: "1", text: "Evaluates the request"},
+			],
+		});
+		await mount({modelJson: JSON.stringify(sample), viewKey: "local", presentation: "sequence"});
+		expect(container.querySelectorAll(".sequence-lifeline")).toHaveLength(1);
+		expect(container.querySelectorAll("g.edges > g.edge")).toHaveLength(0);
+		expect([...container.querySelectorAll(".sequence-note > text")].map(note => note.textContent)).toEqual([
+			"1 Evaluates the request", "2 Records the result",
+		]);
+	});
 });
 
 /** mount renders the viewer with the given props and waits for its drawing. */

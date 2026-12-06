@@ -9,6 +9,7 @@ export const markedOutline = "mdl-marked-outline";
 const diagramText = [
 	"g.nodes > g.node text",
 	"g.edges > g.edge > text",
+	"g.edges > g.sequence-note > text",
 	"g.groups > g.group > text",
 	"g.mdl-overlays text",
 ].join(", ");

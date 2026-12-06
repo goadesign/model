@@ -993,10 +993,11 @@ func Link(source, destination any, args ...any) {
 	v, ok := eval.Current().(expr.View)
 	if !ok {
 		eval.IncompatibleDSL()
+		return
 	}
 	src, dest, desc, dsl, err := parseLinkArgs(v, source, destination, args)
 	if err != nil {
-		eval.ReportError("Link: " + err.Error())
+		eval.ReportError("Link: %s", err)
 		return
 	}
 	rel := &expr.RelationshipView{
@@ -1004,20 +1005,81 @@ func Link(source, destination any, args ...any) {
 		Destination: dest.GetElement(),
 		Description: desc,
 	}
+	if dsl != nil && !eval.Execute(dsl, rel) {
+		return
+	}
+	if dynamic, ok := v.(*expr.DynamicView); ok {
+		order, err := dynamic.NumberStep(rel.Order)
+		if err != nil {
+			eval.ReportError("Link: %s", err)
+			return
+		}
+		rel.Order = order
+		if rel.Description != desc {
+			// Keep the Link argument available to the relationship lookup.
+			rel.Label = rel.Description
+			rel.Description = desc
+		}
+	}
 	props := v.Props()
-	_, dynamic := v.(*expr.DynamicView)
-	if dynamic {
-		rel.Order = strconv.Itoa(len(props.RelationshipViews) + 1)
-	}
-	if dsl != nil {
-		eval.Execute(dsl, rel)
-	}
-	if dynamic && rel.Description != desc {
-		// Keep the Link argument available to the relationship lookup.
-		rel.Label = rel.Description
-		rel.Description = desc
-	}
 	props.RelationshipViews = append(props.RelationshipViews, rel)
+}
+
+// Order assigns a positive integer to a Link in a DynamicView. Links and
+// notes with the same order appear together in a sequence. An explicit order
+// can be earlier than the previous step. Links and notes without an explicit
+// order take the next number after the highest order assigned so far.
+func Order(n int) {
+	link, ok := eval.Current().(*expr.RelationshipView)
+	stack := eval.Context.Stack
+	if !ok || len(stack) < 2 {
+		eval.ReportError("Order must be used on a Link in a DynamicView")
+		return
+	}
+	if _, ok := stack[len(stack)-2].(*expr.DynamicView); !ok {
+		eval.ReportError("Order must be used on a Link in a DynamicView")
+		return
+	}
+	if n <= 0 {
+		eval.ReportError("Order: expected a positive integer, got %d", n)
+		return
+	}
+	explicit := strconv.Itoa(n)
+	if link.Order != "" && link.Order != explicit {
+		eval.ReportError("Order: order already set to %s", link.Order)
+		return
+	}
+	link.Order = explicit
+}
+
+// Note adds a numbered description of work one participant does in a
+// DynamicView. Pass a model element or a name accepted by Link. The text
+// appears on the participant's lifeline in a sequence, without an arrow.
+func Note(participant any, text string) {
+	view, ok := eval.Current().(*expr.DynamicView)
+	if !ok {
+		eval.ReportError("Note must be used in a DynamicView")
+		return
+	}
+	if strings.TrimSpace(text) == "" {
+		eval.ReportError("Note: text must not be empty")
+		return
+	}
+	element, err := findViewElement(view, participant)
+	if err != nil {
+		eval.ReportError("Note: %s", err)
+		return
+	}
+	order, err := view.NumberStep("")
+	if err != nil {
+		eval.ReportError("Note: %s", err)
+		return
+	}
+	view.Notes = append(view.Notes, &expr.DynamicViewNote{
+		Element: element.GetElement(),
+		Order:   order,
+		Text:    text,
+	})
 }
 
 // SelectRelationships keeps relationships for one directed source and
