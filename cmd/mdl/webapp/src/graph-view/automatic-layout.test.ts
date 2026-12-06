@@ -47,6 +47,78 @@ describe("resolveAutomatic", () => {
 	});
 
 	it.each([
+		{direction: "DOWN", axis: "y", sign: 1},
+		{direction: "RIGHT", axis: "x", sign: 1},
+		{direction: "UP", axis: "y", sign: -1},
+		{direction: "LEFT", axis: "x", sign: -1},
+	] as const)(
+		"packs unconnected siblings after the start of the connected flow in $direction",
+		async ({direction, axis, sign}) => {
+			const diagram = stationDiagram();
+			const layout = await resolveAutomatic(diagram, {direction});
+
+			validateResolvedLayout(diagram, layout);
+			const scale = widescreenFit(layout);
+			expect(scale).toBeGreaterThan(0.4);
+			const consoleBox = layout.nodes.find(node => node.id === "console")!.bounds;
+			const stationBoxes = layout.nodes.filter(node => node.id.startsWith("station-"));
+			for (const {bounds} of stationBoxes) {
+				expect(sign * bounds[axis]).toBeGreaterThan(sign * consoleBox[axis]);
+			}
+			expect(await resolveAutomatic(diagram, {direction})).toEqual(layout);
+		},
+	);
+
+	it("packs within each real boundary, including a nested boundary with only stations", async () => {
+		const diagram = stationDiagram();
+		diagram.groups.push({
+			id: "isolated-pack-0",
+			parentId: "service",
+			titleSize: {width: 140, height: 24},
+		});
+		for (const [index, item] of diagram.nodes.slice(3).entries()) {
+			if (index % 3 !== 0) {
+				item.parentId = index % 3 === 1 ? "service" : "isolated-pack-0";
+			}
+		}
+		diagram.edges.push(edge("inspect", "station-0", "station-0", 70));
+
+		const layout = await resolveAutomatic(diagram);
+		validateResolvedLayout(diagram, layout);
+		expect(layout.bounds.width).toBeLessThan(7000);
+		expect(layout.groups.map(({id, parentId}) => ({id, parentId}))).toEqual([
+			{id: "service", parentId: undefined},
+			{id: "isolated-pack-0", parentId: "service"},
+		]);
+	});
+
+	it("packs a view with no relationships", async () => {
+		const diagram = stationDiagram();
+		diagram.edges = [];
+
+		const layout = await resolveAutomatic(diagram);
+		validateResolvedLayout(diagram, layout);
+		expect(Math.max(layout.bounds.width, layout.bounds.height)).toBeLessThan(4000);
+	});
+
+	it.each([
+		{direction: "DOWN", count: 4, minimumScale: 900 / 2389},
+		{direction: "RIGHT", count: 4, minimumScale: 1600 / 3483},
+		{direction: "DOWN", count: 12, minimumScale: 900 / 2389},
+		{direction: "RIGHT", count: 12, minimumScale: 900 / 2163},
+	] as const)(
+		"keeps the better fit with $count unconnected nodes in $direction",
+		async ({direction, count, minimumScale}) => {
+			const diagram = dispatchDiagram(count);
+			const layout = await resolveAutomatic(diagram, {direction});
+
+			validateResolvedLayout(diagram, layout);
+			// The ungrouped layout defines the minimum fit in this frame.
+			expect(widescreenFit(layout)).toBeGreaterThanOrEqual(minimumScale);
+		},
+	);
+
+	it.each([
 		{direction: "DOWN", axis: "y", routeBudget: 2000},
 		{direction: "RIGHT", axis: "x", routeBudget: 2300},
 		{direction: "UP", axis: "y", routeBudget: 2000},
@@ -99,6 +171,72 @@ describe("resolveAutomatic", () => {
 		expect(routeLength(layout)).toBeLessThan(4000);
 	});
 });
+
+/** widescreenFit measures how large a drawing appears in a 1600 × 900 frame. */
+function widescreenFit({bounds}: ResolvedLayout): number {
+	return Math.min(1600 / bounds.width, 900 / bounds.height);
+}
+
+/** stationDiagram represents a connected service alongside an unconnected inventory. */
+function stationDiagram(): MeasuredDiagram {
+	return {
+		id: "station-inventory",
+		nodes: [
+			node("console", undefined, 140, 70),
+			node("gateway", "service", 140, 70),
+			node("store", "service", 140, 70),
+			...stations(97),
+		],
+		groups: [{id: "service", titleSize: {width: 80, height: 24}}],
+		edges: [
+			edge("request", "console", "gateway", 70),
+			edge("persist", "gateway", "store", 70),
+		],
+	};
+}
+
+/** dispatchDiagram combines a branch and cross-boundary routes with idle stations. */
+function dispatchDiagram(stationCount: number): MeasuredDiagram {
+	return {
+		id: "dispatch-diagram",
+		nodes: [
+			node("operator", undefined, 140, 70),
+			node("terminal", undefined, 140, 70),
+			node("classifier", "dispatch", 140, 70),
+			node("planner", "dispatch", 140, 70),
+			node("inventory", "dispatch", 140, 70),
+			node("relay", "dispatch", 140, 70),
+			node("worker", "dispatch", 140, 70),
+			node("receiver", undefined, 140, 70),
+			node("audit", undefined, 140, 70),
+			node("observer", undefined, 140, 70),
+			...stations(stationCount),
+		],
+		groups: [{id: "dispatch", titleSize: {width: 80, height: 24}}],
+		edges: [
+			["operator", "terminal"],
+			["terminal", "classifier"],
+			["classifier", "planner"],
+			["classifier", "inventory"],
+			["planner", "relay"],
+			["relay", "worker"],
+			["inventory", "worker"],
+			["worker", "receiver"],
+			["receiver", "audit"],
+			["audit", "observer"],
+		].map(([source, target], index) => edge(`action-${index}`, source, target, 70)),
+	};
+}
+
+/** stations returns unconnected siblings with different measured sizes. */
+function stations(count: number) {
+	return Array.from({length: count}, (_, index) => node(
+		`station-${index}`,
+		undefined,
+		125 + index % 5 * 31,
+		60 + index % 3 * 24,
+	));
+}
 
 /** warehouseDiagram gives crossing relationships sibling nodes to route around. */
 function warehouseDiagram(edges: MeasuredDiagram["edges"]): MeasuredDiagram {

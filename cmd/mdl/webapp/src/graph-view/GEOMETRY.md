@@ -17,13 +17,23 @@ only `ValidatedLayout`, which can be created only by the geometry checks.
 ## Automatic and manual layout
 
 `automatic-layout.ts` owns automatic positions. It passes measured sizes and
-declared ownership to ELK and copies ELK's result without repairs. When the same
-two nodes have relationships in both directions across a group boundary, Model
-uses their positions in the first layout to find which arrow follows the layout
-direction. It orients the pair that way in a second ELK run, then restores each
-arrow's authored direction by reading its route in reverse where needed. Model
-uses the second layout when the total length of all relationships decreases.
-ELK chooses all positions and label bounds in both layouts.
+declared ownership to ELK and copies ELK's result without repairs. When at least
+two sibling nodes have no incoming or outgoing relationships in the view, ELK
+packs them into a compact rectangle and places it toward the end of the
+connected flow. Model reads the individual positions, keeping each node in
+its declared boundary. Only authored groups appear in the drawing. When packing
+is possible, Model compares the packed and unpacked placements using a 16:9
+widescreen frame. Only the proportions affect the comparison. This gives the
+editor, embedded viewer, and SVG export a common target independent of the host
+window. Model uses the packed placement only when it fits at a larger scale.
+
+When the same two nodes have relationships in both directions across a group
+boundary, Model uses their positions in the first layout to find which arrow
+follows the layout direction. It orients the pair that way in a second ELK run,
+then restores each arrow's authored direction by reading its route in reverse
+where needed. Model uses the second layout when the total length of all
+relationships decreases. ELK chooses all positions and label bounds in both
+layouts.
 
 `manual-layout.ts` owns saved positions. It checks one complete saved layout
 against the current measured diagram. It never fills missing manual values with
