@@ -151,6 +151,10 @@ const viewerStyles = `
 	.edge.selected path, .edge.selected rect { stroke: ${color.selection}; }
 	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
 
+	.mdl-dim-unhighlighted :is(g.node, g.edge):not(.mdl-highlighted, .selected, .mdl-selected, :hover) {
+		opacity: 0.35;
+	}
+
 	.mdl-error { margin: 0; padding: 16px; color: ${color.danger}; font: 14px/1.4 system-ui, sans-serif; }
 
 	.mdl-menu {
@@ -308,7 +312,7 @@ interface OpenMenu {
  * and events and ModelViewerHandle for what its ref offers.
  */
 export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(function ModelViewer(props, ref) {
-	const {modelJson, layoutJson, viewKey, badges, diffMarks, proposed, highlightedKeys, selectedKey} = props;
+	const {modelJson, layoutJson, viewKey, badges, diffMarks, proposed, highlightedKeys, dimUnhighlighted, selectedKey} = props;
 	const icons = props.icons !== false;
 	const host = useRef<HTMLDivElement>(null);
 	const drawing = useRef<Drawing | null>(null);
@@ -486,7 +490,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		applyDiffMarks(current.graph, byID(current, diffMarks));
 		applyHighlights(current.graph, new Set(
 			[...(highlightedKeys ?? [])].map(key => current.ids.get(key)).filter(Boolean),
-		));
+		), dimUnhighlighted);
 		if (selectedKey !== undefined) {
 			// The page may name the selection by ID; the viewer speaks of
 			// it by key when it has one.
@@ -496,7 +500,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		}
 		applySelection(current.graph, selection.current === null ? undefined : current.ids.get(selection.current));
 		restyle();
-	}, [version, badges, diffMarks, highlightedKeys, selectedKey, restyle]);
+	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey, restyle]);
 
 	// The drawing follows the size of the viewer.
 	useEffect(() => {

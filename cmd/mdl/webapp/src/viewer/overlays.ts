@@ -110,8 +110,9 @@ export function removeOverlayLayer(graph: GraphData): void {
 	graph.svg.querySelector(`g.${layerClass}`)?.remove();
 }
 
-/** applyHighlights emphasizes the given nodes and no others. */
-export function applyHighlights(graph: GraphData, ids: ReadonlySet<string>): void {
+/** applyHighlights emphasizes the given nodes and draws the rest dimmed when requested. */
+export function applyHighlights(graph: GraphData, ids: ReadonlySet<string>, dimUnhighlighted = false): void {
+	graph.svg.classList.toggle("mdl-dim-unhighlighted", dimUnhighlighted && ids.size > 0);
 	for (const node of graph.nodes()) {
 		node.ref.classList.toggle("mdl-highlighted", ids.has(node.id));
 	}

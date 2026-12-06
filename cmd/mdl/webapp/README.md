@@ -219,7 +219,9 @@ keyboard is on it, and leaves every key it has no use for to the page.
   `PreviousNames`.
 - **Overlays.** `badges` draws a short label on an element, `diffMarks` marks
   elements and relationships as added, changed or removed, `highlightedKeys`
-  emphasizes them, and `proposed` draws elements and relationships that are
+  emphasizes them, and `dimUnhighlighted` fades the surrounding diagram while
+  there is a highlight in the view. Selecting or hovering over a faded item
+  brings it into focus. `proposed` draws elements and relationships that are
   not in the model as dashed proposals. A proposed element that names a
   `parentKey` is drawn inside that element's boundary when the view shows it.
   Proposals are not part of the saved layout or of the exported SVG.
