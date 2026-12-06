@@ -57,3 +57,28 @@ func TestDynamicViewOrdersLinks(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"Sends orders": "1", "Stores orders": "2", "Checks order history": ""}, orders)
 }
+
+// TestLinkWithOnlyOptions checks that a link can select a relationship and
+// set its label through the options function without a positional description.
+func TestLinkWithOnlyOptions(t *testing.T) {
+	design := run(t, func() {
+		store := SoftwareSystem("Store")
+		gateway := SoftwareSystem("Gateway", func() {
+			Uses(store, "Looks up orders", func() { Key("lookup") })
+		})
+		Views(func() {
+			DynamicView(Global, "LookupOrder", func() {
+				Link(gateway, store, func() {
+					Key("lookup")
+					Description("Finds the customer's order")
+				})
+			})
+		})
+	})
+
+	require.Len(t, design.Views.DynamicViews, 1)
+	links := design.Views.DynamicViews[0].RelationshipViews
+	require.Len(t, links, 1)
+	assert.Equal(t, design.Model.Systems[1].Relationships[0].ID, links[0].ID)
+	assert.Equal(t, "Finds the customer's order", links[0].Description)
+}
