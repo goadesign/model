@@ -138,6 +138,12 @@ export interface ModelViewerProps {
 	proposed?: {elements: ProposedElement[]; relationships: ProposedRelationship[]};
 	/** highlightedKeys lists the elements and relationships to emphasize, by key (or ID). */
 	highlightedKeys?: ReadonlySet<string>;
+	/**
+	 * dimUnhighlighted draws the surrounding diagram at reduced opacity when
+	 * highlightedKeys contains an item in the view. Selection and pointer
+	 * hover bring items back into focus.
+	 */
+	dimUnhighlighted?: boolean;
 	/** selectedKey is the selected element or relationship, by key (or ID). */
 	selectedKey?: string | null;
 	/** contextActions returns the menu entries for a target; no entries means no menu. */

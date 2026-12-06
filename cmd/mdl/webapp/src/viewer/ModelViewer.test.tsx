@@ -644,6 +644,37 @@ describe("the page's colors", () => {
 	});
 });
 
+describe("highlight focus", () => {
+	it("dims the rest of the current view only while there is a visible highlight", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		const onSelect = vi.fn();
+		const props = {
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			highlightedKeys: new Set(["orders", "place"]),
+			onSelect,
+		};
+		await mount(props, ref);
+		const svg = container.querySelector(".mdl-viewer > svg");
+		expect(svg.classList.contains("mdl-dim-unhighlighted")).toBe(false);
+
+		await mount({...props, dimUnhighlighted: true}, ref);
+		expect(svg.classList.contains("mdl-dim-unhighlighted")).toBe(true);
+		expect(node("or2").classList.contains("mdl-highlighted")).toBe(true);
+		expect(container.querySelectorAll("g.edge.mdl-highlighted").length).toBe(1);
+		click(node("db"));
+		expect(onSelect).toHaveBeenLastCalledWith("db");
+		expect(node("db").classList.contains("selected")).toBe(true);
+		act(() => {
+			expect(ref.current.exportSVG()).not.toContain("mdl-dim-unhighlighted");
+		});
+		expect(svg.classList.contains("mdl-dim-unhighlighted")).toBe(true);
+
+		await mount({...props, dimUnhighlighted: true, highlightedKeys: new Set(["shop"])}, ref);
+		expect(svg.classList.contains("mdl-dim-unhighlighted")).toBe(false);
+		expect(container.querySelectorAll("g.mdl-highlighted").length).toBe(0);
+	});
+});
+
 describe("moving nodes with the pointer", () => {
 	const saved = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
 	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
