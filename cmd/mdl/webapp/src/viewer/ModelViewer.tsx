@@ -19,7 +19,9 @@ import React, {
 
 import graphStyles from "../graph-view/graph.css?inline";
 import {buildGraph, buildGraphView, getZoom, GraphData, limitViewerZoom, setZoomCentered} from "../graph-view/graph";
-import {markedOutline, markedStrokeSource, watchViewportPresentation} from "../graph-view/viewport-presentation";
+import {
+	markedOutline, markedStrokeAttribute, markedStrokeSource, watchViewportPresentation,
+} from "../graph-view/viewport-presentation";
 import {elementStyle, parseView} from "../parseModel";
 import {
 	Box,
@@ -99,10 +101,6 @@ const color = {
  * color. Selection comes last so that it shows on marked and emphasized
  * elements too.
  */
-const nodeOutline = `:is(.nodeBorder, .${markedOutline})`;
-const edgeOutline = `:is(.edge, .${markedOutline})`;
-const differences = ".mdl-diff-added, .mdl-diff-changed, .mdl-diff-removed";
-
 const viewerStyles = `
 .mdl-viewer {
 	position: relative;
@@ -132,56 +130,69 @@ const viewerStyles = `
 	.mdl-diff-mark-changed rect { fill: ${color.warning}; }
 	.mdl-diff-mark-removed rect { fill: ${color.danger}; }
 
-	.node.mdl-diff-added ${nodeOutline}, .edge.mdl-diff-added ${edgeOutline} {
-		stroke: ${color.success};
-		--mdl-outline-width: 4px;
-	}
-	.node.mdl-diff-changed ${nodeOutline}, .edge.mdl-diff-changed ${edgeOutline} {
-		stroke: ${color.warning};
-		--mdl-outline-width: 4px;
-		stroke-dasharray: max(12px, calc(var(--mdl-outline-floor, 0px) * 3))
-			max(4px, calc(var(--mdl-outline-floor, 0px) * 1.5));
-	}
-	.node.mdl-diff-removed ${nodeOutline}, .edge.mdl-diff-removed ${edgeOutline} {
-		stroke: ${color.danger};
-		stroke-dasharray: max(3px, var(--mdl-outline-floor, 0px))
-			max(5px, calc(var(--mdl-outline-floor, 0px) * 3));
-	}
-	.node.mdl-diff-removed ${nodeOutline} { --mdl-outline-width: 4px; }
-	.edge.mdl-diff-removed ${edgeOutline} { --mdl-outline-width: 3px; }
+	.node.mdl-diff-added .nodeBorder { stroke: ${color.success}; stroke-width: 4; }
+	.node.mdl-diff-changed .nodeBorder { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
+	.node.mdl-diff-removed .nodeBorder { stroke: ${color.danger}; stroke-width: 4; stroke-dasharray: 3 5; }
 	.node.mdl-diff-removed { opacity: 0.6; }
+	.edge.mdl-diff-added path.edge { stroke: ${color.success}; stroke-width: 4; }
+	.edge.mdl-diff-changed path.edge { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
+	.edge.mdl-diff-removed path.edge { stroke: ${color.danger}; stroke-width: 3; stroke-dasharray: 3 5; }
 
-	.node.mdl-highlighted ${nodeOutline} { stroke: ${color.accent}; --mdl-outline-width: 6px; }
-	.edge.mdl-highlighted ${edgeOutline} { stroke: ${color.accent}; --mdl-outline-width: 5px; }
+	.node.mdl-highlighted .nodeBorder { stroke: ${color.accent}; stroke-width: 6; }
+	.edge.mdl-highlighted path.edge { stroke: ${color.accent}; stroke-width: 5; }
 
 	.node.mdl-proposed { opacity: 0.6; }
+	.node.mdl-proposed .nodeBorder { stroke-dasharray: 10 6; }
 	.edge.mdl-proposed { opacity: 0.6; }
-	.node.mdl-proposed ${nodeOutline}, .edge.mdl-proposed ${edgeOutline} {
-		stroke-dasharray: max(10px, calc(var(--mdl-outline-floor, 0px) * 3))
-			max(6px, calc(var(--mdl-outline-floor, 0px) * 1.5));
-	}
+	.edge.mdl-proposed path.edge { stroke-dasharray: 10 6; }
 
+	.node.selected .nodeBorder { stroke: ${color.selection}; stroke-width: 5; }
 	.edge.selected path, .edge.selected rect { stroke: ${color.selection}; }
-	.node.selected ${nodeOutline}, .edge.mdl-selected ${edgeOutline} {
-		stroke: ${color.selection};
-		--mdl-outline-width: 5px;
-	}
-	.node:is(${differences}, .mdl-highlighted, .selected) ${nodeOutline},
-	.edge:is(${differences}, .mdl-highlighted, .mdl-selected) ${edgeOutline} {
-		stroke-width: max(var(--mdl-outline-width), var(--mdl-outline-floor, 0px));
-	}
-	.${markedStrokeSource} { stroke-opacity: 0; }
-	.${markedOutline} {
-		fill: none;
-		pointer-events: none;
-		--mdl-outline-floor: var(--mdl-stroke-floor);
-	}
-	:is(.node, .edge).mdl-highlighted .${markedOutline} {
-		--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 6);
-	}
-	.node.selected .${markedOutline}, .edge.mdl-selected .${markedOutline} {
-		--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 3);
-		stroke-dasharray: none;
+	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
+
+	/* The host opts in to this paint. The original strokes above still size
+	   arrowheads and handle pointer input. */
+	svg[${markedStrokeAttribute}] {
+		.${markedStrokeSource} { stroke-opacity: 0; }
+		.${markedOutline} {
+			fill: none;
+			pointer-events: none;
+			--mdl-outline-floor: var(--mdl-stroke-floor);
+			stroke-width: max(var(--mdl-outline-width), var(--mdl-outline-floor));
+		}
+		.mdl-diff-added .${markedOutline} {
+			stroke: ${color.success};
+			--mdl-outline-width: 4px;
+		}
+		.mdl-diff-changed .${markedOutline} {
+			stroke: ${color.warning};
+			--mdl-outline-width: 4px;
+			stroke-dasharray: max(12px, calc(var(--mdl-outline-floor) * 3))
+				max(4px, calc(var(--mdl-outline-floor) * 1.5));
+		}
+		.mdl-diff-removed .${markedOutline} {
+			stroke: ${color.danger};
+			--mdl-outline-width: 4px;
+			stroke-dasharray: max(3px, var(--mdl-outline-floor))
+				max(5px, calc(var(--mdl-outline-floor) * 3));
+		}
+		:where(.edge).mdl-diff-removed .${markedOutline} { --mdl-outline-width: 3px; }
+		.mdl-highlighted .${markedOutline} {
+			stroke: ${color.accent};
+			--mdl-outline-width: 6px;
+			--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 6);
+		}
+		:where(.edge).mdl-highlighted .${markedOutline} { --mdl-outline-width: 5px; }
+		.mdl-proposed .${markedOutline} {
+			stroke-dasharray: max(10px, calc(var(--mdl-outline-floor) * 3))
+				max(6px, calc(var(--mdl-outline-floor) * 1.5));
+		}
+		.node.selected .${markedOutline}, .edge.mdl-selected .${markedOutline} {
+			stroke: ${color.selection};
+			--mdl-outline-width: 5px;
+			--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 3);
+			stroke-dasharray: none;
+		}
 	}
 
 	.mdl-dim-unhighlighted :is(g.node, g.edge):not(.mdl-highlighted, .selected, .mdl-selected, :hover) {

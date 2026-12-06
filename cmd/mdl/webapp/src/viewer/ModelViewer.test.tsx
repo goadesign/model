@@ -613,6 +613,30 @@ describe("zoom", () => {
 		}
 	});
 
+	it("keeps the original mark rules when the host omits a stroke minimum", async () => {
+		await mount({diffMarks: {gateway: "changed", orders: "removed", r1: "changed"}});
+		const declarations = document.getElementById("mdl-viewer-styles").textContent;
+		const defaultRules = [
+			".node.mdl-diff-added .nodeBorder { stroke: var(--mdl-success, #15803d); stroke-width: 4; }",
+			".node.mdl-diff-changed .nodeBorder { stroke: var(--mdl-warning, #b45309); stroke-width: 4; stroke-dasharray: 12 4; }",
+			".node.mdl-diff-removed .nodeBorder { stroke: var(--mdl-danger, #b91c1c); stroke-width: 4; stroke-dasharray: 3 5; }",
+			".edge.mdl-diff-added path.edge { stroke: var(--mdl-success, #15803d); stroke-width: 4; }",
+			".edge.mdl-diff-changed path.edge { stroke: var(--mdl-warning, #b45309); stroke-width: 4; stroke-dasharray: 12 4; }",
+			".edge.mdl-diff-removed path.edge { stroke: var(--mdl-danger, #b91c1c); stroke-width: 3; stroke-dasharray: 3 5; }",
+			".node.mdl-highlighted .nodeBorder { stroke: var(--mdl-accent, #2563eb); stroke-width: 6; }",
+			".edge.mdl-highlighted path.edge { stroke: var(--mdl-accent, #2563eb); stroke-width: 5; }",
+			".node.mdl-proposed .nodeBorder { stroke-dasharray: 10 6; }",
+			".edge.mdl-proposed path.edge { stroke-dasharray: 10 6; }",
+			".node.selected .nodeBorder { stroke: var(--mdl-selection, #7e22ce); stroke-width: 5; }",
+			".edge.mdl-selected path.edge { stroke: var(--mdl-selection, #7e22ce); stroke-width: 5; }",
+		];
+		for (const rule of defaultRules) {
+			expect(declarations).toContain(rule);
+		}
+		expect(declarations).toContain("svg[data-mdl-marked-strokes] {");
+		expect(container.querySelector("svg").hasAttribute("data-mdl-marked-strokes")).toBe(false);
+	});
+
 	it("updates marked outlines with the viewport and exports the drawing without them", async () => {
 		Object.defineProperty(SVGElement.prototype, "getScreenCTM", {
 			configurable: true,
