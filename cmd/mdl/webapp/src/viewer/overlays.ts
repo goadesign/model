@@ -180,7 +180,7 @@ export function styleRelationshipsAndNotes(graph: GraphData, styles: Relationshi
 
 /**
  * paintMarkedOutline adds the visible stroke to the shape whose original
- * stroke still handles pointer hits and sizes any arrowhead. The visible
+ * stroke still handles pointer hits and carries any arrowhead. The visible
  * outline shares the shape's geometry and never handles input.
  */
 function paintMarkedOutline(source: SVGElement, marked: boolean): void {
