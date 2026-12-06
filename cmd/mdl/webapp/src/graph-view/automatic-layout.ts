@@ -35,8 +35,9 @@ const defaultOptions: AutomaticLayoutOptions = {
 };
 
 /**
- * resolveAutomatic runs one compound ELK layout with exact measured sizes.
- * ELK errors and incomplete results are returned to the caller unchanged.
+ * resolveAutomatic lays out the measured diagram in ELK. If two nodes exchange
+ * arrows across a group boundary, it also tries routing the return on the same
+ * side of the boundary and keeps the layout with less total routing.
  */
 export async function resolveAutomatic(
 	diagram: MeasuredDiagram,
@@ -51,8 +52,67 @@ export async function resolveAutomatic(
 	const graph = buildLayoutTree(diagram, settings);
 	const ELK = await import("elkjs/lib/elk.bundled.js").then(module => module.default);
 	const elk = new ELK();
-	const result = await elk.layout(graph);
-	return readResolvedLayout(diagram, result);
+	const initial = readResolvedLayout(diagram, await elk.layout(graph));
+	const reversedEdges = boundaryReturns(initial, settings.direction);
+	if (reversedEdges.size === 0) {
+		return initial;
+	}
+	const routedGraph = buildLayoutTree(diagram, settings, reversedEdges);
+	const routed = readResolvedLayout(diagram, await elk.layout(routedGraph), reversedEdges);
+	return totalRouteLength(routed) < totalRouteLength(initial) ? routed : initial;
+}
+
+/**
+ * boundaryReturns finds edges with an opposite relationship across a boundary
+ * that goes forward along ELK's placement axis. Orienting the pair that way
+ * before ELK creates its boundary ports lets both use the same side.
+ */
+function boundaryReturns(
+	layout: ResolvedLayout,
+	direction: AutomaticLayoutOptions["direction"],
+): Set<string> {
+	const horizontal = direction === "LEFT" || direction === "RIGHT";
+	const sign = direction === "LEFT" || direction === "UP" ? -1 : 1;
+	const nodes = new Map(layout.nodes.map(({id, bounds, parentId}) => {
+		const center = horizontal ? bounds.x + bounds.width / 2 : bounds.y + bounds.height / 2;
+		return [id, {parentId, position: sign * center}] as const;
+	}));
+	const forwardTargets = new Map<string, Set<string>>();
+	for (const {id, sourceId, targetId} of layout.edges) {
+		const source = nodes.get(sourceId);
+		const target = nodes.get(targetId);
+		if (!source || !target) {
+			throw new Error(`ELK omitted an endpoint node for edge ${id}`);
+		}
+		if (source.parentId === target.parentId || source.position >= target.position) {
+			continue;
+		}
+		const targets = forwardTargets.get(sourceId) ?? new Set<string>();
+		targets.add(targetId);
+		forwardTargets.set(sourceId, targets);
+	}
+	const reversedEdges = new Set<string>();
+	for (const {id, sourceId, targetId} of layout.edges) {
+		if (forwardTargets.get(targetId)?.has(sourceId)) {
+			reversedEdges.add(id);
+		}
+	}
+	return reversedEdges;
+}
+
+/** totalRouteLength counts all segments so a detour moved to another edge still costs space. */
+function totalRouteLength(layout: ResolvedLayout): number {
+	let length = 0;
+	for (const {sections} of layout.edges) {
+		for (const points of sections) {
+			for (let index = 1; index < points.length; index++) {
+				const start = points[index - 1];
+				const end = points[index];
+				length += Math.abs(end.x - start.x) + Math.abs(end.y - start.y);
+			}
+		}
+	}
+	return length;
 }
 
 /**
@@ -63,6 +123,7 @@ export async function resolveAutomatic(
 function buildLayoutTree(
 	diagram: MeasuredDiagram,
 	options: AutomaticLayoutOptions,
+	reversedEdges?: ReadonlySet<string>,
 ): ElkNode {
 	const nodes = new Map(diagram.nodes.map(node => [node.id, node]));
 	const groups = new Map(diagram.groups.map(group => [group.id, group]));
@@ -113,7 +174,7 @@ function buildLayoutTree(
 		if (!container) {
 			throw new Error(`edge ${edge.id} has missing layout group ${owner}`);
 		}
-		container.edges?.push(buildEdge(edge));
+		container.edges?.push(buildEdge(edge, reversedEdges?.has(edge.id) ?? false));
 	}
 	return root;
 }
@@ -131,12 +192,12 @@ function buildNode(node: MeasuredNode): ElkNode {
 	};
 }
 
-/** buildEdge passes the exact label size and stable endpoint IDs to ELK. */
-function buildEdge(edge: MeasuredEdge): ElkExtendedEdge {
+/** buildEdge passes the placement direction and the exact measured label size to ELK. */
+function buildEdge(edge: MeasuredEdge, reverse: boolean): ElkExtendedEdge {
 	return {
 		id: edge.id,
-		sources: [edge.sourceId],
-		targets: [edge.targetId],
+		sources: [reverse ? edge.targetId : edge.sourceId],
+		targets: [reverse ? edge.sourceId : edge.targetId],
 		labels: edge.labelSize ? [{
 			text: edge.id,
 			width: edge.labelSize.width,
@@ -240,10 +301,11 @@ function parentGroups(
 	return result;
 }
 
-/** readResolvedLayout changes ELK's parent-relative values into diagram positions. */
+/** readResolvedLayout converts positions and restores authored arrow directions. */
 function readResolvedLayout(
 	diagram: MeasuredDiagram,
 	root: ElkNode,
+	reversedEdges?: ReadonlySet<string>,
 ): ResolvedLayout {
 	if (root.width === undefined || root.height === undefined) {
 		throw new Error(`ELK did not size diagram ${diagram.id}`);
@@ -264,6 +326,16 @@ function readResolvedLayout(
 		groups,
 		edges,
 	);
+	for (const edge of edges) {
+		if (!reversedEdges?.has(edge.id)) {
+			continue;
+		}
+		[edge.sourceId, edge.targetId] = [edge.targetId, edge.sourceId];
+		edge.sections.reverse();
+		for (const points of edge.sections) {
+			points.reverse();
+		}
+	}
 	return {
 		diagramId: diagram.id,
 		bounds: {x: 0, y: 0, width: root.width, height: root.height},

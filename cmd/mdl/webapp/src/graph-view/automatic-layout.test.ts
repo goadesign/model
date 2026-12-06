@@ -1,7 +1,7 @@
 import {describe, expect, it} from "vitest";
 
 import {resolveAutomatic} from "./automatic-layout";
-import {MeasuredDiagram, validateResolvedLayout} from "./geometry";
+import {MeasuredDiagram, ResolvedLayout, validateResolvedLayout} from "./geometry";
 
 describe("resolveAutomatic", () => {
 	it("uses exact sizes and returns the same compound layout each time", async () => {
@@ -45,7 +45,92 @@ describe("resolveAutomatic", () => {
 		const layout = await resolveAutomatic(diagram);
 		expect(() => validateResolvedLayout(diagram, layout)).not.toThrow();
 	});
+
+	it.each([
+		{direction: "DOWN", axis: "y", routeBudget: 2000},
+		{direction: "RIGHT", axis: "x", routeBudget: 2300},
+		{direction: "UP", axis: "y", routeBudget: 2000},
+		{direction: "LEFT", axis: "x", routeBudget: 2300},
+	] as const)(
+		"shortens reciprocal boundary routes in $direction even when the return is listed first",
+		async ({direction, axis, routeBudget}) => {
+			const order = edge("order", "terminal", "controller", 70);
+			const confirm = edge("confirm", "controller", "terminal", 70);
+			const diagram = warehouseDiagram([
+				edge("start", "operator", "terminal", 70),
+				edge("lookup", "terminal", "inventory", 70),
+				order,
+				confirm,
+				edge("dispatch", "controller", "robot", 70),
+				edge("deliver", "robot", "warehouse", 70),
+			]);
+			const returnFirst = [confirm, ...diagram.edges.filter(edge => edge !== confirm)];
+			for (const edges of [diagram.edges, returnFirst]) {
+				const input = {...diagram, edges};
+				const layout = await resolveAutomatic(input, {direction});
+				expect(() => validateResolvedLayout(input, layout)).not.toThrow();
+				const request = layout.edges.find(edge => edge.id === order.id)!;
+				const response = layout.edges.find(edge => edge.id === confirm.id)!;
+				const requestEnd = request.sections.slice(-1)[0].slice(-1)[0];
+				const responseStart = response.sections[0][0];
+				// The arrows meet different points on the controller's same face.
+				expect(responseStart[axis]).toBeCloseTo(requestEnd[axis]);
+				expect(responseStart).not.toEqual(requestEnd);
+
+				// Include all relationships so another arrow cannot inherit the detour.
+				expect(routeLength(layout)).toBeLessThan(routeBudget);
+			}
+		},
+	);
+
+	it("keeps the first layout when rerouting the pair lengthens the diagram", async () => {
+		const diagram = warehouseDiagram([
+			edge("order", "terminal", "controller", 70),
+			edge("confirm", "controller", "terminal", 70),
+			edge("acknowledge", "terminal", "operator", 112),
+			edge("manual", "operator", "robot", 93),
+			edge("lookup", "controller", "inventory", 46),
+			edge("status", "inventory", "terminal", 99),
+		]);
+		const layout = await resolveAutomatic(diagram, {direction: "UP"});
+		expect(() => validateResolvedLayout(diagram, layout)).not.toThrow();
+		// With the inventory cycle present, the original layout totals 3,840px
+		// and orienting the reciprocal pair raises that to 4,092px.
+		expect(routeLength(layout)).toBeLessThan(4000);
+	});
 });
+
+/** warehouseDiagram gives crossing relationships sibling nodes to route around. */
+function warehouseDiagram(edges: MeasuredDiagram["edges"]): MeasuredDiagram {
+	return {
+		id: "warehouse-control",
+		nodes: [
+			node("operator", undefined, 140, 70),
+			node("terminal", undefined, 140, 70),
+			node("warehouse", undefined, 140, 70),
+			node("controller", "automation", 140, 70),
+			node("inventory", "automation", 140, 70),
+			node("robot", "automation", 140, 70),
+		],
+		groups: [{id: "automation", titleSize: {width: 80, height: 24}}],
+		edges,
+	};
+}
+
+/** routeLength measures all segments, including those on unrelated relationships. */
+function routeLength(layout: ResolvedLayout): number {
+	let length = 0;
+	for (const {sections} of layout.edges) {
+		for (const points of sections) {
+			for (let index = 1; index < points.length; index++) {
+				const start = points[index - 1];
+				const end = points[index];
+				length += Math.abs(end.x - start.x) + Math.abs(end.y - start.y);
+			}
+		}
+	}
+	return length;
+}
 
 /** compoundDiagram covers groups, cross-group edges, labels, and exact node sizes. */
 function compoundDiagram(): MeasuredDiagram {
@@ -72,7 +157,7 @@ function compoundDiagram(): MeasuredDiagram {
 /** node creates one measured fixture node with content smaller than its box. */
 function node(
 	id: string,
-	parentId: string,
+	parentId: string | undefined,
 	width: number,
 	height: number,
 ) {
