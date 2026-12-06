@@ -2308,6 +2308,8 @@ func parseLinkArgs(v expr.View, source, destination any, args []any) (src, dest 
 		if dsl, ok = args[len(args)-1].(func()); ok {
 			args = args[:len(args)-1]
 		}
+	}
+	if len(args) > 0 {
 		desc, ok = args[0].(string)
 		if !ok {
 			err = fmt.Errorf("expected string (description), got %T", args[0])
