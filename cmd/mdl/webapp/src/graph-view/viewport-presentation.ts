@@ -1,8 +1,11 @@
 import type {GraphData} from "./graph";
 
-const scopeAttribute = "data-mdl-text-scope";
+const scopeAttribute = "data-mdl-live-view";
 const sizeAttribute = "data-mdl-text-size";
 const nameAttribute = "data-mdl-text-name";
+export const markedStrokeAttribute = "data-mdl-marked-strokes";
+export const markedStrokeSource = "mdl-marked-source";
+export const markedOutline = "mdl-marked-outline";
 const diagramText = [
 	"g.nodes > g.node text",
 	"g.edges > g.edge > text",
@@ -11,15 +14,21 @@ const diagramText = [
 ].join(", ");
 
 /**
- * watchTextVisibility hides labels smaller than minimum pixels in the live
- * viewer. Labels keep their measured space. A zoom compares one value per
- * font size and changes a stylesheet only when a size crosses the threshold.
+ * watchViewportPresentation sets screen-pixel sizes for text and marked
+ * outlines in the live viewer. Each zoom reads one scale for the drawing.
+ * Labels keep their space, and the same stroke floor reaches every outline
+ * through a property on the SVG root.
  */
-export function watchTextVisibility(graph: GraphData, minimum: number): () => void {
+export function watchViewportPresentation(
+	graph: GraphData, minimumText: number | undefined, minimumStroke: number | undefined,
+): () => void {
 	const {svg, idPrefix} = graph;
 	const style = document.createElement("style");
 	const scope = `svg[${scopeAttribute}="${idPrefix}"]`;
 	svg.setAttribute(scopeAttribute, idPrefix);
+	if (minimumStroke !== undefined) {
+		svg.setAttribute(markedStrokeAttribute, "");
+	}
 	svg.after(style);
 
 	const sizes = new Set<number>();
@@ -53,20 +62,31 @@ export function watchTextVisibility(graph: GraphData, minimum: number): () => vo
 			return;
 		}
 		const scale = Math.hypot(transform.c, transform.d);
-		const hidden = [...sizes].filter(size => size * scale < minimum);
-		const rules = hidden.map(size => `${scope} [${sizeAttribute}="${size}"]`).join(", ");
-		const css = rules.length > 0 ? `${rules} { visibility: hidden; }` : "";
+		const rules = [];
+		if (minimumText !== undefined) {
+			const hidden = [...sizes].filter(size => size * scale < minimumText);
+			if (hidden.length > 0) {
+				const selectors = hidden.map(size => `${scope} [${sizeAttribute}="${size}"]`).join(", ");
+				rules.push(`${selectors} { visibility: hidden; }`);
+			}
+		}
+		if (minimumStroke !== undefined && scale > 0) {
+			rules.push(`${scope} { --mdl-stroke-floor: ${minimumStroke / scale}px; }`);
+		}
+		const css = rules.join("\n");
 		if (style.textContent !== css) {
 			style.textContent = css;
 		}
 	};
-	registerLabels();
+	if (minimumText !== undefined) {
+		registerLabels();
+	}
 	paint();
 
 	const observer = new MutationObserver(changes => {
-		const labelsChanged = changes.some(change => change.type === "childList" &&
+		const labelsChanged = minimumText !== undefined && changes.some(change => change.type === "childList" &&
 			[...change.addedNodes, ...change.removedNodes].some(node =>
-				node instanceof SVGElement && node.localName !== "title",
+				node instanceof SVGElement && node.localName !== "title" && !node.classList.contains(markedOutline),
 			),
 		);
 		if (labelsChanged) {
@@ -81,23 +101,26 @@ export function watchTextVisibility(graph: GraphData, minimum: number): () => vo
 	});
 	observer.observe(svg, {
 		subtree: true,
-		childList: true,
+		childList: minimumText !== undefined,
 		attributes: true,
 		attributeFilter: ["transform", "width", "height"],
 	});
 	return () => {
 		observer.disconnect();
 		style.remove();
-		clearTextVisibility(svg);
+		clearViewportPresentation(svg);
 	};
 }
 
-/** clearTextVisibility removes the live viewer's paint and accessible-name additions. */
-export function clearTextVisibility(svg: SVGSVGElement): void {
+/** clearViewportPresentation removes the live viewer's paint and accessible-name additions. */
+export function clearViewportPresentation(svg: SVGSVGElement): void {
 	if (!svg.hasAttribute(scopeAttribute)) {
 		return;
 	}
 	svg.removeAttribute(scopeAttribute);
+	svg.removeAttribute(markedStrokeAttribute);
+	svg.querySelectorAll(`.${markedOutline}`).forEach(outline => outline.remove());
+	svg.querySelectorAll(`.${markedStrokeSource}`).forEach(source => source.classList.remove(markedStrokeSource));
 	svg.querySelectorAll(`[${sizeAttribute}]`).forEach(node => node.removeAttribute(sizeAttribute));
 	for (const node of svg.querySelectorAll(`[${nameAttribute}]`)) {
 		node.removeAttribute(nameAttribute);

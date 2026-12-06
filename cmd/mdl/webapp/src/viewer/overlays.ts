@@ -14,6 +14,7 @@
 
 import {create} from "../graph-view/svg-create";
 import {GraphData} from "../graph-view/graph";
+import {markedOutline, markedStrokeAttribute, markedStrokeSource} from "../graph-view/viewport-presentation";
 import {Badge, DiffMark} from "./types";
 
 /** diffLabels spells out each difference so that color is never the only cue. */
@@ -118,11 +119,17 @@ export function applyHighlights(graph: GraphData, ids: ReadonlySet<string>, dimU
 	}
 }
 
-/** applySelection shows the node with the given ID, if any, as the only selected node. */
+/** applySelection shows the selected node and refreshes the paint of marked node borders. */
 export function applySelection(graph: GraphData, id: string | undefined): void {
+	const paintMarkedStrokes = graph.svg.hasAttribute(markedStrokeAttribute);
 	for (const node of graph.nodes()) {
 		if (Boolean(node.selected) !== (node.id === id)) {
 			graph.setNodeSelected(node, node.id === id);
+		}
+		if (paintMarkedStrokes) {
+			const marked = Boolean(node.selected) || node.ref.classList.contains("mdl-highlighted") ||
+				diffClasses.some(mark => node.ref.classList.contains(mark));
+			paintMarkedOutline(node.ref.querySelector(".nodeBorder"), marked);
 		}
 	}
 }
@@ -143,11 +150,14 @@ export function markProposed(graph: GraphData, ids: ReadonlySet<string>): void {
  * together stay selected.
  */
 export function styleRelationships(graph: GraphData, styles: RelationshipStyles): void {
+	const paintMarkedStrokes = graph.svg.hasAttribute(markedStrokeAttribute);
 	for (const edge of graph.edges) {
 		const classes = edge.ref.classList;
+		const highlighted = styles.highlighted.has(edge.id);
+		const selected = edge.id === styles.selected;
 		classes.toggle("mdl-proposed", styles.proposed.has(edge.id));
-		classes.toggle("mdl-highlighted", styles.highlighted.has(edge.id));
-		classes.toggle("mdl-selected", edge.id === styles.selected);
+		classes.toggle("mdl-highlighted", highlighted);
+		classes.toggle("mdl-selected", selected);
 		const mark = styles.marks.get(edge.id);
 		classes.remove(...diffClasses);
 		removeAll(edge.ref, "title.mdl-diff-title");
@@ -158,7 +168,34 @@ export function styleRelationships(graph: GraphData, styles: RelationshipStyles)
 			title.textContent = diffLabels[mark];
 			edge.ref.append(title);
 		}
+		if (paintMarkedStrokes) {
+			paintMarkedOutline(edge.ref.querySelector("path.edge"), Boolean(mark) || highlighted || selected);
+		}
 	}
+}
+
+/**
+ * paintMarkedOutline adds the visible stroke to the shape whose original
+ * stroke still handles pointer hits and sizes any arrowhead. The visible
+ * outline shares the shape's geometry and never handles input.
+ */
+function paintMarkedOutline(source: SVGElement, marked: boolean): void {
+	const previous = source.nextElementSibling;
+	const painted = previous?.classList.contains(markedOutline) ? previous : null;
+	source.classList.toggle(markedStrokeSource, marked);
+	if (!marked) {
+		painted?.remove();
+		return;
+	}
+	if (painted) {
+		return;
+	}
+	const outline = source.cloneNode(false) as SVGElement;
+	outline.setAttribute("class", markedOutline);
+	outline.setAttribute("aria-hidden", "true");
+	outline.removeAttribute("id");
+	outline.removeAttribute("marker-end");
+	source.after(outline);
 }
 
 /** overlayLayer returns the layer drawn above the nodes, creating it once per drawing. */

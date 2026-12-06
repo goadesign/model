@@ -19,7 +19,9 @@ import React, {
 
 import graphStyles from "../graph-view/graph.css?inline";
 import {buildGraph, buildGraphView, getZoom, GraphData, limitViewerZoom, setZoomCentered} from "../graph-view/graph";
-import {watchTextVisibility} from "../graph-view/text-visibility";
+import {
+	markedOutline, markedStrokeAttribute, markedStrokeSource, watchViewportPresentation,
+} from "../graph-view/viewport-presentation";
 import {elementStyle, parseView} from "../parseModel";
 import {
 	Box,
@@ -148,6 +150,51 @@ const viewerStyles = `
 	.edge.selected path, .edge.selected rect { stroke: ${color.selection}; }
 	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
 
+	/* The host opts in to this paint. The original strokes above still size
+	   arrowheads and handle pointer input. */
+	svg[${markedStrokeAttribute}] {
+		.${markedStrokeSource} { stroke-opacity: 0; }
+		.${markedOutline} {
+			fill: none;
+			pointer-events: none;
+			--mdl-outline-floor: var(--mdl-stroke-floor);
+			stroke-width: max(var(--mdl-outline-width), var(--mdl-outline-floor));
+		}
+		.mdl-diff-added .${markedOutline} {
+			stroke: ${color.success};
+			--mdl-outline-width: 4px;
+		}
+		.mdl-diff-changed .${markedOutline} {
+			stroke: ${color.warning};
+			--mdl-outline-width: 4px;
+			stroke-dasharray: max(12px, calc(var(--mdl-outline-floor) * 3))
+				max(4px, calc(var(--mdl-outline-floor) * 1.5));
+		}
+		.mdl-diff-removed .${markedOutline} {
+			stroke: ${color.danger};
+			--mdl-outline-width: 4px;
+			stroke-dasharray: max(3px, var(--mdl-outline-floor))
+				max(5px, calc(var(--mdl-outline-floor) * 3));
+		}
+		:where(.edge).mdl-diff-removed .${markedOutline} { --mdl-outline-width: 3px; }
+		.mdl-highlighted .${markedOutline} {
+			stroke: ${color.accent};
+			--mdl-outline-width: 6px;
+			--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 6);
+		}
+		:where(.edge).mdl-highlighted .${markedOutline} { --mdl-outline-width: 5px; }
+		.mdl-proposed .${markedOutline} {
+			stroke-dasharray: max(10px, calc(var(--mdl-outline-floor) * 3))
+				max(6px, calc(var(--mdl-outline-floor) * 1.5));
+		}
+		.node.selected .${markedOutline}, .edge.mdl-selected .${markedOutline} {
+			stroke: ${color.selection};
+			--mdl-outline-width: 5px;
+			--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 3);
+			stroke-dasharray: none;
+		}
+	}
+
 	.mdl-dim-unhighlighted :is(g.node, g.edge):not(.mdl-highlighted, .selected, .mdl-selected, :hover) {
 		opacity: 0.35;
 	}
@@ -263,8 +310,8 @@ interface Drawing {
 	 * viewer changes size.
 	 */
 	fitted?: {fit: Fit; transform: string | undefined};
-	/** stopTextVisibility removes the live viewer's optional text presentation. */
-	stopTextVisibility?: () => void;
+	/** stopViewportPresentation removes optional screen-sized paint from the drawing. */
+	stopViewportPresentation?: () => void;
 }
 
 /**
@@ -314,7 +361,7 @@ interface OpenMenu {
 export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(function ModelViewer(props, ref) {
 	const {
 		modelJson, layoutJson, viewKey, badges, diffMarks, proposed, highlightedKeys,
-		dimUnhighlighted, selectedKey, minimumTextSize, nameOnly = false,
+		dimUnhighlighted, selectedKey, minimumTextSize, minimumMarkedStrokeWidth, nameOnly = false,
 	} = props;
 	const icons = props.icons !== false;
 	const host = useRef<HTMLDivElement>(null);
@@ -462,14 +509,16 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					graph.svg.querySelector("g.zoom")?.setAttribute("transform", before.transform);
 					graph.resize();
 				}
-				setMinimumTextSize(result.drawing, latest.current.minimumTextSize);
+				setViewportPresentation(
+					result.drawing, latest.current.minimumTextSize, latest.current.minimumMarkedStrokeWidth,
+				);
 				drawing.current = result.drawing;
 				dispose = () => {
 					const transform = transformOf(graph);
 					if (transform) {
 						shown.current.set(presentationKey, {placement: placement(graph), transform, fitted: result.drawing.fitted});
 					}
-					result.drawing.stopTextVisibility?.();
+					result.drawing.stopViewportPresentation?.();
 					result.dispose();
 				};
 				setError(null);
@@ -495,9 +544,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 
 	useEffect(() => {
 		if (drawing.current) {
-			setMinimumTextSize(drawing.current, minimumTextSize);
+			setViewportPresentation(drawing.current, minimumTextSize, minimumMarkedStrokeWidth);
 		}
-	}, [minimumTextSize]);
+	}, [minimumTextSize, minimumMarkedStrokeWidth]);
 
 	// Overlays are redrawn on the current drawing when it or their data change.
 	useEffect(() => {
@@ -520,7 +569,8 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		}
 		applySelection(current.graph, selection.current === null ? undefined : current.ids.get(selection.current));
 		restyle();
-	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey, restyle]);
+	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey,
+		minimumTextSize, minimumMarkedStrokeWidth, restyle]);
 
 	// The drawing follows the size of the viewer.
 	useEffect(() => {
@@ -1206,10 +1256,13 @@ function fit(drawing: Drawing, how: Fit): void {
 	drawing.fitted = {fit: how, transform: transformOf(drawing.graph)};
 }
 
-/** setMinimumTextSize changes the text presentation of the current drawing in place. */
-function setMinimumTextSize(drawing: Drawing, minimum: number | undefined): void {
-	drawing.stopTextVisibility?.();
-	drawing.stopTextVisibility = minimum === undefined ? undefined : watchTextVisibility(drawing.graph, minimum);
+/** setViewportPresentation applies the page's screen-size preferences in place. */
+function setViewportPresentation(drawing: Drawing, minimumText: number | undefined, minimumStroke: number | undefined): void {
+	drawing.stopViewportPresentation?.();
+	const stroke = Number.isFinite(minimumStroke) && minimumStroke > 0 ? minimumStroke : undefined;
+	drawing.stopViewportPresentation = minimumText === undefined && stroke === undefined
+		? undefined
+		: watchViewportPresentation(drawing.graph, minimumText, stroke);
 }
 
 /**
