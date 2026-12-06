@@ -18,7 +18,7 @@ import React, {
 } from "react";
 
 import graphStyles from "../graph-view/graph.css?inline";
-import {buildGraph, buildGraphView, getZoom, GraphData, setZoomCentered} from "../graph-view/graph";
+import {buildGraph, buildGraphView, getZoom, GraphData, limitManualZoom, setZoomCentered} from "../graph-view/graph";
 import {elementStyle, parseView} from "../parseModel";
 import {
 	Box,
@@ -58,10 +58,6 @@ const edgeGap = 90;
 
 /** zoomStep is the factor one press of + or - zooms by. */
 const zoomStep = 1.2;
-
-/** minZoom and maxZoom bound the zoom of + and -, as in the editor. */
-const minZoom = 0.1;
-const maxZoom = 5;
 
 /**
  * READABLE_ZOOM is the smallest zoom the viewer shows a view at by itself.
@@ -1170,17 +1166,18 @@ function transformOf(graph: GraphData): string | undefined {
 
 /** fit fits the drawing to the viewer the given way and remembers it. */
 function fit(drawing: Drawing, how: Fit): void {
-	drawing.graph.fitToView(how === "readable" ? READABLE_ZOOM : undefined);
+	drawing.graph.fitToView(how === "readable" ? READABLE_ZOOM : 0);
 	drawing.fitted = {fit: how, transform: transformOf(drawing.graph)};
 }
 
 /**
- * zoomBy zooms the drawing by factor around the center of the viewer,
- * between minZoom and maxZoom.
+ * zoomBy zooms the drawing by factor around the center of the viewer.
+ * A view already shown below ten percent can zoom back to its whole fit.
  */
 function zoomBy(drawing: Drawing, factor: number): void {
 	const graph = drawing.graph;
-	setZoomCentered(graph, Math.min(maxZoom, Math.max(minZoom, getZoom(graph) * factor)));
+	const current = getZoom(graph);
+	setZoomCentered(graph, limitManualZoom(graph, current * factor, current));
 }
 
 /**

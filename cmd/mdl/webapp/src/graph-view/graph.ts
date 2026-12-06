@@ -96,6 +96,8 @@ export interface Node extends BBox {
 // Default styles are now imported from constants
 const defaultEdgeStyle = DEFAULT_EDGE_STYLE;
 const defaultNodeStyle = DEFAULT_NODE_STYLE;
+const minimumManualZoom = 0.1;
+const maximumManualZoom = 5;
 
 // Edge and EdgeVertex interfaces are now defined in edge-utils.ts
 // Using local interfaces for compatibility with existing code
@@ -993,28 +995,15 @@ export class GraphData {
 	 * the embeddable viewer passes the smallest zoom at which a diagram is
 	 * still readable when it fits a view by itself.
 	 */
-	fitToView(minZoom = 0.1) {
-		const contentBounds = this.calculateContentBounds()
+	fitToView(minZoom = minimumManualZoom) {
+		const {bounds: contentBounds, width: viewportWidth, height: viewportHeight, padding, scale} = viewportFit(this)
 		
 		// Handle edge case where there's no content
 		if (contentBounds.width === 0 || contentBounds.height === 0) {
 			return
 		}
 		
-		// Get viewport dimensions
-		const viewportWidth = this.svg.parentElement?.clientWidth || 800
-		const viewportHeight = this.svg.parentElement?.clientHeight || 600
-		
-		// Add padding around content
-		const padding = 40
-		
-		// Calculate zoom to fit content with padding
-		const zoomX = (viewportWidth - padding * 2) / contentBounds.width
-		const zoomY = (viewportHeight - padding * 2) / contentBounds.height
-		const optimalZoom = Math.min(zoomX, zoomY)
-		
-		// Clamp zoom between reasonable bounds
-		const finalZoom = Math.max(Math.min(optimalZoom, 2), minZoom)
+		const finalZoom = Math.max(Math.min(scale, 2), minZoom)
 		
 		// Calculate content center in drawing coordinates
 		const contentCenterX = contentBounds.x + contentBounds.width / 2
@@ -2019,9 +2008,12 @@ export function addCursorInteraction(data: GraphData, dragMode: 'pan' | 'select'
 	const wheelHandler = (e: WheelEvent) => {
 		// Handle wheel zoom directly without relying on shortcuts
 		// deltaY > 0 means scrolling down (zoom out), deltaY < 0 means scrolling up (zoom in)
-		const delta = Math.sign(e.deltaY) * 0.1 // Normalize to 0.1 zoom steps
+		const direction = Math.sign(e.deltaY)
 		const currentZoom = getZoom(data)
-		const newZoom = Math.max(0.1, Math.min(5, currentZoom - delta)) // Clamp zoom between 0.1 and 5
+		const targetZoom = currentZoom < minimumManualZoom
+			? currentZoom * 1.2 ** -direction
+			: currentZoom - direction * 0.1
+		const newZoom = limitManualZoom(data, targetZoom, currentZoom)
 		
 		if (newZoom !== currentZoom) {
 			// Convert absolute screen coordinates to SVG-relative coordinates
@@ -2298,22 +2290,26 @@ function updatePanningOptimized(graphData: GraphData) {
 }
 
 /** getZoomAuto returns the zoom that fits graphData's content in its svg's container. */
-export const getZoomAuto = (graphData: GraphData) => {
-	// Use proper content bounds calculation
-	const contentBounds = graphData.calculateContentBounds()
-	const viewportWidth = graphData.svg.parentElement?.clientWidth || 800
-	const viewportHeight = graphData.svg.parentElement?.clientHeight || 600
-	
-	// Add padding around content
-	const padding = 40
-	
-	// Calculate zoom to fit content with padding
-	const zoomX = (viewportWidth - padding * 2) / contentBounds.width
-	const zoomY = (viewportHeight - padding * 2) / contentBounds.height
-	const zoom = Math.min(zoomX, zoomY)
-	
-	// Clamp zoom between reasonable bounds
-	return Math.max(Math.min(zoom, 2), 0.1)
+export const getZoomAuto = (graphData: GraphData, minZoom = minimumManualZoom) => {
+	return Math.max(Math.min(viewportFit(graphData).scale, 2), minZoom)
+}
+
+/** limitManualZoom lets a user zoom within the range of the view's current fit. */
+export function limitManualZoom(graph: GraphData, target: number, current: number): number {
+	const floor = target < minimumManualZoom && current < minimumManualZoom
+		? Math.min(minimumManualZoom, getZoomAuto(graph, 0))
+		: minimumManualZoom
+	return Math.min(maximumManualZoom, Math.max(floor, target))
+}
+
+/** viewportFit measures the diagram and the space it can occupy in the viewport. */
+function viewportFit(graph: GraphData) {
+	const bounds = graph.calculateContentBounds()
+	const width = graph.svg.parentElement?.clientWidth || 800
+	const height = graph.svg.parentElement?.clientHeight || 600
+	const padding = Math.min(40, width / 4, height / 4)
+	const scale = Math.min((width - 2 * padding) / bounds.width, (height - 2 * padding) / bounds.height)
+	return {bounds, width, height, padding, scale}
 }
 
 const setBorderStyle = (el: SVGElement, style: string) => {
