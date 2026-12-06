@@ -3,6 +3,7 @@ package mdl_test
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +12,36 @@ import (
 	. "goa.design/model/dsl"
 	"goa.design/model/mdl"
 )
+
+// TestDynamicViewKeepsEqualOrderUses checks that marshaling an imported
+// dynamic view preserves the sequence of uses that share a relationship and
+// an order. The viewer uses that sequence to address each occurrence.
+func TestDynamicViewKeepsEqualOrderUses(t *testing.T) {
+	view := &mdl.DynamicView{ViewProps: &mdl.ViewProps{Key: "flow"}}
+	var expected []string
+	for index := range 30 {
+		id := strconv.Itoa(index % 3)
+		label := "Call " + strconv.Itoa(index)
+		view.RelationshipViews = append(view.RelationshipViews, &mdl.RelationshipView{
+			ID: id, Order: "2", Description: label,
+		})
+		if id == "1" {
+			expected = append(expected, label)
+		}
+	}
+	data, err := json.Marshal(view)
+	require.NoError(t, err)
+	var saved mdl.DynamicView
+	require.NoError(t, json.Unmarshal(data, &saved))
+
+	var actual []string
+	for _, link := range saved.RelationshipViews {
+		if link.ID == "1" {
+			actual = append(actual, link.Description)
+		}
+	}
+	assert.Equal(t, expected, actual)
+}
 
 // TestDynamicViewOrdersLinks checks that the serialized view numbers links
 // in their declared order and leaves relationships added for context unnumbered.

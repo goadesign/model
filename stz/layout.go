@@ -55,7 +55,9 @@ func (w *Workspace) Layout() WorkspaceLayout {
 	return layout
 }
 
-// ApplyLayout merges the layout into the views of w.
+// ApplyLayout merges the layout into the views of w. A relationship entry
+// with an order applies to that use. An older unqualified entry applies only
+// when the view shows the relationship once.
 func (w *Workspace) ApplyLayout(layout WorkspaceLayout) {
 	for _, v := range allViews(w.Views) {
 		if vl, ok := layout[v.Key]; ok {
@@ -68,16 +70,44 @@ func (w *Workspace) ApplyLayout(layout WorkspaceLayout) {
 					}
 				}
 			}
-			for _, rl := range v.RelationshipViews {
-				for _, vlr := range vl.Relationships {
-					if rl.ID == vlr.ID {
-						rl.Vertices = vlr.Vertices
-						rl.Routing = vlr.Routing
-						rl.Position = vlr.Position
-						break
-					}
-				}
-			}
+			applyRelationshipLayout(v.RelationshipViews, vl.Relationships)
+		}
+	}
+}
+
+// applyRelationshipLayout only applies bends whose relationship and order
+// identify one current use and one saved entry. Structurizr layouts have no
+// separate identifier for two uses of the same relationship at the same order.
+func applyRelationshipLayout(current, saved []*mdl.RelationshipView) {
+	type use struct{ id, order string }
+	byOrder := make(map[use]int)
+	byID := make(map[string]int)
+	for _, link := range current {
+		byOrder[use{link.ID, link.Order}]++
+		byID[link.ID]++
+	}
+	layouts := make(map[use]*mdl.RelationshipView)
+	for _, link := range saved {
+		slot := use{link.ID, link.Order}
+		if _, duplicate := layouts[slot]; duplicate {
+			layouts[slot] = nil
+		} else {
+			layouts[slot] = link
+		}
+	}
+	for _, link := range current {
+		slot := use{link.ID, link.Order}
+		if byOrder[slot] != 1 || (link.Order == "" && byID[link.ID] != 1) {
+			continue
+		}
+		layout, present := layouts[slot]
+		if !present && byID[link.ID] == 1 {
+			layout = layouts[use{id: link.ID}]
+		}
+		if layout != nil {
+			link.Vertices = layout.Vertices
+			link.Routing = layout.Routing
+			link.Position = layout.Position
 		}
 	}
 }
@@ -115,7 +145,7 @@ func (w *Workspace) MergeLayout(remote *Workspace) {
 // correspond to sets.
 func (l *ViewLayout) MarshalJSON() ([]byte, error) {
 	sort.Slice(l.Elements, func(i, j int) bool { return l.Elements[i].ID < l.Elements[j].ID })
-	sort.Slice(l.Relationships, func(i, j int) bool { return l.Relationships[i].ID < l.Relationships[j].ID })
+	sort.SliceStable(l.Relationships, func(i, j int) bool { return l.Relationships[i].ID < l.Relationships[j].ID })
 	ll := _layout(*l)
 	return json.Marshal(&ll)
 }

@@ -1,6 +1,6 @@
 import {GraphData, LayoutDirection, NodeLink} from "./graph-view/graph";
 import {EdgeStyle, NodeStyle} from "./graph-view/constants";
-import {Identity, loadSavedLayout, SavedLayout} from "./viewer/identity";
+import {EdgeIdentity, Identity, loadSavedLayout, relationshipUse, SavedLayout} from "./viewer/identity";
 
 
 interface Model {
@@ -312,8 +312,17 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 			url: el.url
 		})
 	})
-	//edges
+	// A dynamic view can show several uses of one model relationship. Only
+	// repeated relationships need a view-specific drawing and layout key.
+	const edges: EdgeIdentity[] = [];
 	if (Array.isArray(view.relationships)) {
+		const totals = new Map<string, number>();
+		const ties = new Map<string, number>();
+		if (section === "dynamicViews") {
+			for (const {id} of view.relationships) {
+				totals.set(id, (totals.get(id) ?? 0) + 1);
+			}
+		}
 		view.relationships.forEach(ref => {
 			const rel = relations.get(ref.id)
 			if (!rel) return;
@@ -353,7 +362,17 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 				}
 			}
 			const label = rel.technology ? `${description}\n[${rel.technology}]` : description
-			graph.addEdge(rel.id, rel.sourceId, rel.destinationId, label, ref.vertices, style)
+			const relationship = identityOf(rel.id, rel);
+			let identity: EdgeIdentity = relationship;
+			if (totals.get(rel.id) > 1) {
+				const order = ref.order ?? "";
+				const slot = JSON.stringify([rel.id, order]);
+				const index = (ties.get(slot) ?? 0) + 1;
+				ties.set(slot, index);
+				identity = relationshipUse(relationship, order, index);
+			}
+			edges.push(identity);
+			graph.addEdge(identity.id, rel.sourceId, rel.destinationId, label, ref.vertices, style)
 		})
 	}
 
@@ -409,7 +428,7 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 	// passed on unchanged so that a stale layout is still reported.
 	graph.identities = {
 		nodes: graph.nodes().map(node => identityOf(node.id, elements.get(node.id))),
-		edges: graph.edges.map(edge => identityOf(edge.id, relations.get(edge.id))),
+		edges,
 	}
 	const saved = layouts[graph.id]
 	if (saved) {

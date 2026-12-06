@@ -87,6 +87,52 @@ describe("container instances", () => {
 	});
 });
 
+describe("repeated uses of a dynamic relationship", () => {
+	it("restores each use's own bends and keeps equal-order uses distinct", () => {
+		const model = repeatedView();
+		const layout = {
+			gateway: {x: 0, y: 0}, or2: {x: 400, y: 0}, db: {x: 0, y: 400},
+			"e-step:place:1:1": [{x: 200, y: -90}],
+			"e-step:r2:3:1": [{x: 200, y: 90}],
+			"e-step:place:3:2": [{x: 200, y: 140}],
+		};
+		const graph = parseView(model, {repeated: layout}, "repeated");
+		expect(graph.edges.map(edge => [edge.id, edge.label, edge.vertices?.[0]?.y])).toEqual([
+			["step:r2:1:1", "1. Starts work", -90],
+			["step:r2:3:1", "3. Tries again", 90],
+			["step:r2:3:2", "3. Reminds the worker", 140],
+			["q2", "Calls", undefined],
+		]);
+		expect(graph.identities.edges.map(edge => edge.key)).toEqual([
+			"step:place:1:1", "step:place:3:1", "step:place:3:2", "query",
+		]);
+	});
+
+	it("reports an obsolete or ambiguous bend through the editor's existing layout error", () => {
+		for (const edge of ["e-step:place:7:1", "e-place"]) {
+			expect(() => parseView(repeatedView(), {repeated: {
+				gateway: {x: 0, y: 0}, or2: {x: 400, y: 0}, db: {x: 0, y: 400},
+				[edge]: [{x: 200, y: 90}],
+			}}, "repeated")).toThrow(`invalid edge layout entry ${edge}`);
+		}
+	});
+});
+
+function repeatedView(): Parameters<typeof parseView>[0] {
+	const model = shopModel();
+	const view = model.views.containerViews[0];
+	const [place, query] = view.relationships;
+	model.views.dynamicViews.push({
+		...view, key: "repeated", relationships: [
+			{...place, order: "1", description: "Starts work"},
+			{...place, order: "3", description: "Tries again"},
+			{...place, order: "3", description: "Reminds the worker"},
+			query,
+		],
+	});
+	return model;
+}
+
 // shopModel has a keyed gateway, an orders container that was renamed, a
 // database, two relationships with the same label told apart by their keys,
 // and a deployment with two instances of the keyed gateway.

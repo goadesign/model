@@ -268,6 +268,22 @@ keyboard is on it, and leaves every key it has no use for to the page.
   this diagram lasts until it is redrawn, and only the detailed form can
   save an arrangement. A name-only SVG contains the compact drawing with
   no saved arrangement. The editor and `mdl svg` continue to draw detailed views.
+- **Repeated steps.** A dynamic view can show the same relationship in
+  steps 1 and 3 with separate labels, routes and selection. The viewer
+  reports the selected use as `step:<relationship>:<order>:<index>`, with
+  the model relationship key (or ID) and order percent-encoded. The index
+  starts at 1 within uses of that relationship at the same order. If
+  two uses share an order, their declaration order determines the index.
+  For a relationship keyed `place`, `step:place:3:1` addresses one use.
+  Pass a use key to `selectedKey`, `highlightedKeys` or `diffMarks` to act
+  on that use. A model relationship key acts on all its uses. A mark for
+  one use takes precedence over a mark for the relationship.
+
+  A repeated relationship saves each bend under its use key. A bend saved
+  before a relationship gained a second use becomes stale, as does a bend
+  whose order or index disappears. The editor reports the stale layout
+  entry. The embedded viewer keeps matching positions and discards stale
+  entries.
 - **Keyboard.** The arrow keys move the selection from one element or
   relationship to the next, Escape clears it, and `+`, `-` and `0` zoom in,
   zoom out and show the whole diagram, like the buttons, which Tab reaches.

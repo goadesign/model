@@ -290,6 +290,8 @@ interface Drawing {
 	identities: Identities;
 	/** ids gives the graph ID of a node or edge from its key (or ID). */
 	ids: Map<string, string>;
+	/** relationshipUses gives all edges of a repeated relationship by its model key or ID. */
+	relationshipUses: Map<string, string[]>;
 	/** tokens gives the key (or ID) of a node or edge from its graph ID. */
 	tokens: Map<string, string>;
 	/** proposedIDs lists the graph IDs of the proposed nodes and edges. */
@@ -558,7 +560,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		applyBadges(current.graph, byID(current, badges));
 		applyDiffMarks(current.graph, byID(current, diffMarks));
 		applyHighlights(current.graph, new Set(
-			[...(highlightedKeys ?? [])].map(key => current.ids.get(key)).filter(Boolean),
+			[...(highlightedKeys ?? [])].flatMap(key => matchingIDs(current, key)),
 		), dimUnhighlighted);
 		if (selectedKey !== undefined) {
 			// The page may name the selection by ID; the viewer speaks of
@@ -1024,6 +1026,7 @@ async function draw(
 	const identities = graph.identities;
 	const ids = new Map<string, string>();
 	const tokens = new Map<string, string>();
+	const relationshipUses = new Map<string, string[]>();
 	for (const identity of [...identities.nodes, ...identities.edges]) {
 		ids.set(tokenOf(identity), identity.id);
 		// An element is also found by its ID when it has a key.
@@ -1031,6 +1034,16 @@ async function draw(
 			ids.set(identity.id, identity.id);
 		}
 		tokens.set(identity.id, tokenOf(identity));
+	}
+	for (const edge of identities.edges) {
+		if (!edge.relationship) {
+			continue;
+		}
+		for (const key of new Set([edge.relationship.id, tokenOf(edge.relationship)])) {
+			const uses = relationshipUses.get(key) ?? [];
+			uses.push(edge.id);
+			relationshipUses.set(key, uses);
+		}
 	}
 	const proposedIDs = addProposed(graph, model, proposal, ids, tokens);
 	const bent = new Set<string>();
@@ -1081,7 +1094,7 @@ async function draw(
 		await graph.autoLayout();
 	}
 
-	const drawing: Drawing = {viewKey, graph, identities, ids, tokens, proposedIDs, bent, saved: ""};
+	const drawing: Drawing = {viewKey, graph, identities, ids, relationshipUses, tokens, proposedIDs, bent, saved: ""};
 	if (!nameOnly) {
 		drawing.saved = JSON.stringify(savedLayout(drawing));
 	}
@@ -1229,8 +1242,8 @@ function relationshipStyles(drawing: Drawing, props: ModelViewerProps, selected:
 	return {
 		proposed: drawing.proposedIDs,
 		marks: byID(drawing, props.diffMarks),
-		highlighted: new Set([...(props.highlightedKeys ?? [])].map(key => drawing.ids.get(key)).filter(Boolean)),
-		selected: selected === null ? undefined : drawing.ids.get(selected),
+		highlighted: new Set([...(props.highlightedKeys ?? [])].flatMap(key => matchingIDs(drawing, key))),
+		selected: selected === null ? undefined : new Set(matchingIDs(drawing, selected)),
 	};
 }
 
@@ -1357,10 +1370,22 @@ function targetOf(drawing: Drawing | null, target: EventTarget | null): ViewerTa
 	return {kind: pill || group.classList.contains("node") ? "element" : "relationship", key};
 }
 
-/** byID returns the given values by graph ID from values by key (or ID), dropping unknown names. */
+/** matchingIDs resolves a specific name, or all uses of a model relationship. */
+function matchingIDs(drawing: Drawing, key: string): string[] {
+	const id = drawing.ids.get(key);
+	return id === undefined ? drawing.relationshipUses.get(key) ?? [] : [id];
+}
+
+/** byID applies relationship-wide values first so a step's own value wins. */
 function byID<T>(drawing: Drawing, values: Record<string, T> | undefined): Map<string, T> {
 	const result = new Map<string, T>();
-	for (const [key, value] of Object.entries(values ?? {})) {
+	const entries = Object.entries(values ?? {});
+	for (const [key, value] of entries) {
+		for (const id of drawing.relationshipUses.get(key) ?? []) {
+			result.set(id, value);
+		}
+	}
+	for (const [key, value] of entries) {
 		const id = drawing.ids.get(key);
 		if (id !== undefined) {
 			result.set(id, value);

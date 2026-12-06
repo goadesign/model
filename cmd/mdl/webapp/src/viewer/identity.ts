@@ -17,10 +17,15 @@ export interface Identity {
 	legacyIds?: string[];
 }
 
+/** EdgeIdentity keeps a repeated use's model relationship available to the host. */
+export interface EdgeIdentity extends Identity {
+	relationship?: Identity;
+}
+
 /** Identities lists the nodes and edges of one view. */
 export interface Identities {
 	nodes: Identity[];
-	edges: Identity[];
+	edges: EdgeIdentity[];
 }
 
 /** Position is the center of a node. */
@@ -77,6 +82,22 @@ export function isPosition(value: unknown): value is Position {
 /** tokenOf returns the name data is saved under: the key, or the ID without one. */
 export function tokenOf(identity: Identity): string {
 	return identity.key || identity.id;
+}
+
+/**
+ * relationshipUse names one of several uses of a relationship in the view.
+ * Ties within one authored order are numbered in declaration order. A key
+ * or earlier ID of the relationship identifies the same slot in a saved view.
+ */
+export function relationshipUse(relationship: Identity, order: string, index: number): EdgeIdentity {
+	const slot = `${encodeURIComponent(order)}:${index}`;
+	const forName = (name: string) => `step:${encodeURIComponent(name)}:${slot}`;
+	return {
+		id: forName(relationship.id),
+		key: relationship.key && forName(relationship.key),
+		legacyIds: relationship.legacyIds?.map(forName),
+		relationship,
+	};
 }
 
 /**
