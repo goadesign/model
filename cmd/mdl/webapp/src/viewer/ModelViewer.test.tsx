@@ -1242,6 +1242,42 @@ describe("name-only views", () => {
 	});
 });
 
+describe("relationship arrowheads", () => {
+	it.each<{view: string; presentation?: ModelViewerProps["presentation"]}>([
+		{view: "spatial"},
+		{view: "sequence", presentation: "sequence"},
+	])("keep their authored sizes on a marked $view relationship", async ({presentation}) => {
+		const sample = model();
+		sample.model.softwareSystems[0].containers[0].relationships[1].tags += ",Thick";
+		sample.model.softwareSystems[0].containers[1].relationships[0].tags += ",Thick";
+		sample.views.styles.relationships.push({tag: "Thick", thickness: 4});
+		sample.views.dynamicViews.push({
+			...sample.views.containerViews[0], key: "flow",
+			relationships: [{id: "r1", order: "1"}, {id: "r2", order: "2"}, {id: "r3", order: "3"}],
+		});
+		const options = {modelJson: JSON.stringify(sample), viewKey: "flow", presentation};
+		await mount(options);
+		const arrowheads = () => [...container.querySelectorAll("g.edges > g.edge > path.edge")].map(path => {
+			const target = path.getAttribute("marker-end").slice(5, -1);
+			const marker = document.getElementById(target);
+			expect(marker.getAttribute("markerUnits")).toBe("userSpaceOnUse");
+			expect(marker.getAttribute("markerWidth")).toBe(marker.getAttribute("markerHeight"));
+			expect(marker.querySelector("path").getAttribute("fill")).toBe("context-stroke");
+			return marker;
+		});
+		const ordinary = arrowheads();
+		expect(ordinary.map(marker => Number(marker.getAttribute("markerHeight")))).toEqual([16, 32, 32]);
+		expect(ordinary[1]).toBe(ordinary[2]);
+
+		await mount({...options, selectedKey: "place", highlightedKeys: new Set(["query"]),
+			diffMarks: {r3: "changed"}});
+		expect(container.querySelector("g.edges > g.mdl-selected")).not.toBeNull();
+		expect(container.querySelector("g.edges > g.mdl-highlighted")).not.toBeNull();
+		expect(container.querySelector("g.edges > g.mdl-diff-changed")).not.toBeNull();
+		arrowheads().forEach((marker, index) => expect(marker).toBe(ordinary[index]));
+	});
+});
+
 describe("sequence presentation", () => {
 	it("uses ordered links and common viewer keys while ignoring the spatial layout", async () => {
 		const sample = model();
