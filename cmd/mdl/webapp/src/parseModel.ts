@@ -148,7 +148,7 @@ function tagColor(tag: string, property: "bg" | "stroke" | "color", fallback: st
 	return `var(--mdl-${slug}-${property}, ${fallback})`;
 }
 
-export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
+export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameOnly = false) => {
 
 	const elements = new Map<string, Element>();
 	const relations = new Map<string, Relation>();
@@ -221,16 +221,16 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
 
 	if (!view) return null
 
-	const graph = new GraphData(view.key, view.title || view.key)
+	const graph = new GraphData(view.key, view.title || view.key, nameOnly)
 	const automaticLayout = view.automaticLayout
 	if (automaticLayout) {
 		const {rankDirection, rankSeparation, nodeSeparation, edgeSeparation} = automaticLayout
 		const overrides = model.layoutSpacingOverrides?.[view.key]
 		graph.layoutOptions = {
 			direction: rankDirection ? layoutDirections[rankDirection] : undefined,
-			layerSpacing: overrides?.rank ? rankSeparation : undefined,
-			nodeSpacing: overrides?.node ? nodeSeparation : undefined,
-			edgeSpacing: overrides?.edge ? edgeSeparation : undefined,
+			layerSpacing: overrides?.rank ? rankSeparation : graph.layoutOptions.layerSpacing,
+			nodeSpacing: overrides?.node ? nodeSeparation : graph.layoutOptions.nodeSpacing,
+			edgeSpacing: overrides?.edge ? edgeSeparation : graph.layoutOptions.edgeSpacing,
 		}
 	}
 	const metadata: Metadata = {name: graph.name, description: view.description, version: model.version, elements: []}

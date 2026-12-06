@@ -4,6 +4,7 @@ import {svgTextWrap} from "./svg-text";
 
 interface TextBlockLayout {
 	lines: string[];
+	width: number;
 	fontSize: number;
 	lineHeight: number;
 	bold: boolean;
@@ -13,6 +14,7 @@ interface TextBlockLayout {
 
 export interface NodeContentLayout {
 	blocks: TextBlockLayout[];
+	minimumWidth: number;
 	textHeight: number;
 	minimumHeight: number;
 	// The icon shares the content stack so text never draws over it.
@@ -21,6 +23,7 @@ export interface NodeContentLayout {
 
 const HORIZONTAL_PADDING = 18;
 const VERTICAL_PADDING = 18;
+const MINIMUM_TEXT_WIDTH = 80;
 const TITLE_GAP = 6;
 const METADATA_GAP = 10;
 const ICON_SIZE = 32;
@@ -44,6 +47,7 @@ function textBlock(
 
 	return {
 		lines,
+		width: wrapped.maxW,
 		fontSize,
 		lineHeight: fontSize + 2,
 		bold,
@@ -60,7 +64,7 @@ export function layoutNodeContent(
 	fontSize: number,
 	style: NodeStyle,
 ): NodeContentLayout {
-	const textWidth = Math.max(nodeWidth - HORIZONTAL_PADDING * 2, 80);
+	const textWidth = Math.max(nodeWidth - HORIZONTAL_PADDING * 2, MINIMUM_TEXT_WIDTH);
 	const blocks = [textBlock(title, textWidth, fontSize, true, TITLE_GAP, "name")];
 	if (style.metadata !== false && subtitle) {
 		blocks.push(textBlock(`[${subtitle}]`, textWidth, fontSize * 0.7, false, METADATA_GAP));
@@ -76,6 +80,7 @@ export function layoutNodeContent(
 
 	return {
 		blocks,
+		minimumWidth: Math.ceil(Math.max(MINIMUM_TEXT_WIDTH, ...blocks.map(block => block.width))) + HORIZONTAL_PADDING * 2,
 		textHeight,
 		minimumHeight: textHeight + VERTICAL_PADDING * 2 + (style.icon ? ICON_SIZE + ICON_GAP : 0),
 		icon: style.icon,

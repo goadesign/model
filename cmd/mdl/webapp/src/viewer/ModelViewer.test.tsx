@@ -27,7 +27,7 @@ vi.mock("../graph-view/graph.css?inline", () => ({default: ""}));
 // bounds a saved layout is exported with are fixed.
 vi.mock("../graph-view/layout", () => ({
 	autoLayout: async (graph: {nodes(): {id: string}[]}) => ({
-		validated: {},
+		validated: {bounds: {x: 0, y: 0, width: 1000, height: 1000}},
 		nodes: graph.nodes().map((placed, index) => ({id: placed.id, x: index * 400, y: 0})),
 		groups: [] as unknown[],
 		edges: [] as unknown[],
@@ -1042,6 +1042,59 @@ describe("the viewer's ref", () => {
 		// What the page stored draws the same diagram again.
 		await mount({layoutJson: JSON.stringify({containers: saved})}, ref);
 		expect(position("gw2")).toEqual([saved.gateway.x, saved.gateway.y]);
+	});
+});
+
+describe("name-only views", () => {
+	it("measures names, keeps relationships and exports the compact drawing", async () => {
+		const sample = model();
+		Object.assign(sample.model.softwareSystems[0].containers[0], {description: "Accepts orders"});
+		const modelJson = JSON.stringify(sample);
+		const ref = createRef<ModelViewerHandle>();
+		const onSaveLayout = vi.fn();
+		const onSelect = vi.fn();
+		const layoutJson = layout("containers", {gateway: [360, 0], orders: [0, 400], db: [500, 400]});
+		const options = {modelJson, onSaveLayout, onSelect};
+		await mount({...options, layoutJson}, ref);
+		expect(position("gw2")).toEqual([360, 0]);
+		expect(node("gw2").querySelector('[data-field="description"]')?.textContent).toBe("Accepts orders");
+		expect(container.querySelectorAll('g.edge > text[data-field="label"]')).toHaveLength(3);
+		expect(node("gw2").querySelector(".nodeBorder").getAttribute("width")).toBe("280");
+
+		await mount({...options, nameOnly: true}, ref);
+		const title = node("gw2").querySelector('[data-field="name"]');
+		expect(title.textContent).toBe("Gateway");
+		expect(node("gw2").querySelectorAll("text")).toHaveLength(1);
+		expect(node("gw2").querySelector(".nodeBorder").getAttribute("width")).toBe("116");
+		expect(node("gw2").querySelector(".nodeBorder").getAttribute("height")).toBe("60");
+		expect(node("or2").querySelector(".nodeBorder").getAttribute("width")).toBe("140");
+		expect(container.querySelectorAll("g.edge > path")).toHaveLength(3);
+		expect(container.querySelectorAll("g.edge > text, g.edge > rect")).toHaveLength(0);
+		click(node("gw2"));
+		expect(onSelect).toHaveBeenLastCalledWith("gateway");
+
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(onSaveLayout).not.toHaveBeenCalled();
+		let svg: string;
+		act(() => { svg = ref.current.exportSVG(); });
+		const exported = new DOMParser().parseFromString(svg, "image/svg+xml");
+		expect(exported.querySelector('g.node[id="gw2"] text')?.textContent).toBe("Gateway");
+		expect(exported.querySelectorAll("g.edge > text, g.edge > rect")).toHaveLength(0);
+		expect(JSON.parse(exported.querySelector('script[type="application/json"]').textContent)).not.toHaveProperty("layout");
+
+		await mount({...options, layoutJson}, ref);
+		expect(position("gw2")).toEqual([360, 0]);
+		expect(node("gw2").querySelector('[data-field="description"]')?.textContent).toBe("Accepts orders");
+	});
+
+	it("refuses a saved arrangement for the selected view", async () => {
+		const layoutJson = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
+		await mount({layoutJson, nameOnly: true});
+		expect(container.textContent).toMatch(/name-only.*saved layout/i);
+		expect(container.querySelector("svg")).toBeNull();
+
+		await mount({layoutJson, viewKey: "context", nameOnly: true});
+		expect(container.querySelectorAll("g.nodes > g.node").length).toBeGreaterThan(0);
 	});
 });
 
