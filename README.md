@@ -202,29 +202,33 @@ steps and local steps on a participant's lifeline.
 
 #### Installing the diagram-editing skill
 
-`mdl` includes a Cursor Agent Skill that teaches coding agents how to edit,
-render, and review Model diagrams while preserving C4 ownership and boundary
-semantics. Run this command from the root of a repository that contains Model
-DSL:
+`mdl` ships two skills for coding agents. The writing skill covers the Model
+DSL, C4 notation, and checking generated drawings. The arranging skill covers
+moving and saving elements and routes in the visual editor. Run the installer
+from the project root.
 
 ```bash
+# Install both skills.
 mdl skill install
+
+# Install just the DSL and headless rendering guidance.
+mdl skill install -name writing-model-diagrams
 ```
 
-The command detects supported coding-agent executables and existing project
-configuration directories, then installs the skill for each detected agent:
+Use `-name arranging-model-diagrams` to install just the visual editor guidance.
+`mdl` detects agent executables and existing project configuration directories.
+It writes one copy of each selected skill in `.agents/skills` for Cursor and
+Codex and in `.claude/skills` for Claude Code. If it detects none of these
+clients, it uses `.agents/skills`.
 
-- Cursor and Codex: `.agents/skills/editing-model-diagrams/SKILL.md`
-- Claude Code: `.claude/skills/editing-model-diagrams/SKILL.md`
+If a project has an unchanged `editing-model-diagrams` skill from an earlier
+release, the installer removes that copy after writing the selected skills.
+It also removes the previous skill directory when it is empty.
+Re-running the command with unchanged files is safe. A locally edited file
+stops installation and the message names the path. Use `-force` to replace or
+remove local edits explicitly.
 
-Cursor and Codex both discover the standard `.agents/skills` location, so one
-copy serves both without duplicate skill entries. If neither supported location
-can be detected, `mdl` uses `.agents/skills` as the portable fallback. An
-unchanged skill installed by an earlier release under `.cursor/skills` is
-removed after the shared copy is written. Re-running the command is safe when
-installed copies are unchanged. If any current or legacy copy contains local
-changes, `mdl` preserves every location without writing and reports the
-conflict; use `-force` only to replace those local changes explicitly.
+Go applications can read both guides from the `goa.design/model/skills` package.
 
 #### Showing diagrams in your own pages
 

@@ -1,12 +1,14 @@
 ---
-name: editing-model-diagrams
-description: Creates, edits, reviews, and regenerates C4 architecture diagrams written with goa.design/model and the mdl CLI. Use when changing Model DSL, model.go or views.go files, system landscape, context, container, component, dynamic, or deployment views, element relationships, boundaries, layout, or generated SVG diagrams.
+name: writing-model-diagrams
+description: Authors and reviews C4 diagrams using goa.design/model and the mdl CLI. Use when editing model.go, views.go, landscape, context, container, component, dynamic, sequence, or deployment views, relationships, boundaries, automatic layout, and generated SVG diagrams. For positions, routes, or saved layouts in the visual editor, use arranging-model-diagrams.
 ---
 
-# Editing Model diagrams
+# Writing Model diagrams
 
 Produce diagrams whose source model is architecturally true and whose rendered
-views communicate that model without ambiguous ownership.
+views communicate that model without ambiguous ownership. Use
+`arranging-model-diagrams` when a reviewed view needs an intentional saved
+arrangement.
 
 ## Prioritize truth, readability, then polish
 
@@ -20,9 +22,9 @@ Use this order when design goals conflict:
    meaning.
 
 Never omit, reverse, reparent, or relabel architecture merely to make a diagram
-look cleaner. If a truthful view is unreadable, reduce its question, remove
-out-of-scope elements, or split it into additional truthful views while keeping
-the main view representative of the whole system.
+look cleaner. When a truthful view is hard to read, check its scope and try the
+layout controls. Split it into focused views when one drawing cannot answer
+the whole question clearly. Keep the main view representative of the system.
 
 ## Workflow
 
@@ -107,8 +109,8 @@ Treat a rendered boundary as an ownership statement.
 - Boundary labels must remain visible and unambiguous.
 
 If automatic or saved layout violates these rules, first verify ownership and
-view membership. Then reduce or split the view before using intentional manual
-positions. Never accept false containment as a visual compromise.
+view membership. Correct the model or split the view before arranging it.
+Never accept false containment as a visual compromise.
 
 ## Choose the right view
 
@@ -120,7 +122,9 @@ positions. Never accept false containment as a visual compromise.
   directly related people and external systems or containers.
 - Use a component view for the components owned by one container plus directly
   related external elements.
-- Use a dynamic view for an ordered runtime interaction, not static ownership.
+- Use a dynamic view for an ordered runtime interaction. Render it as a
+  sequence when the reader needs to follow the messages between participants
+  and the work each participant does in order.
 - Use a deployment view for runtime placement in environments and nodes.
 
 Prefer a small view with one clear question over one diagram that exposes every
@@ -160,9 +164,36 @@ overview view:
 - Preserve the main view's published key and filename. Refine its scope rather
   than replacing it with a narrowly focused view.
 
+## Make the notation self-explanatory
+
+A reader should understand the diagram without a separate explanation. Use the
+[C4 notation guidance](https://c4model.com/diagrams/notation) and
+[review checklist](https://c4model.com/diagrams/checklist) when checking the
+rendered result.
+
+- Give every view a `Title` that states its type and scope, such as
+  “Container diagram for the Research Library”. Say what the view answers in
+  its description.
+- Give every element a name and a short description of what it does. For
+  example, describe a Catalog as “Finds archived editions by title.” Make the
+  element kind clear in the rendered view. Model shows a metadata line by
+  default, such as `[Container: Go]`. Use `ShowMetadata()` in an
+  `ElementStyle` to enable the line explicitly, or explain the visual
+  distinction in the key.
+- Name the technology of every container and component once the design
+  establishes it, including stores and workers. For example, declare
+  `Container("Catalog", "Finds archived editions by title.", "Go")`.
+- Give each relationship one direction and a domain verb phrase that reads
+  from source to destination. Include the established protocol or mechanism
+  for communication between containers. For example,
+  `Uses(Catalog, "Finds archived editions", "gRPC")` supplies both the label
+  and its displayed technology. Leave unknown protocols unspecified.
+- Include a diagram key beside the drawing or in the page that presents it.
+  Explain what the shapes, colours, borders, lines, and arrowheads actually
+  mean. Spell out unfamiliar abbreviations in the diagram or its key.
+
 ## Author the DSL
 
-- Give every view a concrete purpose in its description.
 - Use variables or stable element paths for references; do not select elements
   by incidental rendered text.
 - Preserve stable view keys and output filenames used by documentation or
@@ -191,22 +222,12 @@ overview view:
   view finalization, including explicitly linked relationships. Use it only
   when one element is intentionally isolated within an otherwise meaningful
   view, not to turn the whole view into a listing or as a general edge filter.
-- In a `DynamicView`, `Link(source, destination, description)` selects an
-  existing source-model relationship. The description must exactly match the
-  canonical relationship description; it is not a display-label override.
-- Linked dynamic-view elements may also render other model relationships among
-  those elements. Compare the rendered edge count with the intended links and
-  use `Unlink` for every incidental relationship.
 - Supply the exact canonical description to `Unlink`, even when only one
   relationship exists between the source and destination.
-- Describe relationships with domain actions such as "Publishes alarm state"
-  or "Retrieves schedules", not vague labels such as "Uses".
-- Keep relationship direction consistent with the runtime call, event, or data
-  flow.
 - Coalesce duplicate relationships only when one label truthfully represents
   them.
-- Do not weaken or shorten canonical element metadata merely to make a crowded
-  diagram fit. Prefer a smaller view or a layout/rendering correction.
+- Preserve the canonical description of each element and relationship while
+  adjusting layout. A label such as “Uses” obscures what the call does.
 - Use `AutoLayout` as the default complete placement. It measures rendered
   content, places nodes, boundaries, routes, and labels together, and rejects
   invalid geometry instead of saving a partial result.
@@ -214,13 +235,47 @@ overview view:
   or MDL defect. Do not work around it by unlinking relationships, shortening
   truthful text, retrying with guessed spacing, or accepting a partly rendered
   file.
-- Always inspect every rendered view visually. Compilation, successful
-  rendering, and non-overlapping geometry are not evidence that the view
-  communicates well.
-- Use saved coordinates from the MDL visual editor only for intentional
-  refinement. A manual layout must contain every current element, complete
-  relationship routes, and placed labels; stale or partial saved geometry is
-  invalid.
+
+### Describe an ordered interaction
+
+In a `DynamicView`, `Link` selects an existing directed relationship. When
+more than one relationship connects the two elements, pass the exact source
+`Uses` description to select the intended one. A `Description` inside the
+`Link` options can label that use in this view once the relationship is selected.
+
+Use another `Link` to show the same relationship again at a different step.
+`Order(n)` inside a `Link` or `Note` assigns a positive step number. Steps with
+the same number appear together in a sequence. Steps with no explicit number
+take the next number after the highest so far. Use `Note` for work a participant
+performs locally, such as checking its own state. The note appears on that
+participant's lifeline without an arrow.
+
+For example, after defining `Uses(Catalog, "Finds archived editions", "gRPC")`
+on `Requests`, describe one lookup and the local decision that follows it:
+
+```go
+DynamicView(Library, "request_archived_edition", "Shows how a reader request is filled.", func() {
+    Title("Sequence for an archived-edition request")
+    Link(Requests, Catalog, "Finds archived editions", func() { Order(1) })
+    Note(Requests, "Records whether an edition is available", func() { Order(2) })
+})
+```
+
+Check that a sequence shows the intended order, repeats, and notes. In the
+ordinary spatial rendering of a dynamic view, other relationships between the
+visible elements may appear too. Compare the edges with the view's purpose and
+use `Unlink` when an incidental relationship is outside that purpose.
+
+### Fit the complete view
+
+Keep the automatic result when its hierarchy, spacing, labels, and edge routing
+communicate the view's question clearly. If a valid drawing is too wide or tall
+at its intended size, choose an `AutoLayout` direction that fits the flow. Set
+`RankSeparation`, `NodeSeparation`, and `EdgeSeparation` inside `AutoLayout`
+when the ranks, neighbouring boxes, or lines need different spacing. Use
+`Width` inside `RelationshipStyle` to wrap a wide label without changing its
+words. Re-render and check that the whole drawing, arrows, and labels fit. Use
+one consistent policy for views with the same needs.
 
 ## Regenerate and inspect
 
@@ -232,61 +287,22 @@ mdl svg <model-package> -all -dir <output-directory>
 # or: go tool mdl svg <model-package> -all -dir <output-directory>
 ```
 
-For interactive layout refinement:
+To render the ordered interactions as sequences, use the same model package
+and output directory. Model writes those SVGs in its `sequence` subdirectory.
 
 ```bash
-mdl serve <model-package> -dir <output-directory>
+mdl svg <model-package> -sequence -all -dir <output-directory>
 ```
 
-### Arrange with the MDL visual editor
-
-Start with `AutoLayout`, then visually review every view in the generated set.
-Keep the automatic result when its hierarchy, spacing, labels, and edge routing
-communicate the view's question clearly. Use the editor only when deliberate
-placement would improve that communication. When a rendered view has excessive
-whitespace, weak visual hierarchy, or avoidable edge crossings:
-
-1. Confirm the view contains only relationships that answer its architectural
-   question. Do not unlink a real relationship merely because its label or
-   route is difficult to place. If too many in-scope relationships remain,
-   split the question before positioning. Omit an incidental relationship only
-   when the title and description make that scope clear and another purposeful
-   view or authoritative documentation preserves the relevant fact.
-2. Run `mdl serve` for the model package and output directory. If DSL changes
-   while the editor is running, verify the displayed node and edge counts
-   changed; restart `mdl serve` when it still shows the previously compiled
-   model.
-3. Select the affected view in the editor.
-4. Arrange nodes, relationship labels, and boundaries so the primary
-   architectural flow is apparent before reading every label.
-5. Keep every boundary truthful while moving elements: only owned descendants
-   may sit inside it, and sibling or external elements must remain outside.
-6. Reset or reposition stale edge bend points and labels after moving nodes or
-   changing membership. Saved routes from an earlier layout must not leave
-   lines outside boundaries, unnecessary detours, or detached labels. If MDL
-   rejects a stale or incomplete saved layout, regenerate that whole affected
-   view or deliberately migrate every element and route together. Never mix
-   old manual positions with newly guessed automatic values.
-7. Save through the MDL editor so it records supported layout coordinates. Do
-   not hand-edit generated SVG or JSON layout data.
-8. Confirm the expected SVG's timestamp or content changed, wait for the write
-   to finish, then reload the view from disk. Verify node coordinates and edge
-   vertices survived before accepting the layout.
-9. Reopen the persisted SVG at fitted viewport scale and verify the saved
-   nodes, labels, arrows, and boundary titles.
+Use `-view <key>` in place of `-all` to render a single dynamic view. Inspect
+both forms when both are published.
 
 For MDL renderer or layout changes, render the full repository view set at
 least three times and compare the SVG files byte for byte. Also run independent
 model packages concurrently. Any changed bytes between identical runs, port
 collision, timeout, partial file, or cross-view result is a tool defect.
 
-Always review the main view in the editor and arrange it deliberately whenever
-that improves the whole-system summary. Review every secondary view at fitted
-viewport scale and arrange it as needed. Do not use manual positioning to
-compensate for excessive scope or an incorrect model; split or correct the view
-first.
-
-After rendering, verify:
+Look at every rendered view at fitted viewport scale. Verify:
 
 - Every expected element appears once.
 - Across the published view set, every architecturally relevant owned service
@@ -300,7 +316,9 @@ After rendering, verify:
 - The C4 abstraction level is consistent.
 - All boundaries satisfy the ownership and non-overlap rules.
 - External elements are outside internal boundaries.
-- Relationship direction and labels are readable.
+- The title and key explain the drawing. Element kinds, responsibilities, and
+  technology are clear. Relationships have readable labels that match their
+  direction, with protocols or mechanisms identified where established.
 - Nodes, labels, arrows, and boundary titles do not overlap.
 - Text stays inside its node or boundary.
 - The complete structure is visible at common viewport sizes. Labels in an

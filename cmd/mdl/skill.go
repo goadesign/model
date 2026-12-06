@@ -4,21 +4,28 @@
 package main
 
 import (
-	"bytes"
-	_ "embed"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"goa.design/model/skills"
 )
 
 type (
 	agentSkillLocation struct {
 		name        string
 		projectDirs []string
-		path        string
+		skillsDir   string
 		executables []string
+	}
+
+	// diagramSkill holds the name and exact contents shipped by mdl.
+	diagramSkill struct {
+		name    string
+		content string
 	}
 
 	skillInstallResult struct {
@@ -28,41 +35,42 @@ type (
 	}
 
 	skillTargetState struct {
-		location agentSkillLocation
-		path     string
-		changed  bool
+		agent   string
+		path    string
+		content string
+		changed bool
 	}
 
 	executableLookup func(string) (string, error)
 )
 
 const (
-	legacyCursorDiagramSkillPath = ".cursor/skills/editing-model-diagrams/SKILL.md"
-	agentsDiagramSkillPath       = ".agents/skills/editing-model-diagrams/SKILL.md"
-	claudeDiagramSkillPath       = ".claude/skills/editing-model-diagrams/SKILL.md"
+	legacyDiagramSkillName = "editing-model-diagrams"
+	writingSkillName       = "writing-model-diagrams"
+	arrangingSkillName     = "arranging-model-diagrams"
+	agentsSkillsDir        = ".agents/skills"
+	claudeSkillsDir        = ".claude/skills"
+	legacyCursorSkillsDir  = ".cursor/skills"
 )
 
 var agentSkillLocations = []agentSkillLocation{
 	{
 		name:        "Cursor and Codex",
 		projectDirs: []string{".cursor", ".agents"},
-		path:        agentsDiagramSkillPath,
+		skillsDir:   agentsSkillsDir,
 		executables: []string{"cursor", "cursor-agent", "codex"},
 	},
 	{
 		name:        "Claude Code",
 		projectDirs: []string{".claude"},
-		path:        claudeDiagramSkillPath,
+		skillsDir:   claudeSkillsDir,
 		executables: []string{"claude"},
 	},
 }
 
-//go:embed skills/editing-model-diagrams/SKILL.md
-var diagramSkill []byte
-
 // runSkillInstall discovers the coding agents available to the current project
-// and installs the canonical skill in every location those agents read.
-func runSkillInstall(force bool) error {
+// and installs the selected skills in every location those agents read.
+func runSkillInstall(name string, force bool) error {
 	root, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("determine current repository: %w", err)
@@ -72,7 +80,7 @@ func runSkillInstall(force bool) error {
 	if err != nil {
 		return err
 	}
-	results, removedLegacy, err := installSkills(root, locations, force)
+	results, removedLegacy, err := installSkills(root, locations, name, force)
 	if err != nil {
 		return err
 	}
@@ -86,8 +94,8 @@ func runSkillInstall(force bool) error {
 			fmt.Printf("MDL diagram skill for %s is already current at %s\n", result.agent, result.path)
 		}
 	}
-	if removedLegacy != "" {
-		fmt.Printf("Removed duplicate legacy Cursor skill at %s\n", removedLegacy)
+	for _, path := range removedLegacy {
+		fmt.Printf("Removed the previous combined diagram skill at %s\n", path)
 	}
 	return nil
 }
@@ -134,94 +142,119 @@ func agentSkillLocationDetected(root string, location agentSkillLocation, lookPa
 	return false, nil
 }
 
-// installSkills validates every destination before writing any copy, then
-// installs the same embedded skill content into all detected agent locations.
-// It removes the old Cursor-only copy after the shared copy is durable.
-func installSkills(root string, locations []agentSkillLocation, force bool) ([]skillInstallResult, string, error) {
-	states := make([]skillTargetState, 0, len(locations))
+// installSkills checks all selected destinations and the obsolete copies
+// before writing. It retires the old combined skill after the new files exist.
+func installSkills(
+	root string, locations []agentSkillLocation, name string, force bool,
+) ([]skillInstallResult, []string, error) {
+	skills, err := selectedDiagramSkills(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	states := make([]skillTargetState, 0, len(locations)*len(skills))
+	var obsolete []string
 	for _, location := range locations {
-		target := filepath.Join(root, filepath.FromSlash(location.path))
-		existing, err := os.ReadFile(target)
-		switch {
-		case err == nil && bytes.Equal(existing, diagramSkill):
-			states = append(states, skillTargetState{location: location, path: target})
-		case err == nil && !force:
-			return nil, "", fmt.Errorf(
-				"%s contains local changes; rerun with -force to replace it",
-				target,
-			)
-		case err != nil && !errors.Is(err, os.ErrNotExist):
-			return nil, "", fmt.Errorf("read existing %s diagram skill: %w", location.name, err)
-		default:
+		dir := filepath.Join(root, filepath.FromSlash(location.skillsDir))
+		for _, skill := range skills {
+			target := filepath.Join(dir, skill.name, "SKILL.md")
+			existing, err := os.ReadFile(target)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, nil, fmt.Errorf("read diagram skill %s: %w", target, err)
+			}
+			changed := string(existing) != skill.content
+			if err == nil && changed && !force {
+				return nil, nil, fmt.Errorf("%s contains local changes; rerun with -force to replace it", target)
+			}
 			states = append(states, skillTargetState{
-				location: location,
-				path:     target,
-				changed:  true,
+				agent: location.name, path: target, content: skill.content, changed: changed,
 			})
 		}
-	}
-
-	legacyPath, removeLegacy, err := legacyCursorSkillMigration(root, locations, force)
-	if err != nil {
-		return nil, "", err
+		oldDirs := []string{dir}
+		if location.skillsDir == agentsSkillsDir {
+			oldDirs = append(oldDirs, filepath.Join(root, filepath.FromSlash(legacyCursorSkillsDir)))
+		}
+		for _, oldDir := range oldDirs {
+			target := filepath.Join(oldDir, legacyDiagramSkillName, "SKILL.md")
+			content, err := os.ReadFile(target)
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				continue
+			case err != nil:
+				return nil, nil, fmt.Errorf("read previous diagram skill %s: %w", target, err)
+			case !force && !isStockCombinedSkill(content):
+				return nil, nil, fmt.Errorf("%s contains local changes; rerun with -force to migrate it", target)
+			}
+			obsolete = append(obsolete, target)
+		}
 	}
 
 	results := make([]skillInstallResult, 0, len(states))
 	for _, state := range states {
 		if state.changed {
 			if err := os.MkdirAll(filepath.Dir(state.path), 0o755); err != nil {
-				return nil, "", fmt.Errorf("create %s diagram skill directory: %w", state.location.name, err)
+				return nil, nil, fmt.Errorf("create diagram skill directory %s: %w", state.path, err)
 			}
-			if err := os.WriteFile(state.path, diagramSkill, 0o644); err != nil {
-				return nil, "", fmt.Errorf("write %s diagram skill: %w", state.location.name, err)
+			if err := os.WriteFile(state.path, []byte(state.content), 0o644); err != nil {
+				return nil, nil, fmt.Errorf("write diagram skill %s: %w", state.path, err)
 			}
 		}
-		results = append(results, skillInstallResult{
-			agent:   state.location.name,
-			path:    state.path,
-			changed: state.changed,
-		})
+		results = append(results, skillInstallResult{agent: state.agent, path: state.path, changed: state.changed})
 	}
-	if removeLegacy {
-		if err := os.Remove(legacyPath); err != nil {
-			return nil, "", fmt.Errorf("remove duplicate legacy Cursor diagram skill: %w", err)
+	for _, path := range obsolete {
+		if err := removeCombinedSkill(path); err != nil {
+			return nil, nil, err
 		}
-		return results, legacyPath, nil
 	}
-	return results, "", nil
+	return results, obsolete, nil
 }
 
-// legacyCursorSkillMigration validates an old Cursor-only copy before writes
-// and authorizes its removal only when the shared Agent Skills target is used.
-func legacyCursorSkillMigration(
-	root string,
-	locations []agentSkillLocation,
-	force bool,
-) (string, bool, error) {
-	usesSharedTarget := false
-	for _, location := range locations {
-		if location.path == agentsDiagramSkillPath {
-			usesSharedTarget = true
-			break
-		}
+// removeCombinedSkill retires the old file and its directory when empty.
+func removeCombinedSkill(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove previous diagram skill %s: %w", path, err)
 	}
-	if !usesSharedTarget {
-		return "", false, nil
-	}
-
-	legacyPath := filepath.Join(root, filepath.FromSlash(legacyCursorDiagramSkillPath))
-	existing, err := os.ReadFile(legacyPath)
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return "", false, nil
+		return nil
 	case err != nil:
-		return "", false, fmt.Errorf("read legacy Cursor diagram skill: %w", err)
-	case bytes.Equal(existing, diagramSkill) || force:
-		return legacyPath, true, nil
+		return fmt.Errorf("inspect previous diagram skill directory %s: %w", dir, err)
+	case len(entries) > 0:
+		return nil
+	}
+	if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove empty diagram skill directory %s: %w", dir, err)
+	}
+	return nil
+}
+
+// selectedDiagramSkills returns both shipped skills when the operator omits a name.
+func selectedDiagramSkills(name string) ([]diagramSkill, error) {
+	writing := diagramSkill{writingSkillName, skills.WritingModelDiagrams()}
+	arranging := diagramSkill{arrangingSkillName, skills.ArrangingModelDiagrams()}
+	switch name {
+	case "":
+		return []diagramSkill{writing, arranging}, nil
+	case writingSkillName:
+		return []diagramSkill{writing}, nil
+	case arrangingSkillName:
+		return []diagramSkill{arranging}, nil
 	default:
-		return "", false, fmt.Errorf(
-			"%s contains local changes; rerun with -force to migrate it",
-			legacyPath,
-		)
+		return nil, fmt.Errorf("unknown diagram skill %q. Choose %s or %s", name, writingSkillName, arrangingSkillName)
+	}
+}
+
+// isStockCombinedSkill recognizes exact copies of the combined skill shipped
+// before the split. Keep these hashes so an edited file is never mistaken for
+// a distributed version.
+func isStockCombinedSkill(content []byte) bool {
+	switch fmt.Sprintf("%x", sha256.Sum256(content)) {
+	case "e73451be5a131a766adebcf76e2e8a7469b63e3361d5cf2d0a7413b33a64abd8", // 421b6d0
+		"729764148e86252048200fbe5331a14a2728379e48ed9c0e6fb301974ec6c433", // 30d31ef
+		"147248dbe3d3ba736a9987da9feb967f6ad73bfc3aabf44f29f399ef39c4811a": // 24ea0e9
+		return true
+	default:
+		return false
 	}
 }
