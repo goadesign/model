@@ -6,6 +6,9 @@ import (
 	"strconv"
 )
 
+// EvalName describes a note's options when DSL evaluation reports an error.
+func (*DynamicViewNote) EvalName() string { return "dynamic view note" }
+
 // NumberStep assigns a step its explicit order or the next highest number.
 // The DSL calls it in declaration order for both links and notes.
 func (v *DynamicView) NumberStep(explicit string) (string, error) {
