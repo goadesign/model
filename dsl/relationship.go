@@ -240,13 +240,9 @@ func Delivers(person any, description string, args ...any) {
 
 }
 
-// Description provides a short description for a relationship displayed in a
-// dynamic view.
-//
-// Description must appear in Add.
-//
-// Description takes one argument: the relationship description used in the
-// dynamic view.
+// Description gives a relationship a display label in a dynamic view.
+// It appears in Link, whose positional description or Key identifies the
+// relationship in the model.
 func Description(desc string) {
 	v, ok := eval.Current().(*expr.RelationshipView)
 	if !ok {

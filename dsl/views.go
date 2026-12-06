@@ -521,8 +521,10 @@ func FilterTag(tag string, tags ...string) {
 // description. The last argument is a function describing the properties of the
 // view.
 //
-// A dynamic view is created by specifying the relationships that should be
-// rendered via Link.
+// A dynamic view numbers the relationships declared with Link in the order
+// the author declares them. The number records the original position even
+// when another link is removed. Context and coalesced relationships use
+// their standard labels.
 //
 // Usage:
 //
@@ -898,7 +900,8 @@ func Add(element any, dsl ...func()) {
 // needed to distinguish its description as first arguments and an optional
 // function as last argument. When several relationships between the source
 // and destination have the same description, the function names the one to
-// show with Key.
+// show with Key. In a dynamic view, Description gives the link a display
+// label. The positional description or Key still identifies the relationship.
 //
 // The source and destination are identified by reference or by path. The path
 // consists of the element name if a top level element (person or software system)
@@ -975,14 +978,13 @@ func Add(element any, dsl ...func()) {
 //	            Link("Cloud/Container", "Cloud/Other Container")
 //	            Link("Cloud/Container/2", "Cloud/Other Container")
 //	        })
-//	        DynamicView(SoftwareSystem, "dynamic", func() {
+//	        DynamicView(System, "dynamic", func() {
 //	            Title("Customer flow")
 //	            Link(Person, System, "Sends emails", func() {
 //	                Vertices(10, 20, 10, 40)
 //	                Routing(RoutingOrthogonal)
 //	                Position(45)
 //	                Description("Customer sends email to support")
-//	                Order("1")
 //	            })
 //	        })
 //	    })
@@ -1002,10 +1004,20 @@ func Link(source, destination any, args ...any) {
 		Destination: dest.GetElement(),
 		Description: desc,
 	}
+	props := v.Props()
+	_, dynamic := v.(*expr.DynamicView)
+	if dynamic {
+		rel.Order = strconv.Itoa(len(props.RelationshipViews) + 1)
+	}
 	if dsl != nil {
 		eval.Execute(dsl, rel)
 	}
-	v.Props().RelationshipViews = append(v.Props().RelationshipViews, rel)
+	if dynamic && rel.Description != desc {
+		// Keep the Link argument available to the relationship lookup.
+		rel.Label = rel.Description
+		rel.Description = desc
+	}
+	props.RelationshipViews = append(props.RelationshipViews, rel)
 }
 
 // SelectRelationships keeps relationships for one directed source and

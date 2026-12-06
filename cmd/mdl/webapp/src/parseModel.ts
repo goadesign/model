@@ -89,6 +89,8 @@ interface View {
 	}[];
 	relationships: {
 		id: string;
+		order?: string;
+		description?: string;
 		vertices: { x: number; y: number }[];
 		routing: string; // takes priority over style
 	}[];
@@ -352,7 +354,14 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
 			})
 			if (ref.routing) style.routing = ref.routing
 
-			const label = rel.technology ? `${rel.description}\n[${rel.technology}]` : rel.description
+			let description = rel.description
+			if (section === 'dynamicViews') {
+				description = ref.description || description
+				if (ref.order) {
+					description = description ? `${ref.order}. ${description}` : ref.order
+				}
+			}
+			const label = rel.technology ? `${description}\n[${rel.technology}]` : description
 			graph.addEdge(rel.id, rel.sourceId, rel.destinationId, label, ref.vertices, style)
 		})
 	}
