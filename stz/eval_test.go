@@ -74,3 +74,33 @@ func TestWorkspaceHoldsOnlyStructurizrFields(t *testing.T) {
 	}
 	assert.Contains(t, string(written), `"properties":{"owner":"sales"}`)
 }
+
+// TestWorkspaceLayoutPreservesSpacing verifies that Model's native spacing
+// metadata does not change the layout values sent to Structurizr.
+func TestWorkspaceLayoutPreservesSpacing(t *testing.T) {
+	rank, node, edge := 300, 600, 200
+	layout := &expr.AutoLayout{RankSep: &rank, NodeSep: &node, EdgeSep: &edge}
+	design := &expr.Design{
+		Model: &expr.Model{},
+		Views: &expr.Views{ContextViews: []*expr.ContextView{{
+			ViewProps: &expr.ViewProps{
+				Key:        "context",
+				AutoLayout: layout,
+			},
+		}}},
+	}
+
+	workspace, err := json.Marshal(stz.WorkspaceFromDesign(design))
+	require.NoError(t, err)
+	assert.Contains(t, string(workspace), `"automaticLayout":{"rankSeparation":300,"nodeSeparation":600,"edgeSeparation":200}`)
+
+	layout.ExplicitRankSep = true
+	native, err := json.Marshal(mdl.ModelizeDesign(design))
+	require.NoError(t, err)
+	assert.Contains(t, string(native), `"layoutSpacingOverrides":{"context":{"rank":true}}`)
+
+	workspaceWithExplicitRank, err := json.Marshal(stz.WorkspaceFromDesign(design))
+	require.NoError(t, err)
+	assert.NotContains(t, string(workspaceWithExplicitRank), `"layoutSpacingOverrides"`)
+	assert.Equal(t, workspace, workspaceWithExplicitRank)
+}

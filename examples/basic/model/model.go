@@ -16,7 +16,9 @@ var _ = Design("Getting Started", "This is a model of my software system.", func
 	Views(func() {
 		SystemContextView(System, "SystemContext", "An example of a System Context diagram.", func() {
 			AddAll()
-			AutoLayout(RankLeftRight)
+			AutoLayout(RankLeftRight, func() {
+				RankSeparation(300)
+			})
 		})
 		ContainerView(System, "Container View", "The software system's containers.", func() {
 			AddAll()

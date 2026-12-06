@@ -2,7 +2,7 @@
 // the current SVG once, asks ELK for one complete answer, validates that answer,
 // and returns positions without changing them.
 
-import {resolveAutomatic} from "./automatic-layout";
+import {AutomaticLayoutOptions, resolveAutomatic} from "./automatic-layout";
 import {
 	MeasuredDiagram,
 	MeasuredEdge,
@@ -13,15 +13,12 @@ import {
 	ValidatedLayout,
 	validateResolvedLayout,
 } from "./geometry";
-import {Edge, GraphData, Group, LayoutDirection, Node} from "./graph";
+import {Edge, GraphData, Group, Node} from "./graph";
 import {calculateEdgeVertices} from "./edge-utils";
 import {resolveManual} from "./manual-layout";
 
 /** LayoutOptions are the explicit choices available to editor and CLI callers. */
-export interface LayoutOptions {
-	direction?: LayoutDirection;
-	nodeSpacing?: number;
-	layerSpacing?: number;
+export interface LayoutOptions extends Partial<AutomaticLayoutOptions> {
 	compactLayout?: boolean;
 }
 
@@ -47,11 +44,14 @@ export async function autoLayout(
 ): Promise<GraphLayout> {
 	await document.fonts.ready;
 	const measured = measureGraph(graph);
-	const spacing = options.compactLayout ? 56 : 80;
+	const spacing: LayoutOptions = options.compactLayout
+		? {nodeSpacing: 56, layerSpacing: 56}
+		: graph.layoutOptions;
 	const resolved = await resolveAutomatic(measured, {
-		direction: options.direction ?? graph.layoutDirection ?? "DOWN",
-		nodeSpacing: options.nodeSpacing ?? spacing,
-		layerSpacing: options.layerSpacing ?? spacing,
+		direction: options.direction ?? graph.layoutOptions.direction,
+		nodeSpacing: options.nodeSpacing ?? spacing.nodeSpacing,
+		layerSpacing: options.layerSpacing ?? spacing.layerSpacing,
+		edgeSpacing: options.edgeSpacing ?? spacing.edgeSpacing,
 	});
 	const validated = validateResolvedLayout(measured, resolved);
 	const measuredNodes = new Map(measured.nodes.map(node => [node.id, node]));

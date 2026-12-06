@@ -50,11 +50,7 @@ export const useAutoLayout = (graph: GraphData) => {
   const handleAutoLayout = useCallback(async (opts?: LayoutOptions) => {
     setLayouting(true);
     try {
-      const options: LayoutOptions = {
-        direction: graph.layoutDirection || 'DOWN',
-        ...(opts || {})
-      };
-      await graph.autoLayout(options);
+      await graph.autoLayout(opts);
     } finally {
       setLayouting(false);
     }

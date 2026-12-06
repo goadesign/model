@@ -25,6 +25,7 @@ export interface AutomaticLayoutOptions {
 	direction: "UP" | "DOWN" | "LEFT" | "RIGHT";
 	nodeSpacing: number;
 	layerSpacing: number;
+	edgeSpacing?: number;
 }
 
 const defaultOptions: AutomaticLayoutOptions = {
@@ -41,7 +42,12 @@ export async function resolveAutomatic(
 	diagram: MeasuredDiagram,
 	options: Partial<AutomaticLayoutOptions> = {},
 ): Promise<ResolvedLayout> {
-	const settings = {...defaultOptions, ...options};
+	const settings: AutomaticLayoutOptions = {
+		direction: options.direction ?? defaultOptions.direction,
+		nodeSpacing: options.nodeSpacing ?? defaultOptions.nodeSpacing,
+		layerSpacing: options.layerSpacing ?? defaultOptions.layerSpacing,
+		edgeSpacing: options.edgeSpacing,
+	};
 	const graph = buildLayoutTree(diagram, settings);
 	const ELK = await import("elkjs/lib/elk.bundled.js").then(module => module.default);
 	const elk = new ELK();
@@ -155,7 +161,8 @@ function rootLayoutOptions(options: AutomaticLayoutOptions): Record<string, stri
 		"elk.spacing.componentComponent": String(options.nodeSpacing),
 		"elk.layered.spacing.nodeNodeBetweenLayers": String(options.layerSpacing),
 		"elk.layered.spacing.edgeNodeBetweenLayers": "30",
-		"elk.layered.spacing.edgeEdgeBetweenLayers": "20",
+		"elk.layered.spacing.edgeEdgeBetweenLayers": String(options.edgeSpacing ?? 20),
+		...(options.edgeSpacing === undefined ? {} : {"elk.spacing.edgeEdge": String(options.edgeSpacing)}),
 		"elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
 		"elk.layered.nodePlacement.favorStraightEdges": "true",
 		"elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",

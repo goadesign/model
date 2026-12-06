@@ -18,6 +18,17 @@ type (
 		Model *Model `json:"model,omitempty"`
 		// Views contains the views if any.
 		Views *Views `json:"views,omitempty"`
+		// LayoutSpacingOverrides identifies the spacing axes each view sets
+		// explicitly. Model uses its renderer defaults for the remaining axes.
+		LayoutSpacingOverrides map[string]LayoutSpacingOverrides `json:"layoutSpacingOverrides,omitempty"`
+	}
+
+	// LayoutSpacingOverrides tells Model which separation values in a view's
+	// automaticLayout are intended for rendering.
+	LayoutSpacingOverrides struct {
+		Rank bool `json:"rank,omitempty"`
+		Node bool `json:"node,omitempty"`
+		Edge bool `json:"edge,omitempty"`
 	}
 )
 
@@ -110,12 +121,30 @@ func ModelizeDesign(d *expr.Design) *Design {
 	}
 	views.Styles = modelizeStyles(v.Styles)
 
+	// Keep the native renderer's spacing choices on the design. Structurizr
+	// workspaces reuse the views and keep their original separation fields.
+	spacing := make(map[string]LayoutSpacingOverrides)
+	for _, view := range v.All() {
+		props := view.Props()
+		if layout := props.AutoLayout; layout != nil {
+			overrides := LayoutSpacingOverrides{
+				Rank: layout.ExplicitRankSep,
+				Node: layout.ExplicitNodeSep,
+				Edge: layout.ExplicitEdgeSep,
+			}
+			if overrides != (LayoutSpacingOverrides{}) {
+				spacing[props.Key] = overrides
+			}
+		}
+	}
+
 	return &Design{
-		Name:        d.Name,
-		Description: d.Description,
-		Version:     d.Version,
-		Model:       model,
-		Views:       views,
+		Name:                   d.Name,
+		Description:            d.Description,
+		Version:                d.Version,
+		Model:                  model,
+		Views:                  views,
+		LayoutSpacingOverrides: spacing,
 	}
 }
 
