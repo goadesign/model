@@ -504,6 +504,48 @@ describe("zoom", () => {
 		expect(transform()).toBe(whole);
 	});
 
+	it("fits a diagram that needs a scale below ten percent and zooms from that fit", async () => {
+		const spread = layout("containers", {gateway: [0, 0], orders: [12000, 0], db: [24000, 0]});
+		await mount({layoutJson: spread});
+		expect(shown().zoom).toBe(readable);
+
+		click(button("Show the whole diagram"));
+		const whole = shown();
+		expect(whole.zoom).toBeGreaterThan(0);
+		expect(whole.zoom).toBeLessThan(0.1);
+		for (const id of ["gw2", "or2", "db"]) {
+			const [x] = position(id);
+			expect(whole.left + whole.zoom * x).toBeGreaterThan(0);
+			expect(whole.left + whole.zoom * x).toBeLessThan(width);
+		}
+		click(button("Zoom in"));
+		expect(shown().zoom / whole.zoom).toBeCloseTo(1.2);
+		click(button("Zoom out"));
+		expect(shown().zoom).toBeCloseTo(whole.zoom, 6);
+	});
+
+	it("can zoom back to a whole fit after crossing ten percent", async () => {
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [4800, 0], db: [9600, 0]})});
+		click(button("Show the whole diagram"));
+		const whole = shown().zoom;
+		expect(whole).toBeLessThan(0.1);
+		click(button("Zoom in"));
+		expect(shown().zoom).toBeGreaterThan(0.1);
+		click(button("Zoom out"));
+		expect(shown().zoom).toBeCloseTo(whole, 6);
+	});
+
+	it("does not zoom in when asked to zoom out after the viewer widens", async () => {
+		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [4800, 0], db: [9600, 0]})});
+		Object.defineProperty(viewer(), "clientWidth", {configurable: true, value: 390});
+		click(button("Show the whole diagram"));
+		click(button("Zoom in"));
+		const zoomed = shown().zoom;
+		Object.defineProperty(viewer(), "clientWidth", {configurable: true, value: width});
+		click(button("Zoom out"));
+		expect(shown().zoom).toBeLessThanOrEqual(zoomed);
+	});
+
 	it("zooms with the buttons by the step and within the bounds of the keys, keeping the selection", async () => {
 		const onSelect = vi.fn();
 		await mount({layoutJson: small, onSelect, contextActions: () => [{label: "Ask", onSelect: () => {}}]});

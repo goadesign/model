@@ -96,6 +96,8 @@ export interface Node extends BBox {
 // Default styles are now imported from constants
 const defaultEdgeStyle = DEFAULT_EDGE_STYLE;
 const defaultNodeStyle = DEFAULT_NODE_STYLE;
+const minimumManualZoom = 0.1;
+const maximumManualZoom = 5;
 
 // Edge and EdgeVertex interfaces are now defined in edge-utils.ts
 // Using local interfaces for compatibility with existing code
@@ -985,36 +987,23 @@ export class GraphData {
 
 	/**
 	 * fitToView zooms and pans so that the whole drawing shows in the element
-	 * that contains the svg, centered with 40 pixels of padding, at a zoom
+	 * that contains the svg, centered with up to 40 pixels of padding, at a zoom
 	 * no larger than 2 and no smaller than minZoom. A drawing that does not
 	 * fit at minZoom is shown at minZoom: centered on an axis where it fits,
 	 * and with its top or left edge at the padding on an axis where it does
 	 * not, so that it reads from its start. The editor keeps the default;
-	 * the embeddable viewer passes the smallest zoom at which a diagram is
-	 * still readable when it fits a view by itself.
+	 * the embeddable viewer sets a readable minimum for the initial view and
+	 * drops that minimum when the user requests the whole diagram.
 	 */
-	fitToView(minZoom = 0.1) {
-		const contentBounds = this.calculateContentBounds()
+	fitToView(minZoom = minimumManualZoom) {
+		const {bounds: contentBounds, width: viewportWidth, height: viewportHeight, padding, scale} = viewportFit(this)
 		
 		// Handle edge case where there's no content
 		if (contentBounds.width === 0 || contentBounds.height === 0) {
 			return
 		}
 		
-		// Get viewport dimensions
-		const viewportWidth = this.svg.parentElement?.clientWidth || 800
-		const viewportHeight = this.svg.parentElement?.clientHeight || 600
-		
-		// Add padding around content
-		const padding = 40
-		
-		// Calculate zoom to fit content with padding
-		const zoomX = (viewportWidth - padding * 2) / contentBounds.width
-		const zoomY = (viewportHeight - padding * 2) / contentBounds.height
-		const optimalZoom = Math.min(zoomX, zoomY)
-		
-		// Clamp zoom between reasonable bounds
-		const finalZoom = Math.max(Math.min(optimalZoom, 2), minZoom)
+		const finalZoom = Math.max(Math.min(scale, 2), minZoom)
 		
 		// Calculate content center in drawing coordinates
 		const contentCenterX = contentBounds.x + contentBounds.width / 2
@@ -1206,8 +1195,14 @@ function escapeCdata(code: string) {
  * editor's mouse, wheel, and keyboard handling to that graph. Calling it again
  * for the same graph redraws the same svg and replaces the earlier handlers.
  * onNodeSelect receives the selected node; the caller places the returned svg.
+ * A viewer can supply its own wheel zoom to match its zoom buttons.
  */
-export const buildGraph = (data: GraphData, onNodeSelect: (n: Node) => void, dragMode: 'pan' | 'select') => {
+export const buildGraph = (
+	data: GraphData,
+	onNodeSelect: (n: Node) => void,
+	dragMode: 'pan' | 'select',
+	wheelZoom?: (current: number, direction: number) => number,
+) => {
 	const svg = data.svg
 	svg.setAttribute('width', '100%')
 	svg.setAttribute('height', '100%')
@@ -1223,7 +1218,7 @@ export const buildGraph = (data: GraphData, onNodeSelect: (n: Node) => void, dra
 	data.updateGridDisplay()
 
 	// Call addCursorInteraction with dragMode
-	addCursorInteraction(data, dragMode)
+	addCursorInteraction(data, dragMode, wheelZoom)
 
 	return {
 		svg,
@@ -1938,7 +1933,12 @@ function addCustomCursorInteraction(data: GraphData, conn: {
  * an earlier call. The cleanup function is stored as the svg's
  * __cursorInteractionCleanup; the editor calls it when it removes the graph.
  */
-export function addCursorInteraction(data: GraphData, dragMode: 'pan' | 'select') {
+export function addCursorInteraction(
+	data: GraphData,
+	dragMode: 'pan' | 'select',
+	wheelZoom = (current: number, direction: number) =>
+		Math.max(minimumManualZoom, Math.min(maximumManualZoom, current - direction * 0.1)),
+) {
 	const svg = data.svg
 	// Clean up any existing event listeners to prevent conflicts
 	const existingCleanup = (svg as any).__cursorInteractionCleanup
@@ -2019,9 +2019,8 @@ export function addCursorInteraction(data: GraphData, dragMode: 'pan' | 'select'
 	const wheelHandler = (e: WheelEvent) => {
 		// Handle wheel zoom directly without relying on shortcuts
 		// deltaY > 0 means scrolling down (zoom out), deltaY < 0 means scrolling up (zoom in)
-		const delta = Math.sign(e.deltaY) * 0.1 // Normalize to 0.1 zoom steps
 		const currentZoom = getZoom(data)
-		const newZoom = Math.max(0.1, Math.min(5, currentZoom - delta)) // Clamp zoom between 0.1 and 5
+		const newZoom = wheelZoom(currentZoom, Math.sign(e.deltaY))
 		
 		if (newZoom !== currentZoom) {
 			// Convert absolute screen coordinates to SVG-relative coordinates
@@ -2297,23 +2296,22 @@ function updatePanningOptimized(graphData: GraphData) {
 	svg.setAttribute('height', String(h * zoom))
 }
 
-/** getZoomAuto returns the zoom that fits graphData's content in its svg's container. */
-export const getZoomAuto = (graphData: GraphData) => {
-	// Use proper content bounds calculation
-	const contentBounds = graphData.calculateContentBounds()
-	const viewportWidth = graphData.svg.parentElement?.clientWidth || 800
-	const viewportHeight = graphData.svg.parentElement?.clientHeight || 600
-	
-	// Add padding around content
-	const padding = 40
-	
-	// Calculate zoom to fit content with padding
-	const zoomX = (viewportWidth - padding * 2) / contentBounds.width
-	const zoomY = (viewportHeight - padding * 2) / contentBounds.height
-	const zoom = Math.min(zoomX, zoomY)
-	
-	// Clamp zoom between reasonable bounds
-	return Math.max(Math.min(zoom, 2), 0.1)
+/** limitViewerZoom allows a smaller whole fit without zooming in after a resize. */
+export function limitViewerZoom(graph: GraphData, target: number, current: number): number {
+	const floor = target < minimumManualZoom
+		? Math.min(minimumManualZoom, current, viewportFit(graph).scale)
+		: minimumManualZoom
+	return Math.min(maximumManualZoom, Math.max(floor, target))
+}
+
+/** viewportFit measures the diagram and the space it can occupy in the viewport. */
+function viewportFit(graph: GraphData) {
+	const bounds = graph.calculateContentBounds()
+	const width = graph.svg.parentElement?.clientWidth || 800
+	const height = graph.svg.parentElement?.clientHeight || 600
+	const padding = Math.min(40, width / 4, height / 4)
+	const scale = Math.min((width - 2 * padding) / bounds.width, (height - 2 * padding) / bounds.height)
+	return {bounds, width, height, padding, scale}
 }
 
 const setBorderStyle = (el: SVGElement, style: string) => {
