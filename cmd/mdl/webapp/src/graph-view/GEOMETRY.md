@@ -6,7 +6,8 @@ MDL uses one path from model data to SVG:
 2. Build a measured diagram with exact node, boundary-title, and edge-label
    sizes.
 3. Ask ELK to place the whole diagram, including nested boundaries and
-   relationship labels, in one run.
+   relationship labels. For reciprocal relationships across a boundary, also
+   try placing both arrows through the same side of the boundary.
 4. Check the complete result.
 5. Draw the checked positions without moving them.
 
@@ -16,7 +17,13 @@ only `ValidatedLayout`, which can be created only by the geometry checks.
 ## Automatic and manual layout
 
 `automatic-layout.ts` owns automatic positions. It passes measured sizes and
-declared ownership to ELK and copies ELK's result without repairs.
+declared ownership to ELK and copies ELK's result without repairs. When the same
+two nodes have relationships in both directions across a group boundary, Model
+uses their positions in the first layout to find which arrow follows the layout
+direction. It orients the pair that way in a second ELK run, then restores each
+arrow's authored direction by reading its route in reverse where needed. Model
+uses the second layout when the total length of all relationships decreases.
+ELK chooses all positions and label bounds in both layouts.
 
 `manual-layout.ts` owns saved positions. It checks one complete saved layout
 against the current measured diagram. It never fills missing manual values with
