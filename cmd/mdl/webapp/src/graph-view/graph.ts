@@ -1954,7 +1954,7 @@ export function addCursorInteraction(
 
 	function setDotSelected(d: Handle, selected: boolean) {
 		d.selected = selected
-		const dotEl = svg.querySelector('#' + data.idPrefix + d.id)
+		const dotEl = svg.getElementById(data.idPrefix + d.id)
 		d.selected ? dotEl.classList.add('selected') : dotEl.classList.remove('selected')
 	}
 

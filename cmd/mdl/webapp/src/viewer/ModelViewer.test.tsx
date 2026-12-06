@@ -136,6 +136,77 @@ describe("keys meant for the page", () => {
 	});
 });
 
+describe("repeated uses of a relationship", () => {
+	const first = "step:place:1:1";
+	const retry = "step:place:3:1";
+	const edges = () => [...container.querySelectorAll<SVGGElement>("g.edges > g.edge")];
+	const flow = () => {
+		const sample = model();
+		sample.views.dynamicViews.push({
+			...sample.views.containerViews[0], key: "flow",
+			relationships: [
+				{id: "r1", order: "1", description: "Starts work"},
+				{id: "r3", order: "2"},
+				{id: "r1", order: "3", description: "Tries again"},
+			],
+		});
+		return JSON.stringify(sample);
+	};
+
+	it("reports each use and accepts both specific and relationship-wide controls", async () => {
+		const onSelect = vi.fn();
+		const options = {modelJson: flow(), viewKey: "flow", onSelect};
+		await mount({
+			...options, selectedKey: retry, highlightedKeys: new Set([first]),
+			diffMarks: {[retry]: "added", place: "changed"},
+		});
+		const [start, result, end] = edges();
+		expect(start.classList.contains("mdl-highlighted")).toBe(true);
+		expect(start.classList.contains("mdl-diff-changed")).toBe(true);
+		expect(start.classList.contains("mdl-selected")).toBe(false);
+		expect(end.classList.contains("mdl-highlighted")).toBe(false);
+		expect(end.classList.contains("mdl-diff-added")).toBe(true);
+		expect(end.classList.contains("mdl-selected")).toBe(true);
+		expect(result.classList.contains("mdl-selected")).toBe(false);
+		click(start.querySelector("path.edge"));
+		click(end.querySelector("path.edge"));
+		expect(onSelect.mock.calls).toEqual([[first], [retry]]);
+
+		await mount({
+			...options, selectedKey: "place", highlightedKeys: new Set(["r1"]),
+			diffMarks: {place: "removed"},
+		});
+		for (const edge of [start, end]) {
+			expect(edge.classList.contains("mdl-highlighted")).toBe(true);
+			expect(edge.classList.contains("mdl-diff-removed")).toBe(true);
+			expect(edge.classList.contains("mdl-selected")).toBe(true);
+		}
+		expect(result.classList.contains("mdl-selected")).toBe(false);
+	});
+
+	it("keeps matching bends without reassigning a stale or ambiguous bend", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({
+			modelJson: flow(), viewKey: "flow",
+			layoutJson: JSON.stringify({flow: {
+				gateway: {x: 0, y: 0}, orders: {x: 600, y: 0}, db: {x: 600, y: 600},
+				["e-" + retry]: [{x: 300, y: 100}],
+				"e-step:place:7:1": [{x: 300, y: 210}],
+				"e-place": [{x: 300, y: 320}],
+			}}),
+		}, ref);
+		expect(position("or2")).toEqual([600, 0]);
+		let svg: string;
+		act(() => { svg = ref.current.exportSVG(); });
+		const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+		const saved = JSON.parse(doc.querySelector('script[type="application/json"]').textContent).layout;
+		expect(saved["e-" + retry]).toEqual([{x: 300, y: 100}]);
+		expect(saved["e-" + first][0]).toMatchObject({auto: true});
+		expect(saved).not.toHaveProperty("e-step:place:7:1");
+		expect(saved).not.toHaveProperty("e-place");
+	});
+});
+
 describe("the menu", () => {
 	it("opens on the selection from the keyboard and returns the keyboard when closed", async () => {
 		const chosen = vi.fn();

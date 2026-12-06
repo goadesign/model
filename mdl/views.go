@@ -824,7 +824,9 @@ func (b *BorderKind) UnmarshalJSON(data []byte) error {
 // correspond to sets.
 func sortViews(v *ViewProps) {
 	sort.Slice(v.ElementViews, func(i, j int) bool { return v.ElementViews[i].ID < v.ElementViews[j].ID })
-	sort.Slice(v.RelationshipViews, func(i, j int) bool { return v.RelationshipViews[i].ID < v.RelationshipViews[j].ID })
+	// Repeated uses of a relationship keep their declaration order, including
+	// two uses with the same order value in an imported dynamic view.
+	sort.SliceStable(v.RelationshipViews, func(i, j int) bool { return v.RelationshipViews[i].ID < v.RelationshipViews[j].ID })
 	for _, s := range v.Animations {
 		sort.Strings(s.Elements)
 		sort.Strings(s.Relationships)

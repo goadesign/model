@@ -35,8 +35,8 @@ export interface RelationshipStyles {
 	marks: ReadonlyMap<string, DiffMark>;
 	/** highlighted lists the relationships to emphasize. */
 	highlighted: ReadonlySet<string>;
-	/** selected is the selected relationship, if one is. */
-	selected?: string;
+	/** selected names the selected edges, including all uses of a selected model relationship. */
+	selected?: ReadonlySet<string>;
 }
 
 const layerClass = "mdl-overlays";
@@ -154,7 +154,7 @@ export function styleRelationships(graph: GraphData, styles: RelationshipStyles)
 	for (const edge of graph.edges) {
 		const classes = edge.ref.classList;
 		const highlighted = styles.highlighted.has(edge.id);
-		const selected = edge.id === styles.selected;
+		const selected = styles.selected?.has(edge.id) ?? false;
 		classes.toggle("mdl-proposed", styles.proposed.has(edge.id));
 		classes.toggle("mdl-highlighted", highlighted);
 		classes.toggle("mdl-selected", selected);

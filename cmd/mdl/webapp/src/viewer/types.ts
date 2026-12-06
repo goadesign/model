@@ -169,11 +169,18 @@ export interface ModelViewerProps {
 	 * hover bring items back into focus.
 	 */
 	dimUnhighlighted?: boolean;
-	/** selectedKey is the selected element or relationship, by key (or ID). */
+	/**
+	 * selectedKey selects an element or relationship by key (or ID). A
+	 * repeated relationship's model key selects all its uses, and a use's
+	 * key selects that step alone.
+	 */
 	selectedKey?: string | null;
 	/** contextActions returns the menu entries for a target; no entries means no menu. */
 	contextActions?: (target: ViewerTarget) => MenuAction[];
-	/** onSelect receives the key (or ID) of what the user selected, null when nothing is. */
+	/**
+	 * onSelect receives the selected element's or relationship's key (or
+	 * ID), a repeated relationship use's key, or null when nothing is selected.
+	 */
 	onSelect?: (key: string | null) => void;
 	/**
 	 * onSaveLayout receives the layout of the view each time the user moves
