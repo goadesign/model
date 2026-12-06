@@ -52,6 +52,7 @@ import {MenuAction, ModelViewerHandle, ModelViewerProps, ViewerTarget} from "./t
 
 /** Model is the parsed JSON model a view is drawn from. */
 type Model = Parameters<typeof parseView>[0];
+type Presentation = Parameters<typeof parseView>[3];
 
 /** nodeGap separates nodes placed without a saved position from the others. */
 const nodeGap = 80;
@@ -340,7 +341,7 @@ interface ShownView {
  */
 interface LayoutSource {
 	viewKey: string;
-	nameOnly: boolean;
+	presentation: Presentation;
 	/** incoming is the layout the page last gave for the view. */
 	incoming: SavedLayout | undefined;
 	/** layout is the layout to draw from. */
@@ -363,8 +364,9 @@ interface OpenMenu {
 export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(function ModelViewer(props, ref) {
 	const {
 		modelJson, layoutJson, viewKey, badges, diffMarks, proposed, highlightedKeys,
-		dimUnhighlighted, selectedKey, minimumTextSize, minimumMarkedStrokeWidth, nameOnly = false,
+		dimUnhighlighted, selectedKey, minimumTextSize, minimumMarkedStrokeWidth, nameOnly, presentation,
 	} = props;
+	const mode = presentation === "sequence" ? "sequence" : nameOnly ? "name-only" : undefined;
 	const icons = props.icons !== false;
 	const host = useRef<HTMLDivElement>(null);
 	const drawing = useRef<Drawing | null>(null);
@@ -386,9 +388,11 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	// last removed its drawing.
 	const shown = useRef(new Map<string, ShownView>());
 
-	const {layouts, error: invalidLayout} = useMemo(() => parseLayouts(layoutJson), [layoutJson]);
+	const {layouts, error: invalidLayout} = useMemo(
+		() => parseLayouts(mode === "sequence" ? undefined : layoutJson), [layoutJson, mode],
+	);
 	const incoming = layouts[viewKey];
-	const layoutError = invalidLayout ?? (nameOnly && incoming !== undefined
+	const layoutError = invalidLayout ?? (mode === "name-only" && incoming !== undefined
 		? `Name-only view "${viewKey}" uses automatic layout. Remove its saved layout or show the detailed view.`
 		: undefined);
 
@@ -397,9 +401,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	// user's work for nothing, so a layout from the page only causes a new
 	// drawing when it differs from what is drawn, be it by one route. A
 	// layout taken away does: the view is then laid out again.
-	const source = useRef<LayoutSource>({viewKey, nameOnly, incoming, layout: incoming, revision: 0});
-	if (source.current.viewKey !== viewKey || source.current.nameOnly !== nameOnly) {
-		source.current = {viewKey, nameOnly, incoming, layout: incoming, revision: source.current.revision + 1};
+	const source = useRef<LayoutSource>({viewKey, presentation: mode, incoming, layout: incoming, revision: 0});
+	if (source.current.viewKey !== viewKey || source.current.presentation !== mode) {
+		source.current = {viewKey, presentation: mode, incoming, layout: incoming, revision: source.current.revision + 1};
 	} else if (source.current.incoming !== incoming) {
 		source.current.incoming = incoming;
 		// The layout from the page is the one the next drawing uses: it may
@@ -412,7 +416,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	}
 	const revision = source.current.revision;
 	// Proposals given as a new object with the same content are the same.
-	const proposedKey = useMemo(() => JSON.stringify(proposed ?? null), [proposed]);
+	const proposedKey = useMemo(
+		() => JSON.stringify(mode === "sequence" ? null : proposed ?? null), [proposed, mode],
+	);
 
 	/** restyle lays the page's styling over the relationships of the drawing again. */
 	const restyle = useCallback(() => {
@@ -425,14 +431,14 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	/** reportLayout tells the page the layout of the view when it has changed. */
 	const reportLayout = useCallback(() => {
 		const current = drawing.current;
-		if (!current) {
+		if (!current || current.graph.sequence) {
 			return;
 		}
 		rebend(current);
 		// Moving a node or laying the view out draws its relationships
 		// again, without what the page laid over them.
 		restyle();
-		if (current.graph.nameOnly || source.current.nameOnly) {
+		if (current.graph.nameOnly || source.current.presentation !== undefined) {
 			return;
 		}
 		const layout = savedLayout(current);
@@ -486,9 +492,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		}
 		let cancelled = false;
 		let dispose = () => {};
-		const presentationKey = JSON.stringify([viewKey, nameOnly]);
+		const presentationKey = JSON.stringify([viewKey, mode]);
 		void draw(
-			container, modelJson, viewKey, source.current.layout, JSON.parse(proposedKey) ?? undefined, icons, nameOnly,
+			container, modelJson, viewKey, source.current.layout, JSON.parse(proposedKey) ?? undefined, icons, mode,
 		).then(
 			result => {
 				if (cancelled) {
@@ -504,7 +510,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				// from its start otherwise.
 				const before = shown.current.get(presentationKey);
 				if (before?.placement !== placement(graph)) {
-					fit(result.drawing, "readable");
+					fit(result.drawing, graph.sequence ? "whole" : "readable");
 				} else if (before.fitted?.transform === before.transform) {
 					fit(result.drawing, before.fitted.fit);
 				} else {
@@ -542,7 +548,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			setMenu(null);
 			dispose();
 		};
-	}, [modelJson, viewKey, revision, proposedKey, layoutError, icons, nameOnly]);
+	}, [modelJson, viewKey, revision, proposedKey, layoutError, icons, mode]);
 
 	useEffect(() => {
 		if (drawing.current) {
@@ -815,6 +821,10 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			if (!current) {
 				return;
 			}
+			if (current.graph.sequence) {
+				fit(current, "whole");
+				return;
+			}
 			await current.graph.autoLayout();
 			// The view may have been drawn again while the layout ran.
 			if (drawing.current !== current) {
@@ -1005,13 +1015,13 @@ async function draw(
 	saved: SavedLayout | undefined,
 	proposal: ModelViewerProps["proposed"],
 	icons: boolean,
-	nameOnly: boolean,
+	presentation: Presentation,
 ): Promise<{drawing: Drawing; dispose: () => void}> {
-	if (nameOnly) {
+	if (presentation !== undefined) {
 		await document.fonts.ready;
 	}
 	const model = readModel(modelJson, icons);
-	const graph = parseView(model, {}, viewKey, nameOnly);
+	const graph = parseView(model, {}, viewKey, presentation);
 	if (!graph) {
 		throw new Error(`The model has no view with key "${viewKey}".`);
 	}
@@ -1090,12 +1100,12 @@ async function draw(
 	container.querySelector("svg")?.remove();
 	container.prepend(view.svg);
 	markProposed(graph, proposedIDs);
-	if (placedIDs.length === 0 && graph.nodes().length > 0) {
+	if (!graph.sequence && placedIDs.length === 0 && graph.nodes().length > 0) {
 		await graph.autoLayout();
 	}
 
 	const drawing: Drawing = {viewKey, graph, identities, ids, relationshipUses, tokens, proposedIDs, bent, saved: ""};
-	if (!nameOnly) {
+	if (!graph.nameOnly) {
 		drawing.saved = JSON.stringify(savedLayout(drawing));
 	}
 	return {
@@ -1137,7 +1147,7 @@ function readModel(modelJson: string, icons: boolean): Model {
 function exportDiagram(
 	modelJson: string, viewKey: string, layout: SavedLayout, icons: boolean, nameOnly: boolean,
 ): string {
-	const graph = parseView(readModel(modelJson, icons), {[viewKey]: layout}, viewKey, nameOnly);
+	const graph = parseView(readModel(modelJson, icons), {[viewKey]: layout}, viewKey, nameOnly ? "name-only" : undefined);
 	// A diagram must be in the page for its text to be measured.
 	const stage = document.createElement("div");
 	stage.style.cssText = "position:absolute;left:-100000px;top:0;width:10px;height:10px;overflow:hidden;visibility:hidden";

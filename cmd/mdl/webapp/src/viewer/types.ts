@@ -151,6 +151,12 @@ export interface ModelViewerProps {
 	 * current drawing. Exported SVG shows the name-only view.
 	 */
 	nameOnly?: boolean;
+	/**
+	 * presentation draws the ordered steps of a dynamic view as a sequence.
+	 * Participant headers are compact regardless of nameOnly. The sequence
+	 * uses the authored order and has no saved layout.
+	 */
+	presentation?: "sequence";
 	/** badges holds the badge of each element, by key (or ID). */
 	badges?: Record<string, Badge>;
 	/** diffMarks marks elements and relationships as added, changed or removed, by key (or ID). */

@@ -39,6 +39,7 @@ type (
 		all       bool
 		direction string
 		compact   bool
+		sequence  bool
 		timeout   time.Duration
 		force     bool
 	}
@@ -131,6 +132,7 @@ func parseArgs() config {
 		"override the view auto-layout direction: DOWN|UP|LEFT|RIGHT",
 	)
 	flag.BoolVar(&cfg.compact, "compact", false, "enable compact auto-layout")
+	flag.BoolVar(&cfg.sequence, "sequence", false, "draw dynamic views as sequences in a sequence subdirectory")
 	flag.DurationVar(&cfg.timeout, "timeout", cfg.timeout, "timeout per view (e.g. 15s)")
 	flag.BoolVar(&cfg.force, "force", false, "replace a locally modified installed skill")
 
@@ -261,6 +263,9 @@ func runSVG(pkg string, cfg config) error {
 	if err != nil {
 		return err
 	}
+	if cfg.sequence {
+		absDir = filepath.Join(absDir, "sequence")
+	}
 	if err := os.MkdirAll(absDir, 0700); err != nil {
 		return err
 	}
@@ -270,7 +275,10 @@ func runSVG(pkg string, cfg config) error {
 		return err
 	}
 
-	viewKeys := collectViewKeys(design)
+	viewKeys := collectViewKeys(design, cfg.sequence)
+	if cfg.sequence && len(viewKeys) == 0 {
+		return fmt.Errorf("the design has no dynamic views to draw as sequences")
+	}
 	selected := make([]string, 0)
 	if cfg.all || len(cfg.views) == 0 && !cfg.all {
 		// default to all if nothing specified
@@ -355,7 +363,8 @@ func listenAddress(port int) string {
 	return fmt.Sprintf("127.0.0.1:%d", port)
 }
 
-func collectViewKeys(d *mdl.Design) []string {
+// collectViewKeys lists the views available for the requested presentation.
+func collectViewKeys(d *mdl.Design, sequence bool) []string {
 	var keys []string
 	if d.Views == nil {
 		return keys
@@ -366,6 +375,12 @@ func collectViewKeys(d *mdl.Design) []string {
 				keys = append(keys, vp.Key)
 			}
 		}
+	}
+	if sequence {
+		for _, v := range d.Views.DynamicViews {
+			add([]*mdl.ViewProps{v.ViewProps})
+		}
+		return keys
 	}
 	for _, v := range d.Views.LandscapeViews {
 		add([]*mdl.ViewProps{v.ViewProps})
@@ -444,7 +459,7 @@ func renderViewHeadless(
 	defer unregister()
 
 	deadline := time.Now().Add(cfg.timeout)
-	renderURL := headlessRenderURL(baseURL, modelDigest, viewID, direction, cfg.compact)
+	renderURL := headlessRenderURL(baseURL, modelDigest, viewID, direction, cfg.compact, cfg.sequence)
 	if err := exec(renderURL, time.Until(deadline)); err != nil {
 		return fmt.Errorf("open headless page: %w", err)
 	}
@@ -479,7 +494,7 @@ func headlessRenderURL(
 	modelDigest string,
 	viewID string,
 	direction string,
-	compact bool,
+	compact, sequence bool,
 ) string {
 	query := url.Values{
 		"digest": {modelDigest},
@@ -490,6 +505,9 @@ func headlessRenderURL(
 	}
 	if compact {
 		query.Set("compact", "true")
+	}
+	if sequence {
+		query.Set("sequence", "true")
 	}
 	return baseURL + "/headless.html?" + query.Encode()
 }

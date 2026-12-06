@@ -1,5 +1,6 @@
 import {GraphData, LayoutDirection, NodeLink} from "./graph-view/graph";
 import {EdgeStyle, NodeStyle} from "./graph-view/constants";
+import {orderedSequence, sequenceEndpoints, SequenceStep} from "./graph-view/sequence";
 import {EdgeIdentity, Identity, loadSavedLayout, relationshipUse, SavedLayout} from "./viewer/identity";
 
 
@@ -91,6 +92,7 @@ interface View {
 		id: string;
 		order?: string;
 		description?: string;
+		response?: boolean;
 		vertices: { x: number; y: number }[];
 		routing: string; // takes priority over style
 	}[];
@@ -148,7 +150,10 @@ function tagColor(tag: string, property: "bg" | "stroke" | "color", fallback: st
 	return `var(--mdl-${slug}-${property}, ${fallback})`;
 }
 
-export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameOnly = false) => {
+export const parseView = (
+	model: Model, layouts: Layouts, viewKey: string, presentation?: "name-only" | "sequence",
+	spatialExportDirectory = "",
+) => {
 
 	const elements = new Map<string, Element>();
 	const relations = new Map<string, Relation>();
@@ -221,7 +226,27 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 
 	if (!view) return null
 
-	const graph = new GraphData(view.key, view.title || view.key, nameOnly)
+	const sequence = presentation === "sequence";
+	if (sequence && section !== "dynamicViews") {
+		throw new Error(`Sequence presentation requires a dynamic view. "${viewKey}" is not dynamic.`);
+	}
+	const graph = new GraphData(view.key, view.title || view.key, presentation !== undefined)
+	const steps: SequenceStep[] | undefined = sequence ? [] : undefined;
+	const participants = new Set<string>();
+	if (sequence) {
+		for (const ref of view.relationships ?? []) {
+			if (!ref.order) continue;
+			const relationship = relations.get(ref.id);
+			if (!relationship || !elements.has(relationship.sourceId) || !elements.has(relationship.destinationId)) {
+				throw new Error(`Sequence step ${ref.order} of "${viewKey}" is missing a relationship or participant.`);
+			}
+			participants.add(relationship.sourceId);
+			participants.add(relationship.destinationId);
+		}
+		if (participants.size === 0) {
+			throw new Error(`Dynamic view "${viewKey}" has no ordered relationship uses.`);
+		}
+	}
 	const automaticLayout = view.automaticLayout
 	if (automaticLayout) {
 		const {rankDirection, rankSeparation, nodeSeparation, edgeSeparation} = automaticLayout
@@ -236,7 +261,8 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 	const metadata: Metadata = {name: graph.name, description: view.description, version: model.version, elements: []}
 	graph.metadata = metadata
 
-	if (!view.elements) return graph
+	const displayedElements = sequence ? [...participants].map(id => ({id})) : view.elements;
+	if (!displayedElements) return graph
 
 	//grouping rules - elements that are groups will not be nodes
 	const groupingIDs: { [key: string]: boolean } = {}
@@ -260,7 +286,7 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 				groupingIDs[parent.id] = true;
 			}
 		});
-	} else if (view.softwareSystemId) {
+	} else if (view.softwareSystemId && !sequence) {
 		//don't show grouping if the element is listed in the view
 		if (!view.elements.find(ref => ref.id == view.softwareSystemId))
 			groupingIDs[view.softwareSystemId] = true
@@ -276,7 +302,7 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 	const styles = model.views.styles
 
 	//nodes
-	view.elements.forEach((ref) => {
+	displayedElements.forEach((ref) => {
 		// except grouping elements
 		if (groupingIDs[ref.id]) return
 
@@ -300,7 +326,7 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 			sub,
 			(el && el.description) ? el.description : '',
 			style,
-			nodeLink(el, elementViewKey)
+			nodeLink(el, elementViewKey, spatialExportDirectory)
 		)
 		el && metadata.elements.push({
 			id: el.id,
@@ -324,6 +350,7 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 			}
 		}
 		view.relationships.forEach(ref => {
+			if (sequence && !ref.order) return;
 			const rel = relations.get(ref.id)
 			if (!rel) return;
 
@@ -372,7 +399,19 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 				identity = relationshipUse(relationship, order, index);
 			}
 			edges.push(identity);
-			graph.addEdge(identity.id, rel.sourceId, rel.destinationId, label, ref.vertices, style)
+			const edge = graph.addEdge(
+				identity.id, rel.sourceId, rel.destinationId, label, sequence ? undefined : ref.vertices, style,
+			);
+			if (steps) {
+				steps.push({
+					edge,
+					order: ref.order,
+					label: [ref.order, ref.description || rel.description, rel.technology && `[${rel.technology}]`]
+						.filter(Boolean).join(" "),
+					asynchronous: rel.interactionStyle === "Asynchronous",
+					response: ref.response === true,
+				});
+			}
 		})
 	}
 
@@ -430,6 +469,12 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string, nameO
 		nodes: graph.nodes().map(node => identityOf(node.id, elements.get(node.id))),
 		edges,
 	}
+	if (steps) {
+		graph.sequence = orderedSequence(steps);
+		graph.edges = graph.sequence.map(step => step.edge);
+		graph.nodesMap = new Map(graph.sequence.flatMap(sequenceEndpoints).map(node => [node.id, node]));
+		return graph;
+	}
 	const saved = layouts[graph.id]
 	if (saved) {
 		const loaded = loadSavedLayout(saved, graph.identities)
@@ -445,12 +490,14 @@ function identityOf(id: string, source: Element | Relation | undefined): Identit
 	return {id, key: source?.key, legacyIds: source?.legacyIds}
 }
 
-function nodeLink(element: Element | undefined, elementViewKey: string | undefined): NodeLink | undefined {
+function nodeLink(
+	element: Element | undefined, elementViewKey: string | undefined, spatialExportDirectory: string,
+): NodeLink | undefined {
 	if (elementViewKey) {
 		const encodedViewKey = encodeURIComponent(elementViewKey)
 		return {
 			href: `?id=${encodedViewKey}`,
-			exportHref: `${encodedViewKey}.svg`,
+			exportHref: `${spatialExportDirectory}${encodedViewKey}.svg`,
 		}
 	}
 	if (element?.url) {

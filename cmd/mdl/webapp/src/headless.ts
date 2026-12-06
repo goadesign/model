@@ -15,6 +15,7 @@ interface RenderRequest {
 	viewId: string;
 	modelDigest: string;
 	options: LayoutOptions;
+	sequence: boolean;
 }
 
 type RenderResult =
@@ -47,13 +48,18 @@ async function run(): Promise<void> {
 		}
 		const model = await response.json();
 		await loadDiagramFonts();
-		const graph = parseView(model, {}, request.viewId);
+		// Sequence exports sit below the directory containing the spatial SVGs.
+		const graph = request.sequence
+			? parseView(model, {}, request.viewId, "sequence", "../")
+			: parseView(model, {}, request.viewId);
 		if (!graph) {
 			throw new Error(`model does not contain view ${request.viewId}`);
 		}
 		const svg = buildGraphView(graph);
 		document.body.append(svg);
-		await graph.autoLayout(request.options);
+		if (!graph.sequence) {
+			await graph.autoLayout(request.options);
+		}
 		await sendResult({
 			status: "complete",
 			viewId: request.viewId,
@@ -82,6 +88,7 @@ function readRequest(): RenderRequest {
 	return {
 		viewId,
 		modelDigest,
+		sequence: params.get("sequence") === "true",
 		options: {
 			direction,
 			compactLayout: params.get("compact") === "true",

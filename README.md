@@ -180,6 +180,24 @@ mdl gen goa.design/model/examples/basic/model -out design.json
 The generated file `design.json` contains a JSON representation of the
 [Design](https://pkg.go.dev/goa.design/model@v1.16.11/mdl#Design) struct.
 
+#### Exporting a sequence diagram
+
+To see who sends and receives each step in a dynamic view, export that view
+as a sequence diagram.
+
+```bash
+mdl svg goa.design/model/examples/big_bank_plc/model -view SignIn -sequence -dir gen
+```
+
+Open `gen/sequence/SignIn.svg` to follow the numbered messages from top to
+bottom. A spatial export of the same view writes `gen/SignIn.svg`.
+Steps with the same order appear together in an “At the same time” band.
+The export uses the step order to place the participants and messages, so it
+does not need a saved arrangement. Omit `-view` to export every dynamic view in
+the design. The `-direction` and `-compact` flags apply to spatial exports.
+To display the same sequence on a web page, see the
+[embedded viewer](cmd/mdl/webapp/README.md#embeddable-viewer).
+
 #### Installing the diagram-editing skill
 
 `mdl` includes a Cursor Agent Skill that teaches coding agents how to edit,
