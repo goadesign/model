@@ -1,4 +1,4 @@
-import {defs} from "./defs";
+import {arrowMarkerID, defs} from "./defs";
 import {create, setPosition} from "./svg-create";
 import {shapeLabelOffsetY, shapes} from "./shapes";
 import {
@@ -1231,7 +1231,7 @@ export const buildGraphView = (data: GraphData) => {
 const _buildGraph = (data: GraphData) => {
 	// Every graph owns the reusable SVG definitions referenced by its drawn
 	// elements, including relationship arrowheads, icons, and filters.
-	data.svg.innerHTML = defs(data.idPrefix)
+	data.svg.innerHTML = defs(data.idPrefix, data.edges.map(edge => edge.style.thickness))
 
 	//toplevel groups
 	const zoomG = create.element('g', {}, 'zoom') as SVGGElement
@@ -1288,8 +1288,9 @@ function buildEdge(edge: Edge, data: GraphData) {
 	}
 
 	const path = createEdgePath(vertices)
+	const marker = arrowMarkerID(data.idPrefix, edge.style.thickness)
 
-	const p = create.path(path, {'marker-end': `url(#${data.idPrefix}arrow)`}, 'edge')
+	const p = create.path(path, {'marker-end': `url(#${marker})`}, 'edge')
 	p.setAttribute('fill', 'none')
 	p.setAttribute('stroke', edge.style.color)
 	p.setAttribute('stroke-width', String(edge.style.thickness))

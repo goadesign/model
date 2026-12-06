@@ -1,5 +1,6 @@
 import type {Edge, Node} from "./graph";
 import {SVG_STYLES} from "./constants";
+import {arrowMarkerID} from "./defs";
 import {create} from "./svg-create";
 import {svgTextWrap} from "./svg-text";
 
@@ -125,9 +126,10 @@ function drawArrow(step: SequenceLink, prefix: string, arrows: SVGGElement, top:
 	const label = drawLabel(step.label, Math.min(labelWidth, span - sidePadding), font, color, x, top);
 	const y = top + label.height + 6;
 	const route = loop ? `M${from},${y} H${end} v12 H${from}` : `M${from},${y} H${to}`;
+	const thickness = step.edge.style.thickness;
 	const path = create.path(route, {
-		fill: "none", stroke: color, "stroke-width": step.edge.style.thickness ?? 2,
-		"marker-end": `url(#${prefix}arrow)`,
+		fill: "none", stroke: color, "stroke-width": thickness,
+		"marker-end": `url(#${arrowMarkerID(prefix, thickness)})`,
 		...(step.asynchronous || step.response ? {"stroke-dasharray": "8"} : {}),
 		...(step.response ? {opacity: 0.65} : {}),
 	}, "edge");
