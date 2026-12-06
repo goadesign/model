@@ -258,6 +258,76 @@ describe("layouts from the page", () => {
 });
 
 describe("proposals", () => {
+	it("draws a proposed element with the same authored style as its kind", async () => {
+		const design = model();
+		const styled = {
+			...design,
+			views: {
+				...design.views,
+				styles: {
+					...design.views.styles,
+					elements: [
+						{tag: "Element", stroke: "#236158"},
+						{tag: "Container", shape: "Circle", background: "#d4f4ec", icon: "https://example.com/icon.png"},
+					],
+				},
+			},
+		};
+		await mount({
+			modelJson: JSON.stringify(styled),
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			icons: false,
+			proposed: {elements: [{key: "notifier", name: "Notifier", kind: "Container"}], relationships: []},
+		});
+
+		const real = node("or2").querySelector(".nodeBorder");
+		const proposal = node("proposed:notifier");
+		const border = proposal.querySelector(".nodeBorder");
+		expect(real.tagName).toBe("ellipse");
+		expect(border.tagName).toBe(real.tagName);
+		expect(border.getAttribute("stroke")).toBe("#236158");
+		expect(border.getAttribute("fill")).toBe("#d4f4ec");
+		expect(proposal.classList.contains("mdl-proposed")).toBe(true);
+		expect(proposal.querySelector("image")).toBeNull();
+	});
+
+	it.each([
+		{kind: "Container", tags: ["Database"], subtitle: "Container"},
+		{kind: "Database", tags: ["Container", "Database"], subtitle: "Database"},
+		{kind: undefined, tags: ["Container", "Database"], subtitle: "Database"},
+	])("applies an ordered role style with kind $kind and tags $tags", async ({kind, tags, subtitle}) => {
+		const design = model();
+		design.model.softwareSystems[0].containers.find(element => element.id === "db").tags = "Element,Container,Database";
+		const styled = {
+			...design,
+			views: {
+				...design.views,
+				styles: {
+					...design.views.styles,
+					elements: [
+						{tag: "Container", shape: "RoundedBox", background: "#438dd5", color: "#ffffff"},
+						{tag: "Database", shape: "Cylinder"},
+					],
+				},
+			},
+		};
+		await mount({
+			modelJson: JSON.stringify(styled),
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			proposed: {
+				elements: [{key: "audit", name: "Audit Database", kind, tags, technology: "PostgreSQL"}],
+				relationships: [],
+			},
+		});
+
+		const real = node("db").querySelector(".nodeBorder");
+		const added = node("proposed:audit").querySelector(".nodeBorder");
+		expect(real.tagName).toBe("path");
+		expect(added.tagName).toBe(real.tagName);
+		expect(added.getAttribute("fill")).toBe("#438dd5");
+		expect(node("proposed:audit").textContent).toContain(`[${subtitle}: PostgreSQL]`);
+	});
+
 	it("shows only the latest proposals when they change quickly", async () => {
 		const base = {layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})};
 		const proposal = (key: string) => ({

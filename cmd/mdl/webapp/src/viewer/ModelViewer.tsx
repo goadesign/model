@@ -19,7 +19,7 @@ import React, {
 
 import graphStyles from "../graph-view/graph.css?inline";
 import {buildGraph, buildGraphView, getZoom, GraphData, setZoomCentered} from "../graph-view/graph";
-import {parseView} from "../parseModel";
+import {elementStyle, parseView} from "../parseModel";
 import {
 	Box,
 	Identities,
@@ -932,7 +932,8 @@ async function draw(
 	proposal: ModelViewerProps["proposed"],
 	icons: boolean,
 ): Promise<{drawing: Drawing; dispose: () => void}> {
-	const graph = parseView(readModel(modelJson, icons), {}, viewKey);
+	const model = readModel(modelJson, icons);
+	const graph = parseView(model, {}, viewKey);
 	if (!graph) {
 		throw new Error(`The model has no view with key "${viewKey}".`);
 	}
@@ -955,7 +956,7 @@ async function draw(
 		}
 		tokens.set(identity.id, tokenOf(identity));
 	}
-	const proposedIDs = addProposed(graph, proposal, ids, tokens);
+	const proposedIDs = addProposed(graph, model, proposal, ids, tokens);
 	const bent = new Set<string>();
 
 	const loaded = loadSavedLayout(saved, identities);
@@ -1062,6 +1063,7 @@ function exportDiagram(modelJson: string, viewKey: string, layout: SavedLayout, 
  */
 function addProposed(
 	graph: GraphData,
+	model: Model,
 	overlay: ModelViewerProps["proposed"],
 	ids: Map<string, string>,
 	tokens: Map<string, string>,
@@ -1078,8 +1080,12 @@ function addProposed(
 			continue; // already in the model
 		}
 		const id = prefix + element.key;
-		const kind = [element.kind, element.technology].filter(Boolean).join(": ");
-		graph.addNode(id, element.name, kind, element.description ?? "", {});
+		const roleTags = element.tags ?? [];
+		const kind = element.kind ?? roleTags[roleTags.length - 1];
+		const subtitle = [kind, element.technology].filter(Boolean).join(": ");
+		const tags = ["Element", ...(element.kind ? [element.kind] : []), ...roleTags];
+		const style = elementStyle(model, tags);
+		graph.addNode(id, element.name, subtitle, element.description ?? "", style);
 		const boundary = element.parentKey === undefined ? undefined : graph.groupsMap.get(ids.get(element.parentKey));
 		boundary?.nodes.push(graph.nodesMap.get(id));
 		ids.set(element.key, id);

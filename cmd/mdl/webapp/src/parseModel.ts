@@ -125,6 +125,15 @@ export type ViewsList = {
 	section: string;
 }[]
 
+/** elementStyle applies a design's element styles in tag order. */
+export function elementStyle(model: Model, tags: readonly string[]): NodeStyle {
+	const style: NodeStyle = {};
+	for (const tag of tags) {
+		Object.assign(style, model.views.styles?.elements?.find(element => element.tag === tag));
+	}
+	return style;
+}
+
 export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
 
 	const elements = new Map<string, Element>();
@@ -291,10 +300,7 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
 			if (el.technology)
 				sub += ': ' + el.technology // or [<technology>: <last tag>]
 
-			tags.forEach(tag => {
-				const s = styles && styles.elements && styles.elements.find(s => s.tag == tag)
-				s && (style = {...style, ...s})
-			})
+			style = elementStyle(model, tags)
 		}
 
 		graph.addNode(
@@ -366,11 +372,7 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
 		let style = {}
 		if (section == 'deploymentViews') {
 			const el = elements.get(parent.id)
-			const tags = el.tags.split(',')
-			tags.forEach(tag => {
-				const s = styles && styles.elements && styles.elements.find(s => s.tag == tag)
-				s && (style = {...style, ...s})
-			})
+			style = elementStyle(model, el.tags.split(','))
 		}
 		
 		// Filter group members more carefully to respect boundaries
