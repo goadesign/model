@@ -19,6 +19,7 @@ import React, {
 
 import graphStyles from "../graph-view/graph.css?inline";
 import {buildGraph, buildGraphView, getZoom, GraphData, limitViewerZoom, setZoomCentered} from "../graph-view/graph";
+import {watchTextVisibility} from "../graph-view/text-visibility";
 import {elementStyle, parseView} from "../parseModel";
 import {
 	Box,
@@ -262,6 +263,8 @@ interface Drawing {
 	 * viewer changes size.
 	 */
 	fitted?: {fit: Fit; transform: string | undefined};
+	/** stopTextVisibility removes the live viewer's optional text presentation. */
+	stopTextVisibility?: () => void;
 }
 
 /**
@@ -308,7 +311,10 @@ interface OpenMenu {
  * and events and ModelViewerHandle for what its ref offers.
  */
 export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(function ModelViewer(props, ref) {
-	const {modelJson, layoutJson, viewKey, badges, diffMarks, proposed, highlightedKeys, dimUnhighlighted, selectedKey} = props;
+	const {
+		modelJson, layoutJson, viewKey, badges, diffMarks, proposed, highlightedKeys,
+		dimUnhighlighted, selectedKey, minimumTextSize,
+	} = props;
 	const icons = props.icons !== false;
 	const host = useRef<HTMLDivElement>(null);
 	const drawing = useRef<Drawing | null>(null);
@@ -446,12 +452,14 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					graph.svg.querySelector("g.zoom")?.setAttribute("transform", before.transform);
 					graph.resize();
 				}
+				setMinimumTextSize(result.drawing, latest.current.minimumTextSize);
 				drawing.current = result.drawing;
 				dispose = () => {
 					const transform = transformOf(graph);
 					if (transform) {
 						shown.current.set(viewKey, {placement: placement(graph), transform, fitted: result.drawing.fitted});
 					}
+					result.drawing.stopTextVisibility?.();
 					result.dispose();
 				};
 				setError(null);
@@ -474,6 +482,12 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			dispose();
 		};
 	}, [modelJson, viewKey, revision, proposedKey, layoutError, icons]);
+
+	useEffect(() => {
+		if (drawing.current) {
+			setMinimumTextSize(drawing.current, minimumTextSize);
+		}
+	}, [minimumTextSize]);
 
 	// Overlays are redrawn on the current drawing when it or their data change.
 	useEffect(() => {
@@ -1170,6 +1184,12 @@ function transformOf(graph: GraphData): string | undefined {
 function fit(drawing: Drawing, how: Fit): void {
 	drawing.graph.fitToView(how === "readable" ? READABLE_ZOOM : 0);
 	drawing.fitted = {fit: how, transform: transformOf(drawing.graph)};
+}
+
+/** setMinimumTextSize changes the text presentation of the current drawing in place. */
+function setMinimumTextSize(drawing: Drawing, minimum: number | undefined): void {
+	drawing.stopTextVisibility?.();
+	drawing.stopTextVisibility = minimum === undefined ? undefined : watchTextVisibility(drawing.graph, minimum);
 }
 
 /**

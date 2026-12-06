@@ -504,6 +504,115 @@ describe("zoom", () => {
 		expect(transform()).toBe(whole);
 	});
 
+	it("hides unreadable labels on request and keeps selection, layout and export", async () => {
+		const property = "getScreenCTM";
+		Object.defineProperty(SVGElement.prototype, property, {
+			configurable: true,
+			value: () => ({c: 0, d: shown().zoom}),
+		});
+		// The simulated page does not apply font-size presentation attributes.
+		const computedStyle = getComputedStyle;
+		const style = vi.spyOn(globalThis, "getComputedStyle").mockImplementation((element) => {
+			const computed = computedStyle(element);
+			const font = element.getAttribute("font-size");
+			if (font) {
+				Object.defineProperty(computed, "fontSize", {value: font});
+			}
+			return computed;
+		});
+		const resized: Array<() => void> = [];
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(callback: () => void) { resized.push(callback); }
+			observe() {}
+			disconnect() {}
+		});
+		const saved = layout("containers", {gateway: [0, 0], orders: [1800, 0], db: [3600, 0]});
+		const ref = createRef<ModelViewerHandle>();
+		const onSelect = vi.fn();
+		const sample = model();
+		Object.assign(sample.model.softwareSystems[0].containers[0], {description: "Accepts orders"});
+		const options: Partial<ModelViewerProps> = {
+			modelJson: JSON.stringify(sample),
+			layoutJson: saved,
+			onSelect,
+			badges: {orders: {label: "Checked", tone: "success"}},
+			diffMarks: {gateway: "changed"},
+		};
+		const managedLabels = [
+			'g.node text[data-field="name"]',
+			'g.node text[data-field="description"]',
+			"g.node text:not([data-field])",
+			"g.groups > g.group > text",
+			"g.edges > g.edge > text",
+			"g.edges > g.edge > rect",
+			".mdl-badge",
+			".mdl-diff-mark",
+		];
+		const visibility = () => managedLabels.map(selector =>
+			getComputedStyle(container.querySelector(selector)).visibility,
+		);
+		const exported = () => {
+			let svg: string;
+			act(() => { svg = ref.current.exportSVG(); });
+			return svg;
+		};
+		const resize = async (width: number) => {
+			Object.defineProperty(viewer(), "clientWidth", {configurable: true, value: width});
+			await act(async () => resized.forEach(callback => callback()));
+		};
+		try {
+			await mount(options, ref);
+			act(() => ref.current.fit());
+			const whole = shown();
+			const positions = [position("gw2"), position("or2"), position("db")];
+			const visible = managedLabels.map(() => "visible");
+			const hidden = managedLabels.map(() => "hidden");
+			expect(visibility()).toEqual(visible);
+			const defaultExport = exported();
+
+			await mount({...options, minimumTextSize: 6}, ref);
+			expect(shown()).toEqual(whole);
+			expect(visibility()).toEqual(hidden);
+			expect(node("gw2").querySelector(":scope > title")?.textContent).toBe("Gateway");
+			expect(node("gw2").getAttribute("aria-label")).toBe("Gateway");
+			expect(node("gw2").getAttribute("role")).toBe("img");
+			expect(node("gw2").classList.contains("mdl-diff-changed")).toBe(true);
+			key(viewer(), "ArrowRight");
+			expect(onSelect).toHaveBeenCalledWith(expect.any(String));
+			expect([position("gw2"), position("or2"), position("db")]).toEqual(positions);
+			expect(exported()).toBe(defaultExport);
+
+			await act(async () => {
+				for (let index = 0; index < 4; index++) {
+					key(viewer(), "+");
+				}
+			});
+			expect(visibility()).toEqual(visible);
+			await act(async () => ref.current.fit());
+			expect(shown()).toEqual(whole);
+			expect(visibility()).toEqual(hidden);
+			await resize(2600);
+			expect(visibility()).toEqual(visible);
+			await resize(width);
+			expect(visibility()).toEqual(hidden);
+
+			const edge = container.querySelector("g.edges > g.edge");
+			const label = edge.querySelector("text");
+			const redrawn = label.cloneNode(true) as SVGTextElement;
+			redrawn.removeAttribute("data-mdl-text-size");
+			await act(async () => label.replaceWith(redrawn));
+			expect(getComputedStyle(redrawn).visibility).toBe("hidden");
+
+			await mount(options, ref);
+			expect(shown()).toEqual(whole);
+			expect(visibility()).toEqual(visible);
+			expect(node("gw2").hasAttribute("aria-label")).toBe(false);
+		} finally {
+			style.mockRestore();
+			Reflect.deleteProperty(SVGElement.prototype, property);
+		}
+	});
+
 	it("fits a diagram that needs a scale below ten percent and zooms from that fit", async () => {
 		const spread = layout("containers", {gateway: [0, 0], orders: [12000, 0], db: [24000, 0]});
 		await mount({layoutJson: spread});

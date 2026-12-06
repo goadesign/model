@@ -246,6 +246,12 @@ keyboard is on it, and leaves every key it has no use for to the page.
   zoom out and show the whole diagram however small. They are drawn when
   the view has something to show, and are part of neither the exported SVG
   nor the layout.
+- **Small text.** Set `minimumTextSize={6}` to hide labels and text-only
+  badges rendered below 6 CSS pixels. Choose the size that suits the page, or
+  omit the option to show labels at every zoom.
+  Zooming in restores the labels where they were. Element names remain
+  available to screen readers and appear when the pointer rests on a shape.
+  SVG exports include every label at the diagram's original size.
 - **Keyboard.** The arrow keys move the selection from one element or
   relationship to the next, Escape clears it, and `+`, `-` and `0` zoom in,
   zoom out and show the whole diagram, like the buttons, which Tab reaches.
