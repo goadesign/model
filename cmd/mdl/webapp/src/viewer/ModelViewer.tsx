@@ -1080,11 +1080,12 @@ function addProposed(
 			continue; // already in the model
 		}
 		const id = prefix + element.key;
-		const titleKind = element.kind ?? element.tags?.at(-1);
-		const kind = [titleKind, element.technology].filter(Boolean).join(": ");
-		const tags = ["Element", ...(element.kind ? [element.kind] : []), ...(element.tags ?? [])];
+		const roleTags = element.tags ?? [];
+		const kind = element.kind ?? roleTags[roleTags.length - 1];
+		const subtitle = [kind, element.technology].filter(Boolean).join(": ");
+		const tags = ["Element", ...(element.kind ? [element.kind] : []), ...roleTags];
 		const style = elementStyle(model, tags);
-		graph.addNode(id, element.name, kind, element.description ?? "", style);
+		graph.addNode(id, element.name, subtitle, element.description ?? "", style);
 		const boundary = element.parentKey === undefined ? undefined : graph.groupsMap.get(ids.get(element.parentKey));
 		boundary?.nodes.push(graph.nodesMap.get(id));
 		ids.set(element.key, id);
