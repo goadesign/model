@@ -137,6 +137,13 @@ export interface ModelViewerProps {
 	 * positions, and exported SVG includes its labels at every zoom.
 	 */
 	minimumTextSize?: number;
+	/**
+	 * nameOnly fits each node to its title and draws relationships without
+	 * labels. This view always starts with automatic layout. A saved layout
+	 * for this view is an error, and local arrangement changes stay in the
+	 * current drawing. Exported SVG shows the name-only view.
+	 */
+	nameOnly?: boolean;
 	/** badges holds the badge of each element, by key (or ID). */
 	badges?: Record<string, Badge>;
 	/** diffMarks marks elements and relationships as added, changed or removed, by key (or ID). */

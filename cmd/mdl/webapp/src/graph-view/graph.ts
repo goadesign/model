@@ -147,6 +147,8 @@ export class GraphData {
 	edgeVertices: Map<string, EdgeVertex>
 	groupsMap: Map<string, Group>;
 	metadata: any;
+	/** nameOnly lays out the view around titles and draws unlabeled relationship paths. */
+	readonly nameOnly: boolean;
 	/** layoutOptions holds the view's settings for automatic arrangements. */
 	layoutOptions: Omit<LayoutOptions, "compactLayout"> = {};
 	validatedLayout?: ValidatedLayout;
@@ -190,9 +192,13 @@ export class GraphData {
 	private _gridSize: number = 25;
 	private _skipAutoFit: boolean = false;
 
-	constructor(id?: string, name?: string) {
+	constructor(id?: string, name?: string, nameOnly = false) {
 		this.id = id;
 		this.name = name;
+		this.nameOnly = nameOnly;
+		if (nameOnly) {
+			this.layoutOptions = {nodeSpacing: 24, layerSpacing: 24, edgeSpacing: 12};
+		}
 
 		this.edges = [];
 		this.edgeVertices = new Map;
@@ -231,10 +237,15 @@ export class GraphData {
 		const shape = (nodeStyle.shape || 'Box').toLowerCase();
 		const minimumWidth = 280;
 		const minimumHeight = shape === 'person' ? 240 : 180;
-		const width = Math.max(minimumWidth, nodeStyle.width || 0);
+		const wrapWidth = this.nameOnly ? minimumWidth : Math.max(minimumWidth, nodeStyle.width || 0);
 		const fontSize = nodeStyle.fontSize || 22;
-		const contentLayout = layoutNodeContent(label, sub, description, width, fontSize, nodeStyle);
-		let height = Math.max(minimumHeight, nodeStyle.height || 0, contentLayout.minimumHeight);
+		const contentLayout = this.nameOnly
+			? layoutNodeContent(label, "", "", wrapWidth, fontSize, {...nodeStyle, icon: undefined})
+			: layoutNodeContent(label, sub, description, wrapWidth, fontSize, nodeStyle);
+		const width = this.nameOnly ? contentLayout.minimumWidth : wrapWidth;
+		let height = this.nameOnly
+			? contentLayout.minimumHeight
+			: Math.max(minimumHeight, nodeStyle.height || 0, contentLayout.minimumHeight);
 
 		// Some shapes shift labels down to reserve visual space for an icon,
 		// header, or curved edge. Grow until the shifted content also fits.
@@ -295,7 +306,7 @@ export class GraphData {
 			id,
 			from: this.nodesMap.get(fromNode),
 			to: this.nodesMap.get(toNode),
-			label,
+			label: this.nameOnly ? "" : label,
 			vertices: null as EdgeVertex[],
 			style: {...defaultEdgeStyle, ...style},
 			initVertex,
@@ -609,7 +620,9 @@ export class GraphData {
 		// Inject metadata with current layout
 		const script = document.createElement('script')
 		script.setAttribute('type', 'application/json')
-		this.metadata.layout = tokenLayout(this.exportLayout(), this.identities)
+		if (!this.nameOnly) {
+			this.metadata.layout = tokenLayout(this.exportLayout(), this.identities)
+		}
 		script.append('<![CDATA[' + escapeCdata(JSON.stringify(this.metadata, null, 2)) + ']]>')
 		exportSvg.insertBefore(script, exportSvg.firstChild)
 		
@@ -1251,15 +1264,16 @@ function buildEdge(edge: Edge, data: GraphData) {
 	g.setAttribute('data-from', edge.from.id)
 	g.setAttribute('data-to', edge.to.id)
 
-	const position = (edge.style.position || 50) / 100
-
 	const vertices = edge.layoutSections
 		? completeRoutePoints(edge.layoutSections)
 		: calculateEdgeVertices(edge)
-	const {bg, txt} = edge.layoutLabelBounds
-		? buildPlacedEdgeLabel(edge.layoutLabelBounds, edge)
-		: buildEdgeLabel(calculateLabelPlacement(vertices, position, n1), edge)
-	g.append(bg, txt)
+	if (!data.nameOnly) {
+		const position = (edge.style.position || 50) / 100
+		const {bg, txt} = edge.layoutLabelBounds
+			? buildPlacedEdgeLabel(edge.layoutLabelBounds, edge)
+			: buildEdgeLabel(calculateLabelPlacement(vertices, position, n1), edge)
+		g.append(bg, txt)
+	}
 
 	const path = createEdgePath(vertices)
 

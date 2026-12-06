@@ -247,11 +247,17 @@ keyboard is on it, and leaves every key it has no use for to the page.
   the view has something to show, and are part of neither the exported SVG
   nor the layout.
 - **Small text.** Set `minimumTextSize={6}` to hide labels and text-only
-  badges rendered below 6 CSS pixels. Choose the size that suits the page, or
-  omit the option to show labels at every zoom.
-  Zooming in restores the labels where they were. Element names remain
-  available to screen readers and appear when the pointer rests on a shape.
-  SVG exports include every label at the diagram's original size.
+  badges rendered below 6 CSS pixels. Change outlines stay visible when
+  the Added and Changed pills hide. Choose the size that suits the page, or
+  omit the option to show labels at every zoom. With the option enabled,
+  element names are available to screen readers and as native tooltips at
+  every zoom. SVG exports include the drawing's labels at their original size.
+- **Name-only view.** Pass `nameOnly` to size each shape to its title and
+  draw relationships as paths without labels. The viewer lays out this form
+  automatically. Omit the saved layout for the selected view. A move on
+  this diagram lasts until it is redrawn, and only the detailed form can
+  save an arrangement. A name-only SVG contains the compact drawing with
+  no saved arrangement. The editor and `mdl svg` continue to draw detailed views.
 - **Keyboard.** The arrow keys move the selection from one element or
   relationship to the next, Escape clears it, and `+`, `-` and `0` zoom in,
   zoom out and show the whole diagram, like the buttons, which Tab reaches.
