@@ -285,6 +285,16 @@ viewer's own light color. Badges and difference marks write their label in
 the surface color on their tone, so a page that darkens the surface picks
 light tones.
 
+For diagram colors, set `--mdl-<tag>-bg`, `--mdl-<tag>-stroke`, or
+`--mdl-<tag>-color` for elements and `--mdl-rel-<tag>-color` for
+relationships. Write the tag in lowercase and replace each character outside
+`a-z`, `0-9`, and `-` with a hyphen. For example, set
+`--mdl-software-system-bg` when the `Software System` style supplies a
+background. Each color follows the tag that supplies that property, so a tag
+that only sets a shape inherits colors from the earlier styles. The editor,
+embedded viewer, and exported SVG use the same properties with the design's
+colors as fallbacks.
+
 Build the viewer with `pnpm run build:viewer`; `make build-ui` builds it with
 the editor. The output in `dist-viewer/` is committed, like `dist/`, because
 the `mdl` binary embeds it.

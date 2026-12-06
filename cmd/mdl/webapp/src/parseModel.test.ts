@@ -59,6 +59,33 @@ describe("component view boundaries", () => {
 });
 
 describe("authored visual styles", () => {
+	it("keeps tag colors separate when the authored values are equal", () => {
+		const model = componentModel();
+		const [handler, store] = model.model.softwareSystems[0].containers[0].components;
+		const [worker] = model.model.softwareSystems[0].containers[1].components;
+		handler.tags += ",Gateway";
+		store.tags += ",Ledger";
+		handler.relationships[0].tags += ",Write";
+		worker.relationships[0].tags += ",Read";
+		model.views.styles.elements = [
+			{tag: "Component", color: "#b6cbe0"},
+			{tag: "Gateway", background: "#b6cbe0"},
+			{tag: "Ledger", background: "#b6cbe0"},
+		];
+		model.views.styles.relationships = [
+			{tag: "Write", color: "#b6cbe0"},
+			{tag: "Read", color: "#b6cbe0"},
+		];
+
+		const graph = parseView(model, {}, "components");
+		expect(graph.nodesMap.get("handler").style).toMatchObject({
+			background: "var(--mdl-gateway-bg, #b6cbe0)", color: "var(--mdl-component-color, #b6cbe0)",
+		});
+		expect(graph.nodesMap.get("store").style.background).toBe("var(--mdl-ledger-bg, #b6cbe0)");
+		expect(graph.edges.find(edge => edge.id === "save").style.color).toBe("var(--mdl-rel-write-color, #b6cbe0)");
+		expect(graph.edges.find(edge => edge.id === "read").style.color).toBe("var(--mdl-rel-read-color, #b6cbe0)");
+	});
+
 	it("preserves shapes, colors and dimensions while honoring visible content", () => {
 		const model = componentModel();
 		model.views.styles.elements = [{
@@ -69,7 +96,12 @@ describe("authored visual styles", () => {
 		}];
 		const graph = parseView(model, {}, "components");
 		const node = graph.nodesMap.get("handler");
-		expect(node.style).toMatchObject(model.views.styles.elements[0]);
+		expect(node.style).toMatchObject({
+			...model.views.styles.elements[0],
+			background: "var(--mdl-component-bg, #123456)",
+			stroke: "var(--mdl-component-stroke, #abcdef)",
+			color: "var(--mdl-component-color, #ffffff)",
+		});
 		expect([node.width, node.height]).toEqual([420, 300]);
 		expect(node.contentLayout.blocks.map(block => block.field)).toEqual(["name"]);
 		expect(node.contentLayout.icon).toBe(model.views.styles.elements[0].icon);
@@ -87,7 +119,7 @@ describe("authored visual styles", () => {
 			"Handler", "[Component]", "Receives requests",
 		]);
 		expect(graph.edges[0].label).toBe("save\n[HTTPS]");
-		expect(graph.edges[0].style).toMatchObject({width: 320, color: "#123456", thickness: 4});
+		expect(graph.edges[0].style).toMatchObject({width: 320, color: "var(--mdl-rel-relationship-color, #123456)", thickness: 4});
 		expect(graph.groupsMap.get("owner").nodes.map(node => node.id)).toEqual(["handler", "store"]);
 	});
 });

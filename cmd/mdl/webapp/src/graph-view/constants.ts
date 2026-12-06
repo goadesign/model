@@ -15,11 +15,11 @@ export interface NodeStyle {
 	width?: number
 	// Height of element, in pixels.
 	height?: number
-	// Background color of element as HTML RGB hex string (e.g. "#ffffff")
+	// CSS background color of the element.
 	background?: string
-	// Stroke color of element as HTML RGB hex string (e.g. "#000000")
+	// CSS stroke color of the element.
 	stroke?: string
-	// Foreground (text) color of element as HTML RGB hex string (e.g. "#ffffff")
+	// CSS text color of the element.
 	color?: string
 	// Standard font size used to render text, in pixels.
 	fontSize?: number
@@ -40,7 +40,7 @@ export interface NodeStyle {
 export interface EdgeStyle {
 	// Thickness of line, in pixels.
 	thickness?: number
-	// Color of line as HTML RGB hex string (e.g. "#ffffff").
+	// CSS color of the relationship line and its label.
 	color?: string
 	// Standard font size used to render relationship annotation, in pixels.
 	fontSize?: number
