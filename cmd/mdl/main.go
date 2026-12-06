@@ -42,6 +42,7 @@ type (
 		sequence  bool
 		timeout   time.Duration
 		force     bool
+		skillName string
 	}
 
 	// SliceFlag implements flag.Value for repeated string flags.
@@ -76,7 +77,7 @@ func main() {
 		if pkg != "install" {
 			err = fmt.Errorf(`unknown skill command %q, expected "install"`, pkg)
 		} else {
-			err = runSkillInstall(cfg.force)
+			err = runSkillInstall(cfg.skillName, cfg.force)
 		}
 	case "viewer-bundle":
 		switch {
@@ -135,6 +136,7 @@ func parseArgs() config {
 	flag.BoolVar(&cfg.sequence, "sequence", false, "draw dynamic views as sequences in a sequence subdirectory")
 	flag.DurationVar(&cfg.timeout, "timeout", cfg.timeout, "timeout per view (e.g. 15s)")
 	flag.BoolVar(&cfg.force, "force", false, "replace a locally modified installed skill")
+	flag.StringVar(&cfg.skillName, "name", "", "install one named diagram skill (default both)")
 
 	// Parse only the flags, not the command and package
 	args := os.Args[1:]
@@ -631,8 +633,8 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "    Generate a JSON representation of the design described in PACKAGE.\n")
 	fmt.Fprintf(os.Stderr, "  %s svg PACKAGE [FLAGS]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "    Auto-layout and export SVG diagram(s) for the design described in PACKAGE.\n")
-	fmt.Fprintf(os.Stderr, "  %s skill install [-force]\n", os.Args[0])
-	fmt.Fprintf(os.Stderr, "    Install the MDL diagram-editing skill for detected coding agents.\n")
+	fmt.Fprintf(os.Stderr, "  %s skill install [-name SKILL] [-force]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "    Install Model diagram skills for detected coding agents.\n")
 	fmt.Fprintf(os.Stderr, "  %s viewer-bundle -out DIR\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "    Write the embeddable model viewer (a React component) and its manifest to DIR.\n")
 	fmt.Fprintf(os.Stderr, "\nPACKAGE must be the import path to a Go package containing Model DSL.\n")

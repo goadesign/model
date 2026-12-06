@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"goa.design/model/skills"
 )
 
 func TestDetectAgentSkillLocations(t *testing.T) {
@@ -18,40 +19,40 @@ func TestDetectAgentSkillLocations(t *testing.T) {
 		name        string
 		projectDirs []string
 		executables []string
-		wantPaths   []string
+		wantDirs    []string
 		wantFound   bool
 	}{
 		{
 			name:        "detects Cursor executable",
 			executables: []string{"cursor-agent"},
-			wantPaths:   []string{agentsDiagramSkillPath},
+			wantDirs:    []string{agentsSkillsDir},
 			wantFound:   true,
 		},
 		{
 			name:        "detects Codex project directory",
 			projectDirs: []string{".agents"},
-			wantPaths:   []string{agentsDiagramSkillPath},
+			wantDirs:    []string{agentsSkillsDir},
 			wantFound:   true,
 		},
 		{
 			name:        "detects Claude Code executable",
 			executables: []string{"claude"},
-			wantPaths:   []string{claudeDiagramSkillPath},
+			wantDirs:    []string{claudeSkillsDir},
 			wantFound:   true,
 		},
 		{
 			name:        "shares one copy between Cursor and Codex",
 			projectDirs: []string{".cursor"},
 			executables: []string{"codex", "claude"},
-			wantPaths: []string{
-				agentsDiagramSkillPath,
-				claudeDiagramSkillPath,
+			wantDirs: []string{
+				agentsSkillsDir,
+				claudeSkillsDir,
 			},
 			wantFound: true,
 		},
 		{
-			name:      "uses portable fallback",
-			wantPaths: []string{agentsDiagramSkillPath},
+			name:     "uses portable fallback",
+			wantDirs: []string{agentsSkillsDir},
 		},
 	}
 
@@ -66,120 +67,120 @@ func TestDetectAgentSkillLocations(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantFound, found)
-			assert.Equal(t, tt.wantPaths, skillLocationPaths(locations))
+			assert.Equal(t, tt.wantDirs, skillLocationDirs(locations))
 		})
 	}
 }
 
+// TestInstallSkills exercises selection, stock migration, and the default
+// protection for local edits across both supported skill directories.
 func TestInstallSkills(t *testing.T) {
-	locations := []agentSkillLocation{
-		agentSkillLocations[0],
-		agentSkillLocations[1],
-	}
-
-	t.Run("creates every canonical skill", func(t *testing.T) {
+	t.Run("installs both exported guides and is idempotent", func(t *testing.T) {
 		root := t.TempDir()
-
-		results, removedLegacy, err := installSkills(root, locations, false)
-
-		require.NoError(t, err)
-		assert.Empty(t, removedLegacy)
-		require.Len(t, results, 2)
-		for _, result := range results {
-			assert.True(t, result.changed)
-			content, readErr := os.ReadFile(result.path)
-			require.NoError(t, readErr)
-			assert.Equal(t, diagramSkill, content)
+		for _, changed := range []bool{true, false} {
+			results, removed, err := installSkills(root, agentSkillLocations, "", false)
+			require.NoError(t, err)
+			assert.Empty(t, removed)
+			require.Len(t, results, 4)
+			for index, location := range agentSkillLocations {
+				writing := results[index*2]
+				arranging := results[index*2+1]
+				assert.Equal(t, changed, writing.changed)
+				assert.Equal(t, changed, arranging.changed)
+				assert.Equal(t, skillFile(root, location.skillsDir, writingSkillName), writing.path)
+				assert.Equal(t, skillFile(root, location.skillsDir, arrangingSkillName), arranging.path)
+				assert.Equal(t, skills.WritingModelDiagrams(), readSkillFile(t, writing.path))
+				assert.Equal(t, skills.ArrangingModelDiagrams(), readSkillFile(t, arranging.path))
+			}
 		}
 	})
 
-	t.Run("is idempotent", func(t *testing.T) {
+	for _, tc := range []struct{ name, other, content string }{
+		{writingSkillName, arrangingSkillName, skills.WritingModelDiagrams()},
+		{arrangingSkillName, writingSkillName, skills.ArrangingModelDiagrams()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			results, _, err := installSkills(root, agentSkillLocations, tc.name, false)
+			require.NoError(t, err)
+			require.Len(t, results, 2)
+			for index, location := range agentSkillLocations {
+				assert.Equal(t, skillFile(root, location.skillsDir, tc.name), results[index].path)
+				assert.Equal(t, tc.content, readSkillFile(t, results[index].path))
+				assert.NoFileExists(t, skillFile(root, location.skillsDir, tc.other))
+			}
+		})
+	}
+
+	t.Run("unknown skill touches nothing", func(t *testing.T) {
 		root := t.TempDir()
-		_, _, err := installSkills(root, locations, false)
+		_, _, err := installSkills(root, agentSkillLocations, "missing-skill", false)
+		assert.ErrorContains(t, err, `unknown diagram skill "missing-skill"`)
+		entries, err := os.ReadDir(root)
 		require.NoError(t, err)
+		assert.Empty(t, entries)
+	})
 
-		results, removedLegacy, err := installSkills(root, locations, false)
-
+	t.Run("stock combined copies are retired in every location", func(t *testing.T) {
+		stock, err := os.ReadFile("testdata/stock-combined-skill.md")
 		require.NoError(t, err)
-		assert.Empty(t, removedLegacy)
+		root := t.TempDir()
+		var obsolete []string
+		for _, dir := range []string{agentsSkillsDir, legacyCursorSkillsDir, claudeSkillsDir} {
+			path := skillFile(root, dir, legacyDiagramSkillName)
+			writeSkillFile(t, path, string(stock))
+			obsolete = append(obsolete, path)
+		}
+		nearby := filepath.Join(filepath.Dir(obsolete[0]), "personal-notes.md")
+		writeSkillFile(t, nearby, "Personal notes")
+		results, removed, err := installSkills(root, agentSkillLocations, writingSkillName, false)
+		require.NoError(t, err)
+		assert.Equal(t, obsolete, removed)
 		require.Len(t, results, 2)
-		assert.False(t, results[0].changed)
-		assert.False(t, results[1].changed)
+		for _, path := range obsolete {
+			assert.NoFileExists(t, path)
+		}
+		assert.Equal(t, "Personal notes", readSkillFile(t, nearby))
+		assert.NoFileExists(t, skillFile(root, agentsSkillsDir, arrangingSkillName))
 	})
 
-	t.Run("preserves all targets when one contains local changes", func(t *testing.T) {
-		root := t.TempDir()
-		agentsTarget := filepath.Join(root, filepath.FromSlash(agentsDiagramSkillPath))
-		claudeTarget := filepath.Join(root, filepath.FromSlash(claudeDiagramSkillPath))
-		require.NoError(t, os.MkdirAll(filepath.Dir(claudeTarget), 0o755))
-		require.NoError(t, os.WriteFile(claudeTarget, []byte("local"), 0o644))
+	for _, name := range []string{writingSkillName, legacyDiagramSkillName} {
+		t.Run("local edits to "+name, func(t *testing.T) {
+			root := t.TempDir()
+			modified := skillFile(root, claudeSkillsDir, name)
+			writeSkillFile(t, modified, "Local edits")
+			_, _, err := installSkills(root, agentSkillLocations, "", false)
+			assert.ErrorContains(t, err, modified)
+			assert.Equal(t, "Local edits", readSkillFile(t, modified))
+			assert.NoFileExists(t, skillFile(root, agentsSkillsDir, writingSkillName))
 
-		results, removedLegacy, err := installSkills(root, locations, false)
+			_, _, err = installSkills(root, agentSkillLocations, "", true)
+			require.NoError(t, err)
+			assert.Equal(t, skills.WritingModelDiagrams(), readSkillFile(t,
+				skillFile(root, claudeSkillsDir, writingSkillName)))
+			assert.NoFileExists(t, skillFile(root, claudeSkillsDir, legacyDiagramSkillName))
+		})
+	}
+}
 
-		assert.ErrorContains(t, err, "contains local changes")
-		assert.Empty(t, results)
-		assert.Empty(t, removedLegacy)
-		_, statErr := os.Stat(agentsTarget)
-		assert.ErrorIs(t, statErr, os.ErrNotExist)
-		content, readErr := os.ReadFile(claudeTarget)
-		require.NoError(t, readErr)
-		assert.Equal(t, []byte("local"), content)
-	})
+// skillFile gives the on-disk location used for each test fixture.
+func skillFile(root, dir, name string) string {
+	return filepath.Join(root, filepath.FromSlash(dir), name, "SKILL.md")
+}
 
-	t.Run("force replaces local changes", func(t *testing.T) {
-		root := t.TempDir()
-		target := filepath.Join(root, filepath.FromSlash(agentsDiagramSkillPath))
-		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
-		require.NoError(t, os.WriteFile(target, []byte("local"), 0o644))
+// readSkillFile returns the installed contents for byte comparisons.
+func readSkillFile(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(content)
+}
 
-		results, removedLegacy, err := installSkills(root, agentSkillLocations[:1], true)
-
-		require.NoError(t, err)
-		assert.Empty(t, removedLegacy)
-		require.Len(t, results, 1)
-		assert.True(t, results[0].changed)
-		assert.Equal(t, target, results[0].path)
-		content, err := os.ReadFile(target)
-		require.NoError(t, err)
-		assert.Equal(t, diagramSkill, content)
-	})
-
-	t.Run("migrates canonical legacy Cursor copy", func(t *testing.T) {
-		root := t.TempDir()
-		legacyTarget := filepath.Join(root, filepath.FromSlash(legacyCursorDiagramSkillPath))
-		require.NoError(t, os.MkdirAll(filepath.Dir(legacyTarget), 0o755))
-		require.NoError(t, os.WriteFile(legacyTarget, diagramSkill, 0o644))
-
-		results, removedLegacy, err := installSkills(root, agentSkillLocations[:1], false)
-
-		require.NoError(t, err)
-		require.Len(t, results, 1)
-		assert.Equal(t, legacyTarget, removedLegacy)
-		_, statErr := os.Stat(legacyTarget)
-		assert.ErrorIs(t, statErr, os.ErrNotExist)
-		content, readErr := os.ReadFile(results[0].path)
-		require.NoError(t, readErr)
-		assert.Equal(t, diagramSkill, content)
-	})
-
-	t.Run("preserves modified legacy Cursor copy", func(t *testing.T) {
-		root := t.TempDir()
-		legacyTarget := filepath.Join(root, filepath.FromSlash(legacyCursorDiagramSkillPath))
-		agentsTarget := filepath.Join(root, filepath.FromSlash(agentsDiagramSkillPath))
-		require.NoError(t, os.MkdirAll(filepath.Dir(legacyTarget), 0o755))
-		require.NoError(t, os.WriteFile(legacyTarget, []byte("local"), 0o644))
-
-		results, removedLegacy, err := installSkills(root, agentSkillLocations[:1], false)
-
-		assert.ErrorContains(t, err, "contains local changes")
-		assert.Empty(t, results)
-		assert.Empty(t, removedLegacy)
-		_, statErr := os.Stat(agentsTarget)
-		assert.ErrorIs(t, statErr, os.ErrNotExist)
-		content, readErr := os.ReadFile(legacyTarget)
-		require.NoError(t, readErr)
-		assert.Equal(t, []byte("local"), content)
-	})
+// writeSkillFile creates one installed skill or fixture inside the test root.
+func writeSkillFile(t *testing.T, path, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 }
 
 // executableLookupFor builds a deterministic PATH lookup for discovery tests.
@@ -196,11 +197,11 @@ func executableLookupFor(executables []string) executableLookup {
 	}
 }
 
-// skillLocationPaths returns relative destinations for concise discovery assertions.
-func skillLocationPaths(locations []agentSkillLocation) []string {
+// skillLocationDirs returns relative skills directories for concise discovery assertions.
+func skillLocationDirs(locations []agentSkillLocation) []string {
 	paths := make([]string, 0, len(locations))
 	for _, location := range locations {
-		paths = append(paths, location.path)
+		paths = append(paths, location.skillsDir)
 	}
 	return paths
 }
