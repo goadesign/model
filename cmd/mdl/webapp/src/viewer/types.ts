@@ -27,6 +27,8 @@ export interface ProposedElement {
 	name: string;
 	/** kind is drawn under the name and selects the matching style tag, for example "Container". */
 	kind?: string;
+	/** tags apply additional element styles in order after the kind, for example ["Database"]. */
+	tags?: readonly string[];
 	/** technology is drawn after the kind, for example "Go". */
 	technology?: string;
 	/** description is drawn under the kind. */

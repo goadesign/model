@@ -126,7 +126,7 @@ export type ViewsList = {
 }[]
 
 /** elementStyle applies a design's element styles in tag order. */
-export function elementStyle(model: Model, tags: readonly string[]): NodeStyle {
+export function elementStyle(model: Model, tags: Iterable<string>): NodeStyle {
 	const style: NodeStyle = {};
 	for (const tag of tags) {
 		Object.assign(style, model.views.styles?.elements?.find(element => element.tag === tag));

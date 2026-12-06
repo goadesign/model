@@ -1081,7 +1081,8 @@ function addProposed(
 		}
 		const id = prefix + element.key;
 		const kind = [element.kind, element.technology].filter(Boolean).join(": ");
-		const style = elementStyle(model, element.kind ? ["Element", element.kind] : ["Element"]);
+		const tags = new Set(["Element", ...(element.kind ? [element.kind] : []), ...(element.tags ?? [])]);
+		const style = elementStyle(model, tags);
 		graph.addNode(id, element.name, kind, element.description ?? "", style);
 		const boundary = element.parentKey === undefined ? undefined : graph.groupsMap.get(ids.get(element.parentKey));
 		boundary?.nodes.push(graph.nodesMap.get(id));
