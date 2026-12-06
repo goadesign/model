@@ -131,9 +131,21 @@ export type ViewsList = {
 export function elementStyle(model: Model, tags: readonly string[]): NodeStyle {
 	const style: NodeStyle = {};
 	for (const tag of tags) {
-		Object.assign(style, model.views.styles?.elements?.find(element => element.tag === tag));
+		const authored = model.views.styles?.elements?.find(element => element.tag === tag);
+		if (!authored) continue;
+		Object.assign(style, authored);
+		if (authored.background) style.background = tagColor(tag, "bg", authored.background);
+		if (authored.stroke) style.stroke = tagColor(tag, "stroke", authored.stroke);
+		if (authored.color) style.color = tagColor(tag, "color", authored.color);
 	}
 	return style;
+}
+
+/** tagColor binds a color to its style tag and keeps the authored fallback. */
+function tagColor(tag: string, property: "bg" | "stroke" | "color", fallback: string): string {
+	if (!tag) return fallback;
+	const slug = tag.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+	return `var(--mdl-${slug}-${property}, ${fallback})`;
 }
 
 export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
@@ -263,29 +275,6 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
 
 	const styles = model.views.styles
 
-	// Build color-to-variable mapping for CSS custom properties theming
-	const cssClassName = (tag: string) => tag.toLowerCase().replace(/[^a-z0-9-]/g, '-')
-	
-	if (styles?.elements) {
-		styles.elements.forEach(s => {
-			if (s.tag) {
-				const varPrefix = `--mdl-${cssClassName(s.tag)}`
-				if (s.background) graph.colorToVarMap.set(s.background as string, `${varPrefix}-bg`)
-				if (s.color) graph.colorToVarMap.set(s.color as string, `${varPrefix}-color`)
-				if (s.stroke) graph.colorToVarMap.set(s.stroke as string, `${varPrefix}-stroke`)
-			}
-		})
-	}
-
-	if (styles?.relationships) {
-		styles.relationships.forEach(s => {
-			if (s.tag) {
-				const varPrefix = `--mdl-rel-${cssClassName(s.tag)}`
-				if (s.color) graph.colorToVarMap.set(s.color as string, `${varPrefix}-color`)
-			}
-		})
-	}
-
 	//nodes
 	view.elements.forEach((ref) => {
 		// except grouping elements
@@ -349,8 +338,10 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
 			}
 			let style: any = {}
 			rel.tags.split(',').forEach(tag => {
-				const s = styles && styles.relationships && styles.relationships.find(s => s.tag == tag)
-				s && (style = {...style, ...s})
+				const authored = styles?.relationships?.find(relationship => relationship.tag === tag)
+				if (!authored) return
+				Object.assign(style, authored)
+				if (authored.color && tag) style.color = tagColor(`rel-${tag}`, "color", authored.color)
 			})
 			if (ref.routing) style.routing = ref.routing
 

@@ -285,8 +285,8 @@ describe("proposals", () => {
 		const border = proposal.querySelector(".nodeBorder");
 		expect(real.tagName).toBe("ellipse");
 		expect(border.tagName).toBe(real.tagName);
-		expect(border.getAttribute("stroke")).toBe("#236158");
-		expect(border.getAttribute("fill")).toBe("#d4f4ec");
+		expect(border.getAttribute("stroke")).toBe("var(--mdl-element-stroke, #236158)");
+		expect(border.getAttribute("fill")).toBe("var(--mdl-container-bg, #d4f4ec)");
 		expect(proposal.classList.contains("mdl-proposed")).toBe(true);
 		expect(proposal.querySelector("image")).toBeNull();
 	});
@@ -324,7 +324,7 @@ describe("proposals", () => {
 		const added = node("proposed:audit").querySelector(".nodeBorder");
 		expect(real.tagName).toBe("path");
 		expect(added.tagName).toBe(real.tagName);
-		expect(added.getAttribute("fill")).toBe("#438dd5");
+		expect(added.getAttribute("fill")).toBe("var(--mdl-container-bg, #438dd5)");
 		expect(node("proposed:audit").textContent).toContain(`[${subtitle}: PostgreSQL]`);
 	});
 

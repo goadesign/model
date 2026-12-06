@@ -169,7 +169,6 @@ export class GraphData {
 	 * and handles the keys it wants on the diagram itself.
 	 */
 	pageShortcuts = true;
-	colorToVarMap: Map<string, string> = new Map(); // For CSS custom properties theming
 	/**
 	 * svg is the element this graph draws into. Each graph has its own element,
 	 * so several graphs on one page never change each other's drawing, zoom, or
@@ -605,9 +604,6 @@ export class GraphData {
 		// Add required SVG namespace for browser compatibility
 		exportSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
 		
-		// Convert inline styles to CSS custom properties for theming support
-		this.convertStylesToCustomProperties(exportSvg)
-		
 		// Inject metadata with current layout
 		const script = document.createElement('script')
 		script.setAttribute('type', 'application/json')
@@ -640,28 +636,6 @@ export class GraphData {
 				} else if (attr.localName !== 'href' && attr.value.startsWith(reference)) {
 					attr.value = 'url(#' + attr.value.slice(reference.length)
 				}
-			}
-		})
-	}
-
-	// Convert inline fill/stroke attributes to CSS custom properties with fallbacks.
-	// This enables theming: container pages can override colors via CSS variables.
-	private convertStylesToCustomProperties(svg: SVGSVGElement) {
-		if (this.colorToVarMap.size === 0) return
-
-		// Process all elements with fill attribute
-		svg.querySelectorAll('[fill]').forEach(el => {
-			const fill = el.getAttribute('fill')
-			if (fill && this.colorToVarMap.has(fill)) {
-				el.setAttribute('fill', `var(${this.colorToVarMap.get(fill)}, ${fill})`)
-			}
-		})
-
-		// Process all elements with stroke attribute
-		svg.querySelectorAll('[stroke]').forEach(el => {
-			const stroke = el.getAttribute('stroke')
-			if (stroke && this.colorToVarMap.has(stroke)) {
-				el.setAttribute('stroke', `var(${this.colorToVarMap.get(stroke)}, ${stroke})`)
 			}
 		})
 	}
