@@ -1080,8 +1080,9 @@ function addProposed(
 			continue; // already in the model
 		}
 		const id = prefix + element.key;
-		const kind = [element.kind, element.technology].filter(Boolean).join(": ");
-		const tags = new Set(["Element", ...(element.kind ? [element.kind] : []), ...(element.tags ?? [])]);
+		const titleKind = element.kind ?? element.tags?.at(-1);
+		const kind = [titleKind, element.technology].filter(Boolean).join(": ");
+		const tags = ["Element", ...(element.kind ? [element.kind] : []), ...(element.tags ?? [])];
 		const style = elementStyle(model, tags);
 		graph.addNode(id, element.name, kind, element.description ?? "", style);
 		const boundary = element.parentKey === undefined ? undefined : graph.groupsMap.get(ids.get(element.parentKey));

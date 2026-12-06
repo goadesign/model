@@ -291,7 +291,11 @@ describe("proposals", () => {
 		expect(proposal.querySelector("image")).toBeNull();
 	});
 
-	it("combines the base kind and role styles on a proposed element", async () => {
+	it.each([
+		{kind: "Container", tags: ["Database"], subtitle: "Container"},
+		{kind: "Database", tags: ["Container", "Database"], subtitle: "Database"},
+		{kind: undefined, tags: ["Container", "Database"], subtitle: "Database"},
+	])("applies an ordered role style with kind $kind and tags $tags", async ({kind, tags, subtitle}) => {
 		const design = model();
 		design.model.softwareSystems[0].containers.find(element => element.id === "db").tags = "Element,Container,Database";
 		const styled = {
@@ -311,7 +315,7 @@ describe("proposals", () => {
 			modelJson: JSON.stringify(styled),
 			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
 			proposed: {
-				elements: [{key: "audit", name: "Audit Database", kind: "Container", tags: ["Database"]}],
+				elements: [{key: "audit", name: "Audit Database", kind, tags, technology: "PostgreSQL"}],
 				relationships: [],
 			},
 		});
@@ -321,6 +325,7 @@ describe("proposals", () => {
 		expect(real.tagName).toBe("path");
 		expect(added.tagName).toBe(real.tagName);
 		expect(added.getAttribute("fill")).toBe("#438dd5");
+		expect(node("proposed:audit").textContent).toContain(`[${subtitle}: PostgreSQL]`);
 	});
 
 	it("shows only the latest proposals when they change quickly", async () => {
