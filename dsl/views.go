@@ -1631,13 +1631,16 @@ func RemoveUnrelated() {
 // DefaultImplementation sets the default implementation for the auto layout.
 var DefaultImplementation = ImplementationDagre
 
-// DefaultRankSeparation sets the default rank separation for auto layout.
+// DefaultRankSeparation supplies the rank separation in workspace JSON when
+// a view declares AutoLayout without RankSeparation.
 var DefaultRankSeparation = 300
 
-// DefaultNodeSeparation sets the default node separation for auto layout.
+// DefaultNodeSeparation supplies the node separation in workspace JSON when
+// a view declares AutoLayout without NodeSeparation.
 var DefaultNodeSeparation = 600
 
-// DefaultEdgeSeparation sets the default edge separation for auto layout.
+// DefaultEdgeSeparation supplies the edge separation in workspace JSON when
+// a view declares AutoLayout without EdgeSeparation.
 var DefaultEdgeSeparation = 200
 
 // AutoLayout enables automatic layout mode for the diagram.
@@ -1650,6 +1653,8 @@ var DefaultEdgeSeparation = 200
 //
 // AutoLayout accepts one or two arguments: the layout rank direction and
 // an optional function DSL that describes the layout properties.
+// Model uses its normal spacing for any separation that the function does
+// not set.
 //
 // Example:
 //
@@ -2041,7 +2046,9 @@ func Implementation(impl ImplementationKind) {
 	eval.IncompatibleDSL()
 }
 
-// RankSeparation sets the separation between ranks in pixels, defaults to 300.
+// RankSeparation sets the separation between ranks in pixels.
+// When omitted, Model uses its renderer spacing and Structurizr receives
+// DefaultRankSeparation.
 //
 // RankSeparation must appear in AutoLayout.
 //
@@ -2066,12 +2073,15 @@ func RankSeparation(sep int) {
 	}
 	if a, ok := eval.Current().(*expr.AutoLayout); ok {
 		a.RankSep = &sep
+		a.ExplicitRankSep = true
 		return
 	}
 	eval.IncompatibleDSL()
 }
 
-// NodeSeparation sets the separation between nodes in pixels, defaults to 600.
+// NodeSeparation sets the separation between nodes in pixels.
+// When omitted, Model uses its renderer spacing and Structurizr receives
+// DefaultNodeSeparation.
 //
 // NodeSeparation must appear in AutoLayout.
 //
@@ -2096,12 +2106,15 @@ func NodeSeparation(sep int) {
 	}
 	if a, ok := eval.Current().(*expr.AutoLayout); ok {
 		a.NodeSep = &sep
+		a.ExplicitNodeSep = true
 		return
 	}
 	eval.IncompatibleDSL()
 }
 
-// EdgeSeparation sets the separation between edges in pixels, defaults to 200.
+// EdgeSeparation sets the separation between edges in pixels.
+// When omitted, Model uses its renderer spacing and Structurizr receives
+// DefaultEdgeSeparation.
 //
 // EdgeSeparation must appear in AutoLayout.
 //
@@ -2126,6 +2139,7 @@ func EdgeSeparation(sep int) {
 	}
 	if a, ok := eval.Current().(*expr.AutoLayout); ok {
 		a.EdgeSep = &sep
+		a.ExplicitEdgeSep = true
 		return
 	}
 	eval.IncompatibleDSL()

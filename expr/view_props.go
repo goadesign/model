@@ -78,6 +78,10 @@ type (
 		NodeSep        *int
 		EdgeSep        *int
 		Vertices       *bool
+		// These flags distinguish spacing set in the view from the workspace defaults.
+		ExplicitRankSep bool
+		ExplicitNodeSep bool
+		ExplicitEdgeSep bool
 	}
 
 	// Vertex describes the x and y coordinate of a bend in a line.

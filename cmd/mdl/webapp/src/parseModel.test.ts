@@ -92,6 +92,32 @@ describe("authored visual styles", () => {
 	});
 });
 
+describe("authored layout spacing", () => {
+	it("uses renderer defaults for legacy JSON and honors only marked settings for new JSON", () => {
+		const model = componentModel();
+		model.views.componentViews[0].automaticLayout = {
+			rankDirection: "LeftRight",
+			rankSeparation: 300,
+			nodeSeparation: 0,
+			edgeSeparation: 200,
+		};
+
+		expect(parseView(model, {}, "components").layoutOptions).toEqual({
+			direction: "RIGHT",
+		});
+
+		model.layoutSpacingOverrides = {components: {rank: true, node: true}};
+		expect(parseView(model, {}, "components").layoutOptions).toEqual({
+			direction: "RIGHT",
+			layerSpacing: 300,
+			nodeSpacing: 0,
+		});
+
+		model.layoutSpacingOverrides.components.edge = true;
+		expect(parseView(model, {}, "components").layoutOptions.edgeSpacing).toBe(200);
+	});
+});
+
 // componentModel includes two components in one container, an external component,
 // and a standalone container so grouping cannot mistake a system for a container.
 function componentModel(): Parameters<typeof parseView>[0] {

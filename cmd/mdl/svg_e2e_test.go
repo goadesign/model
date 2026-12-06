@@ -47,6 +47,12 @@ type (
 		ExpectedHeight float64 `json:"expectedHeight"`
 	}
 
+	// nodeArrangement measures the first two nodes in an exported diagram.
+	nodeArrangement struct {
+		Orientation string  `json:"orientation"`
+		Gap         float64 `json:"gap"`
+	}
+
 	// pagePoint is a position in page (CSS pixel) coordinates.
 	pagePoint struct {
 		X float64 `json:"x"`
@@ -128,8 +134,9 @@ func TestSVGEndToEnd(t *testing.T) {
 	if len(links) != 1 || links[0] != "Container%20View.svg" {
 		t.Fatalf("expected one container-view link, got %v", links)
 	}
-	if orientation := inspectNodeOrientation(t, p); orientation != "horizontal" {
-		t.Fatalf("expected view-defined left-to-right layout, got %s", orientation)
+	arrangement := inspectNodeArrangement(t, p)
+	if arrangement.Orientation != "horizontal" || arrangement.Gap < 299 {
+		t.Fatalf("expected view-defined left-to-right layout with 300px rank separation, got %+v", arrangement)
 	}
 	if issues := inspectArrowMarkerIssues(t, p); len(issues) > 0 {
 		t.Fatalf("relationship arrow markers are not paintable: %v", issues)
@@ -144,14 +151,16 @@ func TestSVGEndToEnd(t *testing.T) {
 		port:      0,
 		views:     SliceFlag{"SystemContext"},
 		direction: "DOWN",
+		compact:   true,
 		timeout:   30 * time.Second,
 	}
 	if err := runSVG("goa.design/model/examples/basic/model", overrideConfig); err != nil {
 		t.Fatalf("runSVG with direction override failed: %v", err)
 	}
 	overridePath := filepath.Join(overrideDir, "SystemContext.svg")
-	if orientation := inspectNodeOrientation(t, overridePath); orientation != "vertical" {
-		t.Fatalf("expected explicit top-to-bottom override, got %s", orientation)
+	compact := inspectNodeArrangement(t, overridePath)
+	if compact.Orientation != "vertical" || compact.Gap >= arrangement.Gap {
+		t.Fatalf("expected explicit compact top-to-bottom override, got %+v", compact)
 	}
 
 	// Cleanup generated files explicitly (t.TempDir will be removed automatically).
@@ -708,32 +717,40 @@ func inspectEdgeLabelCanvasOverflows(t *testing.T, path string) []string {
 	return overflows
 }
 
-func inspectNodeOrientation(t *testing.T, path string) string {
+// inspectNodeArrangement measures orientation and separation in the SVG's layout units.
+func inspectNodeArrangement(t *testing.T, path string) nodeArrangement {
 	t.Helper()
 	testContext, cleanup := newChromeContext(t)
 	defer cleanup()
 
-	var orientation string
+	var arrangement nodeArrangement
 	fileURL := (&url.URL{Scheme: "file", Path: path}).String()
-	const orientationScript = `(() => {
+	const arrangementScript = `(() => {
 		const nodes = [...document.querySelectorAll("g.node")];
-		if (nodes.length < 2) return "unknown";
+		if (nodes.length < 2) throw new Error("at least two nodes are needed");
 		const first = nodes[0].getBoundingClientRect();
 		const second = nodes[1].getBoundingClientRect();
 		const deltaX = Math.abs(
 			(first.left + first.right) / 2 - (second.left + second.right) / 2);
 		const deltaY = Math.abs(
 			(first.top + first.bottom) / 2 - (second.top + second.bottom) / 2);
-		return deltaX > deltaY ? "horizontal" : "vertical";
+		const scale = nodes[0].getScreenCTM().a;
+		return deltaX > deltaY ? {
+			orientation: "horizontal",
+			gap: Math.max(first.left - second.right, second.left - first.right) / scale,
+		} : {
+			orientation: "vertical",
+			gap: Math.max(first.top - second.bottom, second.top - first.bottom) / scale,
+		};
 	})()`
 	if err := chromedp.Run(testContext,
 		chromedp.Navigate(fileURL),
 		chromedp.WaitVisible("g.node", chromedp.ByQuery),
-		chromedp.Evaluate(orientationScript, &orientation),
+		chromedp.Evaluate(arrangementScript, &arrangement),
 	); err != nil {
-		t.Fatalf("inspect node orientation: %v", err)
+		t.Fatalf("inspect node arrangement: %v", err)
 	}
-	return orientation
+	return arrangement
 }
 
 // inspectArrowMarkerIssues checks that standalone SVG relationships resolve

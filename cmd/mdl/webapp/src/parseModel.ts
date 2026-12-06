@@ -7,6 +7,7 @@ interface Model {
 	name: string
 	description: string
 	version: string
+	layoutSpacingOverrides?: Record<string, {rank?: boolean; node?: boolean; edge?: boolean}>
 	model: {
 		enterprise: {
 			name: string
@@ -79,6 +80,9 @@ interface View {
 	description: string
 	automaticLayout?: {
 		rankDirection?: RankDirection;
+		rankSeparation?: number;
+		nodeSeparation?: number;
+		edgeSeparation?: number;
 	};
 	elements: {
 		id: string
@@ -195,8 +199,17 @@ export const parseView = (model: Model, layouts: Layouts, viewKey: string) => {
 	if (!view) return null
 
 	const graph = new GraphData(view.key, view.title || view.key)
-	const rankDirection = view.automaticLayout?.rankDirection
-	graph.layoutDirection = rankDirection ? layoutDirections[rankDirection] : undefined
+	const automaticLayout = view.automaticLayout
+	if (automaticLayout) {
+		const {rankDirection, rankSeparation, nodeSeparation, edgeSeparation} = automaticLayout
+		const overrides = model.layoutSpacingOverrides?.[view.key]
+		graph.layoutOptions = {
+			direction: rankDirection ? layoutDirections[rankDirection] : undefined,
+			layerSpacing: overrides?.rank ? rankSeparation : undefined,
+			nodeSpacing: overrides?.node ? nodeSeparation : undefined,
+			edgeSpacing: overrides?.edge ? edgeSeparation : undefined,
+		}
+	}
 	const metadata: Metadata = {name: graph.name, description: view.description, version: model.version, elements: []}
 	graph.metadata = metadata
 

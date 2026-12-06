@@ -178,6 +178,10 @@ example `go run goa.design/model/cmd/mdl viewer-bundle -out DIR`) so that the
 viewer reads the JSON that version produces. `modelVersion` and `sha256` let
 a build check that the copy it keeps is the one that version wrote.
 
+Regenerate the model JSON to apply a view's `RankSeparation`,
+`NodeSeparation`, and `EdgeSeparation` settings. Automatic layout uses
+Model's usual spacing on axes the design leaves unspecified.
+
 ```tsx
 import {ModelViewer} from "./vendor/model-viewer/model-viewer.js";
 

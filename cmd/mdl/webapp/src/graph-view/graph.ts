@@ -144,7 +144,8 @@ export class GraphData {
 	edgeVertices: Map<string, EdgeVertex>
 	groupsMap: Map<string, Group>;
 	metadata: any;
-	layoutDirection?: LayoutDirection;
+	/** layoutOptions holds the view's settings for automatic arrangements. */
+	layoutOptions: Omit<LayoutOptions, "compactLayout"> = {};
 	validatedLayout?: ValidatedLayout;
 	/**
 	 * identities lists, for each node and edge, its ID, its key and the IDs it

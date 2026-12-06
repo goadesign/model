@@ -248,7 +248,7 @@ func TestTwoGraphsInOneDocument(t *testing.T) {
 		if issues := inspectArrowMarkerIssues(t, path); len(issues) > 0 {
 			t.Errorf("%s: exported arrow markers: %v", want.view, issues)
 		}
-		if orientation := inspectNodeOrientation(t, path); orientation != want.orientation {
+		if orientation := inspectNodeArrangement(t, path).Orientation; orientation != want.orientation {
 			t.Errorf("%s: exported layout is %s, want %s", want.view, orientation, want.orientation)
 		}
 	}

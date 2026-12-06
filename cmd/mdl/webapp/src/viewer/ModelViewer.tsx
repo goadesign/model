@@ -741,7 +741,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			if (!current) {
 				return;
 			}
-			await current.graph.autoLayout({direction: current.graph.layoutDirection ?? "DOWN"});
+			await current.graph.autoLayout();
 			// The view may have been drawn again while the layout ran.
 			if (drawing.current !== current) {
 				return;
@@ -977,7 +977,7 @@ async function draw(
 					.filter(edge => edge.from.id === node.id || edge.to.id === node.id)
 					.map(edge => edge.from.id === node.id ? edge.to.id : edge.from.id),
 			}));
-		const direction = graph.layoutDirection ?? "DOWN";
+		const direction = graph.layoutOptions.direction ?? "DOWN";
 		for (const [id, position] of placeNewNodes(placed, unplaced, direction, nodeGap)) {
 			layout[id] = position;
 		}
@@ -999,7 +999,7 @@ async function draw(
 	container.prepend(view.svg);
 	markProposed(graph, proposedIDs);
 	if (placedIDs.length === 0 && graph.nodes().length > 0) {
-		await graph.autoLayout({direction: graph.layoutDirection ?? "DOWN"});
+		await graph.autoLayout();
 	}
 
 	const drawing: Drawing = {viewKey, graph, identities, ids, tokens, proposedIDs, bent, saved: ""};
