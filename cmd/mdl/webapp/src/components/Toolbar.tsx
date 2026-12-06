@@ -1,5 +1,5 @@
 import React, { FC, useState, useEffect } from 'react';
-import { getZoomAuto, GraphData, setZoom, getZoom, setZoomCentered } from '../graph-view/graph';
+import { GraphData, setZoom, getZoom, setZoomCentered } from '../graph-view/graph';
 import { listViews } from '../parseModel';
 import { camelToWords } from '../utils';
 import { getModifierKeyName } from '../utils/platform';

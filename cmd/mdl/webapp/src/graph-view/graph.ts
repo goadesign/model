@@ -987,13 +987,13 @@ export class GraphData {
 
 	/**
 	 * fitToView zooms and pans so that the whole drawing shows in the element
-	 * that contains the svg, centered with 40 pixels of padding, at a zoom
+	 * that contains the svg, centered with up to 40 pixels of padding, at a zoom
 	 * no larger than 2 and no smaller than minZoom. A drawing that does not
 	 * fit at minZoom is shown at minZoom: centered on an axis where it fits,
 	 * and with its top or left edge at the padding on an axis where it does
 	 * not, so that it reads from its start. The editor keeps the default;
-	 * the embeddable viewer passes the smallest zoom at which a diagram is
-	 * still readable when it fits a view by itself.
+	 * the embeddable viewer sets a readable minimum for the initial view and
+	 * drops that minimum when the user requests the whole diagram.
 	 */
 	fitToView(minZoom = minimumManualZoom) {
 		const {bounds: contentBounds, width: viewportWidth, height: viewportHeight, padding, scale} = viewportFit(this)
@@ -2289,15 +2289,10 @@ function updatePanningOptimized(graphData: GraphData) {
 	svg.setAttribute('height', String(h * zoom))
 }
 
-/** getZoomAuto returns the zoom that fits graphData's content in its svg's container. */
-export const getZoomAuto = (graphData: GraphData, minZoom = minimumManualZoom) => {
-	return Math.max(Math.min(viewportFit(graphData).scale, 2), minZoom)
-}
-
 /** limitManualZoom lets a user zoom within the range of the view's current fit. */
 export function limitManualZoom(graph: GraphData, target: number, current: number): number {
 	const floor = target < minimumManualZoom && current < minimumManualZoom
-		? Math.min(minimumManualZoom, getZoomAuto(graph, 0))
+		? Math.min(minimumManualZoom, viewportFit(graph).scale)
 		: minimumManualZoom
 	return Math.min(maximumManualZoom, Math.max(floor, target))
 }
