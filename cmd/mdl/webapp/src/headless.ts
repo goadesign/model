@@ -1,5 +1,4 @@
-// This page renders one requested view for mdl svg. It does not start React,
-// routing, editor shortcuts, saved-layout loading, or LiveReload.
+// This page renders one requested view and reports the result to mdl svg.
 
 import "@fortawesome/fontawesome-free/css/all.css";
 import "./fonts.css";
@@ -8,14 +7,17 @@ import "./style.css";
 
 import {buildGraphView, LayoutDirection} from "./graph-view/graph";
 import {LayoutOptions} from "./graph-view/layout";
+import {applySavedLayout} from "./graph-view/saved-layout";
 import {parseView} from "./parseModel";
 import {loadDiagramFonts} from "./graph-view/svg-text";
+import type {SavedLayout} from "./viewer/identity";
 
 interface RenderRequest {
 	viewId: string;
 	modelDigest: string;
 	options: LayoutOptions;
 	sequence: boolean;
+	savedLayout: boolean;
 }
 
 type RenderResult =
@@ -55,9 +57,11 @@ async function run(): Promise<void> {
 		if (!graph) {
 			throw new Error(`model does not contain view ${request.viewId}`);
 		}
+		const saved = request.savedLayout ? await readSavedLayout(request.viewId) : undefined;
+		const restored = applySavedLayout(graph, saved, request.options.direction);
 		const svg = buildGraphView(graph);
 		document.body.append(svg);
-		if (!graph.sequence) {
+		if (!graph.sequence && restored === undefined) {
 			await graph.autoLayout(request.options);
 		}
 		await sendResult({
@@ -76,6 +80,16 @@ async function run(): Promise<void> {
 	}
 }
 
+/** readSavedLayout selects the view from the layout supplied to this export. */
+async function readSavedLayout(viewId: string): Promise<SavedLayout | undefined> {
+	const response = await fetch("/data/layout.json");
+	if (!response.ok) {
+		throw new Error(`load saved layout: HTTP ${response.status}`);
+	}
+	const layouts: Record<string, SavedLayout> = await response.json();
+	return Object.prototype.hasOwnProperty.call(layouts, viewId) ? layouts[viewId] : undefined;
+}
+
 /** readRequest reads the view, model digest, and explicit layout choices. */
 function readRequest(): RenderRequest {
 	const params = new URLSearchParams(document.location.search);
@@ -89,6 +103,7 @@ function readRequest(): RenderRequest {
 		viewId,
 		modelDigest,
 		sequence: params.get("sequence") === "true",
+		savedLayout: params.get("layout") === "true",
 		options: {
 			direction,
 			compactLayout: params.get("compact") === "true",

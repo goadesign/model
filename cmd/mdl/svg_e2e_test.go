@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -367,6 +368,60 @@ func TestSVGSequencePreservesSpatialExport(t *testing.T) {
 	}
 	if !bytes.Contains(drawn, []byte("sequence-lifeline")) {
 		t.Fatal("sequence export does not include participant lifelines")
+	}
+}
+
+// TestSVGUsesSavedLayout reads a moved node, a bent route, and a newly placed
+// node back from the SVG produced by the CLI.
+func TestSVGUsesSavedLayout(t *testing.T) {
+	if !hasChrome() {
+		t.Skip("skipping: Chrome/Chromium not available in PATH")
+	}
+	const (
+		pkg  = "goa.design/model/cmd/mdl/testdata/savedlayout"
+		view = "Store"
+		edge = "e-charge"
+	)
+	movedPosition := map[string]float64{"x": 500, "y": 600}
+	neighborPosition := map[string]float64{"x": 2500, "y": 600}
+	bend := map[string]float64{"x": 1500, "y": 200}
+	layout := map[string]Layout{
+		view: {"orders": movedPosition, "billing": neighborPosition, edge: []map[string]float64{bend}},
+	}
+	raw, err := json.Marshal(layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	layoutPath := filepath.Join(dir, "saved.json")
+	if err := os.WriteFile(layoutPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config{dir: dir, views: SliceFlag{view}, layout: layoutPath, timeout: 30 * time.Second}
+	if err := runSVG(pkg, cfg); err != nil {
+		t.Fatalf("export saved arrangement: %v", err)
+	}
+	saved := make(map[string]Layout)
+	if err := (&Server{outDir: dir}).loadLayoutFromSVG(view+".svg", saved); err != nil {
+		t.Fatalf("read arrangement from exported SVG: %v", err)
+	}
+	drawn := saved[view]
+	for id, want := range map[string]map[string]float64{"orders": movedPosition, "billing": neighborPosition} {
+		position, ok := drawn[id].(map[string]any)
+		if !ok || position["x"] != want["x"] || position["y"] != want["y"] {
+			t.Errorf("node %s was drawn at %v instead of %v", id, position, want)
+		}
+	}
+	if _, ok := drawn["reports"].(map[string]any); !ok {
+		t.Errorf("the node added after saving the layout has no position: %v", drawn["reports"])
+	}
+	route, ok := drawn[edge].([]any)
+	if !ok || len(route) == 0 {
+		t.Fatalf("relationship %s has no bend in the SVG", edge)
+	}
+	point, ok := route[0].(map[string]any)
+	if !ok || point["x"] != bend["x"] || point["y"] != bend["y"] {
+		t.Errorf("relationship %s has bend %v instead of %v", edge, point, bend)
 	}
 }
 

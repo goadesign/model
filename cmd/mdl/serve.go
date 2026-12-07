@@ -29,6 +29,8 @@ type (
 		design []byte
 		lock   sync.RWMutex
 		outDir string
+		// savedSVGLayout is the fixed layout from the CLI export request.
+		savedSVGLayout []byte
 	}
 
 	// Layout represents position info saved for one view (diagram)
@@ -125,10 +127,14 @@ func (s *Server) handleLayoutData(w http.ResponseWriter, _ *http.Request) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	layouts, err := s.loadLayouts()
-	if err != nil {
-		s.handleError(w, fmt.Errorf("failed to load layouts: %w", err))
-		return
+	layouts := s.savedSVGLayout
+	if layouts == nil {
+		var err error
+		layouts, err = s.loadLayouts()
+		if err != nil {
+			s.handleError(w, fmt.Errorf("failed to load layouts: %w", err))
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")

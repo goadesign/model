@@ -23,20 +23,17 @@ import {
 	markedOutline, markedStrokeAttribute, markedStrokeSource, watchViewportPresentation,
 } from "../graph-view/viewport-presentation";
 import {sequenceStepID} from "../graph-view/sequence";
+import {applySavedLayout, bendsApart} from "../graph-view/saved-layout";
 import {elementStyle, parseView} from "../parseModel";
 import {
-	Box,
 	Identities,
 	isPosition,
 	loadSavedLayout,
 	ownBends,
-	parallelBends,
-	placeNewNodes,
 	Position,
 	SavedLayout,
 	tokenLayout,
 	tokenOf,
-	UnplacedNode,
 } from "./identity";
 import {
 	applyBadges,
@@ -56,12 +53,6 @@ type Model = Parameters<typeof parseView>[0];
 type Presentation = Parameters<typeof parseView>[3];
 /** SelectionTarget adds sequence notes to the model targets that can be selected. */
 type SelectionTarget = ViewerTarget | {kind: "note"; key: string};
-
-/** nodeGap separates nodes placed without a saved position from the others. */
-const nodeGap = 80;
-
-/** edgeGap separates relationships drawn between the same two nodes. */
-const edgeGap = 90;
 
 /** zoomStep is the factor one press of + or - zooms by. */
 const zoomStep = 1.2;
@@ -1080,43 +1071,8 @@ async function draw(
 		tokens.set(step.id, step.id);
 	}
 	const proposedIDs = addProposed(graph, model, proposal, ids, tokens);
-	const bent = new Set<string>();
-
-	const loaded = loadSavedLayout(saved, identities);
-	const placedIDs = identities.nodes.map(node => node.id).filter(id => !loaded.missing.includes(id));
-	if (placedIDs.length > 0) {
-		const layout: SavedLayout = {...loaded.layout};
-		const placed: Box[] = placedIDs.map(id => {
-			const node = graph.nodesMap.get(id);
-			const position = loaded.layout[id] as Position;
-			return {id, x: position.x, y: position.y, width: node.width, height: node.height};
-		});
-		const unplaced: UnplacedNode[] = graph.nodes()
-			.filter(node => !placedIDs.includes(node.id))
-			.map(node => ({
-				id: node.id,
-				width: node.width,
-				height: node.height,
-				neighbors: graph.edges
-					.filter(edge => edge.from.id === node.id || edge.to.id === node.id)
-					.map(edge => edge.from.id === node.id ? edge.to.id : edge.from.id),
-			}));
-		const direction = graph.layoutOptions.direction ?? "DOWN";
-		for (const [id, position] of placeNewNodes(placed, unplaced, direction, nodeGap)) {
-			layout[id] = position;
-		}
-		// Relationships between the same two nodes would be drawn on top of
-		// each other: bend apart those the user gave no route, and whose
-		// bend point the user did not remove.
-		const centers = new Map(graph.nodes().map(node => [node.id, layout[node.id] as Position]));
-		for (const [id, bend] of bendsApart(graph, centers)) {
-			if (!("e-" + id in layout) && !("e-" + id + "-deleted" in layout)) {
-				layout["e-" + id] = [{...bend, auto: true}];
-				bent.add(id);
-			}
-		}
-		graph.importLayout(layout as Parameters<GraphData["importLayout"]>[0]);
-	}
+	const restored = applySavedLayout(graph, saved);
+	const bent = restored ?? new Set<string>();
 
 	const view = buildGraph(graph, () => {}, "pan", (current, direction) =>
 		limitViewerZoom(graph, current * zoomStep ** -direction, current),
@@ -1124,7 +1080,7 @@ async function draw(
 	container.querySelector("svg")?.remove();
 	container.prepend(view.svg);
 	markProposed(graph, proposedIDs);
-	if (!graph.sequence && placedIDs.length === 0 && graph.nodes().length > 0) {
+	if (!graph.sequence && restored === undefined && graph.nodes().length > 0) {
 		await graph.autoLayout();
 	}
 
@@ -1279,17 +1235,6 @@ function relationshipStyles(drawing: Drawing, props: ModelViewerProps, selected:
 		highlighted: new Set([...(props.highlightedKeys ?? [])].flatMap(key => matchingIDs(drawing, key))),
 		selected: selected === null ? undefined : new Set(matchingIDs(drawing, selected)),
 	};
-}
-
-/**
- * bendsApart returns a bend point for each relationship of the graph that
- * runs between the same two nodes as another one, given where the nodes
- * are. Every such relationship has its place among its neighbors, whether
- * or not the user gave it a route of their own.
- */
-function bendsApart(graph: GraphData, centers: Map<string, Position>): Map<string, Position> {
-	const links = graph.edges.map(edge => ({id: edge.id, from: edge.from.id, to: edge.to.id}));
-	return parallelBends(links, centers, edgeGap);
 }
 
 /** transformOf returns the zoom and position of the drawing of the graph. */

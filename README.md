@@ -180,6 +180,19 @@ mdl gen goa.design/model/examples/basic/model -out design.json
 The generated file `design.json` contains a JSON representation of the
 [Design](https://pkg.go.dev/goa.design/model@v1.16.11/mdl#Design) struct.
 
+#### Exporting a saved layout
+
+Pass `-layout` to apply the positions and relationship bends saved for a view.
+The file contains one arrangement per view key, using the same format as the
+editor's `layout.json`.
+
+```bash
+mdl svg goa.design/model/examples/basic/model -view SystemContext -layout layout.json -dir gen
+```
+
+Elements added since the layout was saved are placed around the saved elements.
+Views with no saved positions use automatic layout.
+
 #### Exporting a sequence diagram
 
 To see who sends and receives each step in a dynamic view, export that view
