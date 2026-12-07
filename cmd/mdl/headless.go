@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
 )
 
@@ -33,6 +34,30 @@ type (
 // newRenderBroker creates an empty result matcher for one mdl svg process.
 func newRenderBroker() *renderBroker {
 	return &renderBroker{waiters: make(map[renderKey]chan headlessResult)}
+}
+
+// readSVGLayout captures and checks the layout file before any view is rendered.
+func readSVGLayout(path string) ([]byte, error) {
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read saved SVG layout: %w", err)
+	}
+	var views map[string]Layout
+	if err := json.Unmarshal(data, &views); err != nil {
+		return nil, fmt.Errorf("decode saved SVG layout %q: %w", path, err)
+	}
+	if views == nil {
+		return nil, fmt.Errorf("saved SVG layout %q must be an object keyed by view", path)
+	}
+	for key, layout := range views {
+		if layout == nil {
+			return nil, fmt.Errorf("saved SVG layout %q view %q must be an object", path, key)
+		}
+	}
+	return data, nil
 }
 
 // register creates the one result channel allowed for a view and model digest.

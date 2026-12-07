@@ -98,16 +98,17 @@ func TestHeadlessRenderURL(t *testing.T) {
 		"RIGHT",
 		true,
 		false,
+		true,
 	)
 	expected := "http://127.0.0.1:1234/headless.html?" +
-		"compact=true&digest=digest&direction=RIGHT&view=Orders+%26+Fulfillment"
+		"compact=true&digest=digest&direction=RIGHT&layout=true&view=Orders+%26+Fulfillment"
 	if actual != expected {
 		t.Fatalf("expected %q, got %q", expected, actual)
 	}
 }
 
 func TestHeadlessSequenceRenderURL(t *testing.T) {
-	actual := headlessRenderURL("http://127.0.0.1:1234", "digest", "Order flow", "", false, true)
+	actual := headlessRenderURL("http://127.0.0.1:1234", "digest", "Order flow", "", false, true, false)
 	expected := "http://127.0.0.1:1234/headless.html?digest=digest&sequence=true&view=Order+flow"
 	if actual != expected {
 		t.Fatalf("expected %q, got %q", expected, actual)

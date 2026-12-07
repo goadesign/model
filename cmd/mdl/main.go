@@ -40,6 +40,7 @@ type (
 		direction string
 		compact   bool
 		sequence  bool
+		layout    string
 		timeout   time.Duration
 		force     bool
 		skillName string
@@ -134,6 +135,7 @@ func parseArgs() config {
 	)
 	flag.BoolVar(&cfg.compact, "compact", false, "enable compact auto-layout")
 	flag.BoolVar(&cfg.sequence, "sequence", false, "draw dynamic views as sequences in a sequence subdirectory")
+	flag.StringVar(&cfg.layout, "layout", "", "saved layout.json to apply to spatial SVG views")
 	flag.DurationVar(&cfg.timeout, "timeout", cfg.timeout, "timeout per view (e.g. 15s)")
 	flag.BoolVar(&cfg.force, "force", false, "replace a locally modified installed skill")
 	flag.StringVar(&cfg.skillName, "name", "", "install one named diagram skill (default both)")
@@ -260,6 +262,13 @@ func runSVG(pkg string, cfg config) error {
 	if pkg == "" {
 		return fmt.Errorf(`missing PACKAGE argument, use "--help" for usage`)
 	}
+	if cfg.sequence && cfg.layout != "" {
+		return fmt.Errorf("remove -layout when exporting sequence views")
+	}
+	savedLayout, err := readSVGLayout(cfg.layout)
+	if err != nil {
+		return err
+	}
 
 	absDir, err := filepath.Abs(cfg.dir)
 	if err != nil {
@@ -303,6 +312,7 @@ func runSVG(pkg string, cfg config) error {
 	}
 
 	server := NewServer(design)
+	server.savedSVGLayout = savedLayout
 	digest, err := designDigest(design)
 	if err != nil {
 		return err
@@ -461,7 +471,7 @@ func renderViewHeadless(
 	defer unregister()
 
 	deadline := time.Now().Add(cfg.timeout)
-	renderURL := headlessRenderURL(baseURL, modelDigest, viewID, direction, cfg.compact, cfg.sequence)
+	renderURL := headlessRenderURL(baseURL, modelDigest, viewID, direction, cfg.compact, cfg.sequence, cfg.layout != "")
 	if err := exec(renderURL, time.Until(deadline)); err != nil {
 		return fmt.Errorf("open headless page: %w", err)
 	}
@@ -496,7 +506,7 @@ func headlessRenderURL(
 	modelDigest string,
 	viewID string,
 	direction string,
-	compact, sequence bool,
+	compact, sequence, savedLayout bool,
 ) string {
 	query := url.Values{
 		"digest": {modelDigest},
@@ -510,6 +520,9 @@ func headlessRenderURL(
 	}
 	if sequence {
 		query.Set("sequence", "true")
+	}
+	if savedLayout {
+		query.Set("layout", "true")
 	}
 	return baseURL + "/headless.html?" + query.Encode()
 }
@@ -632,7 +645,7 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "  %s gen PACKAGE [FLAGS]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "    Generate a JSON representation of the design described in PACKAGE.\n")
 	fmt.Fprintf(os.Stderr, "  %s svg PACKAGE [FLAGS]\n", os.Args[0])
-	fmt.Fprintf(os.Stderr, "    Auto-layout and export SVG diagram(s) for the design described in PACKAGE.\n")
+	fmt.Fprintf(os.Stderr, "    Export SVG diagram(s) using auto-layout or the positions in a saved layout.\n")
 	fmt.Fprintf(os.Stderr, "  %s skill install [-name SKILL] [-force]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "    Install Model diagram skills for detected coding agents.\n")
 	fmt.Fprintf(os.Stderr, "  %s viewer-bundle -out DIR\n", os.Args[0])
