@@ -193,6 +193,14 @@ mdl svg goa.design/model/examples/basic/model -view SystemContext -layout layout
 Elements added since the layout was saved are placed around the saved elements.
 Views with no saved positions use automatic layout.
 
+#### Exporting evaluated JSON
+
+Use `-model` to export the exact views in a JSON file produced by `mdl gen`.
+
+```bash
+mdl svg -model design.json -view SystemContext -dir gen
+```
+
 #### Exporting a sequence diagram
 
 To see who sends and receives each step in a dynamic view, export that view

@@ -371,6 +371,45 @@ func TestSVGSequencePreservesSpatialExport(t *testing.T) {
 	}
 }
 
+// TestSVGFromModelJSON renders a sequence view whose only saved name is in
+// the evaluated JSON passed to the CLI.
+func TestSVGFromModelJSON(t *testing.T) {
+	if !hasChrome() {
+		t.Skip("skipping: Chrome/Chromium not available in PATH")
+	}
+	design, err := loadDesign("goa.design/model/examples/big_bank_plc/model", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(design.Views.DynamicViews) == 0 {
+		t.Fatal("the example must declare a dynamic view")
+	}
+	const view = "ReviewedSignIn"
+	design.Views.DynamicViews[0].Key = view
+	modelBytes, err := json.Marshal(design)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	source := filepath.Join(dir, "design.json")
+	if err := os.WriteFile(source, modelBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config{
+		dir: dir, modelJSON: source, views: SliceFlag{view}, sequence: true, timeout: 30 * time.Second,
+	}
+	if err := runSVG("", cfg); err != nil {
+		t.Fatalf("export the evaluated view: %v", err)
+	}
+	svg, err := os.ReadFile(filepath.Join(dir, "sequence", view+".svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(svg, []byte("sequence-lifeline")) || !bytes.Contains(svg, []byte(view)) {
+		t.Fatal("exported SVG does not show the selected sequence view")
+	}
+}
+
 // TestSVGUsesSavedLayout reads a moved node, a bent route, and a newly placed
 // node back from the SVG produced by the CLI.
 func TestSVGUsesSavedLayout(t *testing.T) {

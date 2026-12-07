@@ -4,11 +4,76 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"goa.design/model/mdl"
 )
+
+// TestSVGRejectsInvalidArguments exercises the CLI argument parser before SVG
+// export reads a design or starts a browser.
+func TestSVGRejectsInvalidArguments(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "design.json")
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "neither source", want: "provide one Go design package or one -model JSON file"},
+		{
+			name: "both sources",
+			args: []string{"pkg/model", "-model", path},
+			want: "provide one Go design package or one -model JSON file",
+		},
+		{
+			name: "trailing package",
+			args: []string{"-model", path, "pkg/model"},
+			want: `unexpected svg argument "pkg/model"`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			args := append([]string{"run", ".", "svg"}, test.args...)
+			cmd := exec.CommandContext(t.Context(), "go", args...)
+			output, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(output), test.want) {
+				t.Fatalf("want %q, got %v: %s", test.want, err, output)
+			}
+		})
+	}
+}
+
+// TestReadSVGModelRefusesInvalidInput checks the errors reported before export.
+func TestReadSVGModelRefusesInvalidInput(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{name: "missing file", want: "read Model JSON"},
+		{name: "malformed JSON", content: `{"model":`, want: "decode Model JSON"},
+		{name: "missing model", content: `{"views":{}}`, want: "must contain a model and its views"},
+		{name: "missing views", content: `{"model":{}}`, want: "must contain a model and its views"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "design.json")
+			if test.content != "" {
+				if err := os.WriteFile(path, []byte(test.content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := readSVGModel(path)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("want %q, got %v", test.want, err)
+			}
+		})
+	}
+}
 
 func TestCollectViewKeys(t *testing.T) {
 	d := &mdl.Design{
