@@ -1,14 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
-	"net"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,10 +17,7 @@ import (
 	"goa.design/model/codegen"
 	"goa.design/model/mdl"
 	model "goa.design/model/pkg"
-
-	cdnetwork "github.com/chromedp/cdproto/network"
-	cdruntime "github.com/chromedp/cdproto/runtime"
-	"github.com/chromedp/chromedp"
+	"goa.design/model/svg"
 )
 
 type (
@@ -265,8 +260,8 @@ func serve(out, pkg string, port int, devdist string, debug bool) error {
 	return server.Serve(out, devdist, port)
 }
 
-// runSVG serves one fixed model, renders selected views in one browser process,
-// and saves only matched, validated browser results.
+// runSVG loads the requested Model, then atomically writes each completed
+// diagram returned by the shared renderer.
 func runSVG(pkg string, cfg config) error {
 	if (pkg == "") == (cfg.modelJSON == "") {
 		return fmt.Errorf("provide one Go design package or one -model JSON file")
@@ -274,381 +269,62 @@ func runSVG(pkg string, cfg config) error {
 	if cfg.sequence && cfg.layout != "" {
 		return fmt.Errorf("remove -layout when exporting sequence views")
 	}
-	savedLayout, err := readSVGLayout(cfg.layout)
+	options := svg.Options{
+		Views: cfg.views, All: cfg.all, Direction: cfg.direction, Compact: cfg.compact, Sequence: cfg.sequence,
+		Timeout: cfg.timeout, Port: cfg.port, BrowserPath: os.Getenv("CHROME_BIN"),
+	}
+	if cfg.debug {
+		options.Debug = os.Stderr
+	}
+	if cfg.devdist != "" {
+		options.Assets = os.DirFS(cfg.devdist)
+	}
+	if cfg.layout != "" {
+		layout, err := os.ReadFile(cfg.layout)
+		if err != nil {
+			return fmt.Errorf("read saved SVG layout: %w", err)
+		}
+		if len(layout) == 0 {
+			return fmt.Errorf("saved SVG layout %q is empty", cfg.layout)
+		}
+		options.LayoutJSON = string(layout)
+	}
+	data, err := svgInput(pkg, cfg)
 	if err != nil {
 		return err
 	}
-	var design *mdl.Design
-	if cfg.modelJSON != "" {
-		design, err = readSVGModel(cfg.modelJSON)
-	} else {
-		design, err = loadDesign(pkg, cfg.debug)
-	}
-	if err != nil {
-		return err
-	}
-
-	absDir, err := filepath.Abs(cfg.dir)
+	outDir, err := filepath.Abs(cfg.dir)
 	if err != nil {
 		return err
 	}
 	if cfg.sequence {
-		absDir = filepath.Join(absDir, "sequence")
+		outDir = filepath.Join(outDir, "sequence")
 	}
-	if err := os.MkdirAll(absDir, 0700); err != nil {
+	if err := os.MkdirAll(outDir, 0700); err != nil {
 		return err
 	}
 
-	viewKeys := collectViewKeys(design, cfg.sequence)
-	if cfg.sequence && len(viewKeys) == 0 {
-		return fmt.Errorf("the design has no dynamic views to draw as sequences")
-	}
-	selected := make([]string, 0)
-	if cfg.all || len(cfg.views) == 0 && !cfg.all {
-		// default to all if nothing specified
-		selected = viewKeys
-	}
-	if len(cfg.views) > 0 {
-		m := make(map[string]bool)
-		for _, k := range viewKeys {
-			m[k] = true
+	diagrams, renderErr := svg.Render(context.Background(), string(data), options)
+	server := &Server{outDir: outDir}
+	for _, diagram := range diagrams {
+		if err := server.storeSVG(diagram.View, bytes.NewReader(diagram.SVG)); err != nil {
+			return errors.Join(renderErr, err)
 		}
-		for _, v := range cfg.views {
-			if !m[v] {
-				return fmt.Errorf("unknown view %q; known views: %s", v, strings.Join(viewKeys, ", "))
-			}
-			selected = append(selected, v)
-		}
+		fmt.Println("Saved:", filepath.Join(outDir, diagram.View+".svg"))
 	}
-	if len(selected) == 0 {
-		return fmt.Errorf("no views to render; use --all or --view")
-	}
+	return renderErr
+}
 
-	server := NewServer(design)
-	server.savedSVGLayout = savedLayout
-	digest, err := designDigest(design)
+// svgInput returns evaluated Model JSON from one file or Go package.
+func svgInput(pkg string, cfg config) ([]byte, error) {
+	if cfg.modelJSON == "" {
+		return codegen.JSON(pkg, cfg.debug)
+	}
+	data, err := os.ReadFile(cfg.modelJSON)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("read Model JSON: %w", err)
 	}
-	broker := newRenderBroker()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/headless/result", broker.handleResult)
-
-	listener, err := net.Listen("tcp", listenAddress(cfg.port))
-	if err != nil {
-		return fmt.Errorf("bind headless server: %w", err)
-	}
-
-	httpServer := &http.Server{
-		ReadHeaderTimeout: 3 * time.Second,
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		done <- server.ServeOnListener(absDir, cfg.devdist, httpServer, mux, listener)
-	}()
-
-	baseURL := "http://" + listener.Addr().String()
-	if err := renderViewsHeadless(baseURL, digest, selected, cfg, broker, server); err != nil {
-		if closeErr := httpServer.Close(); closeErr != nil {
-			return fmt.Errorf("%w; close headless server: %v", err, closeErr)
-		}
-		return err
-	}
-
-	if err := httpServer.Close(); err != nil {
-		return fmt.Errorf("close headless server: %w", err)
-	}
-	select {
-	case err := <-done:
-		if err != nil && err != http.ErrServerClosed {
-			return fmt.Errorf("headless server: %w", err)
-		}
-	case <-time.After(2 * time.Second):
-		return fmt.Errorf("timeout stopping headless server")
-	}
-	return nil
-}
-
-// designDigest gives every browser result the identity of the exact model JSON.
-func designDigest(design *mdl.Design) (string, error) {
-	data, err := json.Marshal(design)
-	if err != nil {
-		return "", fmt.Errorf("serialize design digest: %w", err)
-	}
-	digest := sha256.Sum256(data)
-	return fmt.Sprintf("%x", digest), nil
-}
-
-// listenAddress uses a caller port or asks the operating system for a free one.
-func listenAddress(port int) string {
-	if port == 0 {
-		return "127.0.0.1:0"
-	}
-	return fmt.Sprintf("127.0.0.1:%d", port)
-}
-
-// collectViewKeys lists the views available for the requested presentation.
-func collectViewKeys(d *mdl.Design, sequence bool) []string {
-	var keys []string
-	if d.Views == nil {
-		return keys
-	}
-	add := func(vs []*mdl.ViewProps) {
-		for _, vp := range vs {
-			if vp != nil && vp.Key != "" {
-				keys = append(keys, vp.Key)
-			}
-		}
-	}
-	if sequence {
-		for _, v := range d.Views.DynamicViews {
-			if v != nil {
-				add([]*mdl.ViewProps{v.ViewProps})
-			}
-		}
-		return keys
-	}
-	for _, v := range d.Views.LandscapeViews {
-		if v != nil {
-			add([]*mdl.ViewProps{v.ViewProps})
-		}
-	}
-	for _, v := range d.Views.ContextViews {
-		if v != nil {
-			add([]*mdl.ViewProps{v.ViewProps})
-		}
-	}
-	for _, v := range d.Views.ContainerViews {
-		if v != nil {
-			add([]*mdl.ViewProps{v.ViewProps})
-		}
-	}
-	for _, v := range d.Views.ComponentViews {
-		if v != nil {
-			add([]*mdl.ViewProps{v.ViewProps})
-		}
-	}
-	for _, v := range d.Views.DynamicViews {
-		if v != nil {
-			add([]*mdl.ViewProps{v.ViewProps})
-		}
-	}
-	for _, v := range d.Views.DeploymentViews {
-		if v != nil {
-			add([]*mdl.ViewProps{v.ViewProps})
-		}
-	}
-	// FilteredViews base on different struct, but still has Key
-	for _, v := range d.Views.FilteredViews {
-		if v != nil && v.Key != "" {
-			keys = append(keys, v.Key)
-		}
-	}
-	return keys
-}
-
-// renderViewsHeadless reuses one browser process and waits for typed HTTP results.
-func renderViewsHeadless(
-	baseURL string,
-	modelDigest string,
-	views []string,
-	cfg config,
-	broker *renderBroker,
-	server *Server,
-) error {
-	direction, err := normalizeLayoutDirection(cfg.direction)
-	if err != nil {
-		return err
-	}
-	return withChromedp(cfg.timeout, cfg.debug, func(exec navigateExec) error {
-		for _, viewID := range views {
-			if err := renderViewHeadless(
-				baseURL,
-				modelDigest,
-				viewID,
-				direction,
-				cfg,
-				broker,
-				server,
-				exec,
-			); err != nil {
-				return fmt.Errorf("render %s: %w", viewID, err)
-			}
-		}
-		return nil
-	})
-}
-
-// renderViewHeadless waits for the exact view and model result before saving it.
-func renderViewHeadless(
-	baseURL string,
-	modelDigest string,
-	viewID string,
-	direction string,
-	cfg config,
-	broker *renderBroker,
-	server *Server,
-	exec navigateExec,
-) error {
-	results, unregister, err := broker.register(viewID, modelDigest)
-	if err != nil {
-		return err
-	}
-	defer unregister()
-
-	deadline := time.Now().Add(cfg.timeout)
-	renderURL := headlessRenderURL(baseURL, modelDigest, viewID, direction, cfg.compact, cfg.sequence, cfg.layout != "")
-	if err := exec(renderURL, time.Until(deadline)); err != nil {
-		return fmt.Errorf("open headless page: %w", err)
-	}
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
-		return fmt.Errorf("timeout waiting for browser result")
-	}
-	timer := time.NewTimer(remaining)
-	defer timer.Stop()
-
-	var result headlessResult
-	select {
-	case result = <-results:
-	case <-timer.C:
-		return fmt.Errorf("timeout waiting for browser result")
-	}
-	if result.Status == "error" {
-		return fmt.Errorf("browser failed: %s", result.Error)
-	}
-
-	err = server.storeSVG(viewID, strings.NewReader(result.SVG))
-	if err != nil {
-		return fmt.Errorf("save SVG: %w", err)
-	}
-	fmt.Println("Saved:", filepath.Join(server.outDir, viewID+".svg"))
-	return nil
-}
-
-// headlessRenderURL encodes one view request without relying on router state.
-func headlessRenderURL(
-	baseURL string,
-	modelDigest string,
-	viewID string,
-	direction string,
-	compact, sequence, savedLayout bool,
-) string {
-	query := url.Values{
-		"digest": {modelDigest},
-		"view":   {viewID},
-	}
-	if direction != "" {
-		query.Set("direction", direction)
-	}
-	if compact {
-		query.Set("compact", "true")
-	}
-	if sequence {
-		query.Set("sequence", "true")
-	}
-	if savedLayout {
-		query.Set("layout", "true")
-	}
-	return baseURL + "/headless.html?" + query.Encode()
-}
-
-func normalizeLayoutDirection(direction string) (string, error) {
-	normalized := strings.ToUpper(direction)
-	switch normalized {
-	case "", "DOWN", "UP", "LEFT", "RIGHT":
-		return normalized, nil
-	default:
-		return "", fmt.Errorf(
-			"invalid auto-layout direction %q: use DOWN, UP, LEFT, or RIGHT",
-			direction,
-		)
-	}
-}
-
-// navigateExec opens one isolated page in the shared browser process.
-type navigateExec func(url string, timeout time.Duration) error
-
-// withChromedp wraps the chromedp session lifecycle
-func withChromedp(timeout time.Duration, debug bool, fn func(exec navigateExec) error) error {
-	return chromedpExec(timeout, debug, fn)
-}
-
-// chromedpExec encapsulates direct chromedp usage.
-func chromedpExec(timeout time.Duration, debug bool, fn func(exec navigateExec) error) error {
-	// Use an explicit exec allocator with flags suitable for CI environments
-	allocatorOpts := append(chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.WSURLReadTimeout(timeout),
-		chromedp.DisableGPU,
-		chromedp.Flag("no-sandbox", true),
-		chromedp.Flag("disable-setuid-sandbox", true),
-	)
-	if chromeBin := os.Getenv("CHROME_BIN"); chromeBin != "" {
-		allocatorOpts = append(allocatorOpts, chromedp.ExecPath(chromeBin))
-	}
-	if debug {
-		allocatorOpts = append(allocatorOpts, chromedp.CombinedOutput(os.Stderr))
-	}
-	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), allocatorOpts...)
-	defer allocCancel()
-
-	ctx, cancel := chromedp.NewContext(allocCtx)
-	defer cancel()
-	tabCtx, tabCancel := chromedp.NewContext(ctx)
-	defer tabCancel()
-	if err := chromedp.Run(tabCtx); err != nil {
-		return fmt.Errorf("start headless browser tab: %w", err)
-	}
-	if debug {
-		if err := chromedp.Run(tabCtx, cdnetwork.Enable()); err != nil {
-			return fmt.Errorf("enable browser network diagnostics: %w", err)
-		}
-		chromedp.ListenTarget(tabCtx, func(event any) {
-			switch typed := event.(type) {
-			case *cdruntime.EventExceptionThrown:
-				fmt.Fprintf(
-					os.Stderr,
-					"browser exception: %v\n",
-					typed.ExceptionDetails,
-				)
-			case *cdruntime.EventConsoleAPICalled:
-				for _, argument := range typed.Args {
-					fmt.Fprintf(
-						os.Stderr,
-						"browser console: %s %s\n",
-						argument.Description,
-						string(argument.Value),
-					)
-				}
-			case *cdnetwork.EventRequestWillBeSent:
-				fmt.Fprintf(os.Stderr, "browser request: %s\n", typed.Request.URL)
-			case *cdnetwork.EventResponseReceived:
-				fmt.Fprintf(
-					os.Stderr,
-					"browser response: %d %s\n",
-					typed.Response.Status,
-					typed.Response.URL,
-				)
-			case *cdnetwork.EventLoadingFailed:
-				fmt.Fprintf(os.Stderr, "browser request failed: %s\n", typed.ErrorText)
-			}
-		})
-	}
-
-	exec := func(url string, timeout time.Duration) error {
-		if timeout <= 0 {
-			return fmt.Errorf("browser navigation deadline exceeded")
-		}
-		navCtx, navCancel := context.WithTimeout(tabCtx, timeout)
-		defer navCancel()
-		if err := chromedp.Run(navCtx, chromedp.Navigate(url)); err != nil {
-			return fmt.Errorf("navigate browser: %w", err)
-		}
-		return nil
-	}
-
-	return fn(exec)
+	return data, nil
 }
 
 func loadDesign(pkg string, debug bool) (*mdl.Design, error) {

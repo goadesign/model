@@ -1,16 +1,15 @@
-// This file matches browser render results to the exact CLI request that
+// This file matches browser render results to the exact render request that
 // started them. View IDs and model digests prevent one run from accepting
 // another run's output.
-package main
+package svg
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"sync"
-
-	"goa.design/model/mdl"
+	"time"
 )
 
 type (
@@ -33,49 +32,9 @@ type (
 	}
 )
 
-// newRenderBroker creates an empty result matcher for one mdl svg process.
+// newRenderBroker creates an empty result matcher for one render call.
 func newRenderBroker() *renderBroker {
 	return &renderBroker{waiters: make(map[renderKey]chan headlessResult)}
-}
-
-// readSVGLayout captures and checks the layout file before any view is rendered.
-func readSVGLayout(path string) ([]byte, error) {
-	if path == "" {
-		return nil, nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read saved SVG layout: %w", err)
-	}
-	var views map[string]Layout
-	if err := json.Unmarshal(data, &views); err != nil {
-		return nil, fmt.Errorf("decode saved SVG layout %q: %w", path, err)
-	}
-	if views == nil {
-		return nil, fmt.Errorf("saved SVG layout %q must be an object keyed by view", path)
-	}
-	for key, layout := range views {
-		if layout == nil {
-			return nil, fmt.Errorf("saved SVG layout %q view %q must be an object", path, key)
-		}
-	}
-	return data, nil
-}
-
-// readSVGModel reads an evaluated Model JSON snapshot before any view renders.
-func readSVGModel(path string) (*mdl.Design, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read Model JSON: %w", err)
-	}
-	var design mdl.Design
-	if err := json.Unmarshal(data, &design); err != nil {
-		return nil, fmt.Errorf("decode Model JSON %q: %w", path, err)
-	}
-	if design.Model == nil || design.Views == nil {
-		return nil, fmt.Errorf("design JSON %q must contain a model and its views", path)
-	}
-	return &design, nil
 }
 
 // register creates the one result channel allowed for a view and model digest.
@@ -150,4 +109,31 @@ func validateHeadlessResult(result headlessResult) error {
 		return fmt.Errorf("invalid render status %q", result.Status)
 	}
 	return nil
+}
+
+// renderView waits for the registered browser result or the view deadline.
+func renderView(
+	ctx context.Context, broker *renderBroker, navigate navigateExec, view, digest, url string, timeout time.Duration,
+) (string, error) {
+	results, unregister, err := broker.register(view, digest)
+	if err != nil {
+		return "", err
+	}
+	defer unregister()
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	if err := navigate(url, time.Until(deadline)); err != nil {
+		return "", fmt.Errorf("open headless page: %w", err)
+	}
+	select {
+	case result := <-results:
+		if result.Status == "error" {
+			return "", fmt.Errorf("browser failed: %s", result.Error)
+		}
+		return result.SVG, nil
+	case <-ctx.Done():
+		return "", fmt.Errorf("wait for browser result: %w", ctx.Err())
+	}
 }

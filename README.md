@@ -201,6 +201,16 @@ Use `-model` to export the exact views in a JSON file produced by `mdl gen`.
 mdl svg -model design.json -view SystemContext -dir gen
 ```
 
+Go applications can render evaluated JSON with the `goa.design/model/svg`
+package. Pass the `mdl gen` output as a string and use the returned SVG bytes
+directly. Rendering uses Chrome or Chromium and observes the caller's context.
+
+```go
+diagrams, err := svg.Render(ctx, evaluatedModelJSON, svg.Options{
+    Views: []string{"SystemContext"},
+})
+```
+
 #### Exporting a sequence diagram
 
 To see who sends and receives each step in a dynamic view, export that view

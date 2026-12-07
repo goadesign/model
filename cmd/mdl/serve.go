@@ -2,11 +2,9 @@ package main
 
 import (
 	"bytes"
-	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -16,12 +14,10 @@ import (
 	"sync"
 	"time"
 
+	"goa.design/model/cmd/mdl/webapp"
 	"goa.design/model/mdl"
 	model "goa.design/model/pkg"
 )
-
-//go:embed webapp/dist/*
-var distFS embed.FS
 
 type (
 	// Server implements a HTTP server with 4 endpoints for the model diagram editor
@@ -29,8 +25,6 @@ type (
 		design []byte
 		lock   sync.RWMutex
 		outDir string
-		// savedSVGLayout is the fixed layout from the CLI export request.
-		savedSVGLayout []byte
 	}
 
 	// Layout represents position info saved for one view (diagram)
@@ -74,8 +68,7 @@ func (s *Server) setupRoutesToMux(mux *http.ServeMux, devDistPath string) {
 		mux.Handle("/", http.FileServer(fs))
 	} else {
 		// Production mode: serve from embedded files
-		sub, _ := fs.Sub(distFS, "webapp/dist")
-		mux.Handle("/", http.FileServer(http.FS(sub)))
+		mux.Handle("/", http.FileServer(http.FS(webapp.Assets())))
 	}
 
 	// API endpoints
@@ -127,14 +120,10 @@ func (s *Server) handleLayoutData(w http.ResponseWriter, _ *http.Request) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	layouts := s.savedSVGLayout
-	if layouts == nil {
-		var err error
-		layouts, err = s.loadLayouts()
-		if err != nil {
-			s.handleError(w, fmt.Errorf("failed to load layouts: %w", err))
-			return
-		}
+	layouts, err := s.loadLayouts()
+	if err != nil {
+		s.handleError(w, fmt.Errorf("failed to load layouts: %w", err))
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")

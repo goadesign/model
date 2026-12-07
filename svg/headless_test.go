@@ -1,4 +1,4 @@
-package main
+package svg
 
 import (
 	"bytes"
@@ -9,14 +9,14 @@ import (
 
 func TestRenderBrokerMatchesViewAndDigest(t *testing.T) {
 	broker := newRenderBroker()
-	results, unregister, err := broker.register("AURA Services", "digest")
+	results, unregister, err := broker.register("Order services", "digest")
 	if err != nil {
 		t.Fatalf("register render: %v", err)
 	}
 	defer unregister()
 
 	body := bytes.NewBufferString(
-		`{"status":"complete","viewId":"AURA Services","modelDigest":"digest","svg":"<svg/>"}`,
+		`{"status":"complete","viewId":"Order services","modelDigest":"digest","svg":"<svg/>"}`,
 	)
 	request := httptest.NewRequest(http.MethodPost, "/headless/result", body)
 	response := httptest.NewRecorder()
@@ -25,7 +25,7 @@ func TestRenderBrokerMatchesViewAndDigest(t *testing.T) {
 		t.Fatalf("expected accepted result, got %d: %s", response.Code, response.Body.String())
 	}
 	result := <-results
-	if result.ViewID != "AURA Services" || result.ModelDigest != "digest" {
+	if result.ViewID != "Order services" || result.ModelDigest != "digest" {
 		t.Fatalf("received wrong result: %#v", result)
 	}
 }
