@@ -41,6 +41,7 @@ type (
 		compact   bool
 		sequence  bool
 		layout    string
+		modelJSON string
 		timeout   time.Duration
 		force     bool
 		skillName string
@@ -65,6 +66,9 @@ func main() {
 	}
 
 	cmd, pkg := parseCommand()
+	if cfg.modelJSON != "" && cmd != "svg" {
+		fail("-model is available on the svg command")
+	}
 
 	var err error
 	switch cmd {
@@ -73,7 +77,11 @@ func main() {
 	case "serve":
 		err = startServer(pkg, cfg)
 	case "svg":
-		err = runSVG(pkg, cfg)
+		if flag.NArg() > 0 {
+			err = fmt.Errorf("unexpected svg argument %q; put the Go design package before flags", flag.Arg(0))
+		} else {
+			err = runSVG(pkg, cfg)
+		}
 	case "skill":
 		if pkg != "install" {
 			err = fmt.Errorf(`unknown skill command %q, expected "install"`, pkg)
@@ -136,6 +144,7 @@ func parseArgs() config {
 	flag.BoolVar(&cfg.compact, "compact", false, "enable compact auto-layout")
 	flag.BoolVar(&cfg.sequence, "sequence", false, "draw dynamic views as sequences in a sequence subdirectory")
 	flag.StringVar(&cfg.layout, "layout", "", "saved layout.json to apply to spatial SVG views")
+	flag.StringVar(&cfg.modelJSON, "model", "", "evaluated Model JSON to render with svg")
 	flag.DurationVar(&cfg.timeout, "timeout", cfg.timeout, "timeout per view (e.g. 15s)")
 	flag.BoolVar(&cfg.force, "force", false, "replace a locally modified installed skill")
 	flag.StringVar(&cfg.skillName, "name", "", "install one named diagram skill (default both)")
@@ -259,13 +268,22 @@ func serve(out, pkg string, port int, devdist string, debug bool) error {
 // runSVG serves one fixed model, renders selected views in one browser process,
 // and saves only matched, validated browser results.
 func runSVG(pkg string, cfg config) error {
-	if pkg == "" {
-		return fmt.Errorf(`missing PACKAGE argument, use "--help" for usage`)
+	if (pkg == "") == (cfg.modelJSON == "") {
+		return fmt.Errorf("provide one Go design package or one -model JSON file")
 	}
 	if cfg.sequence && cfg.layout != "" {
 		return fmt.Errorf("remove -layout when exporting sequence views")
 	}
 	savedLayout, err := readSVGLayout(cfg.layout)
+	if err != nil {
+		return err
+	}
+	var design *mdl.Design
+	if cfg.modelJSON != "" {
+		design, err = readSVGModel(cfg.modelJSON)
+	} else {
+		design, err = loadDesign(pkg, cfg.debug)
+	}
 	if err != nil {
 		return err
 	}
@@ -278,11 +296,6 @@ func runSVG(pkg string, cfg config) error {
 		absDir = filepath.Join(absDir, "sequence")
 	}
 	if err := os.MkdirAll(absDir, 0700); err != nil {
-		return err
-	}
-
-	design, err := loadDesign(pkg, cfg.debug)
-	if err != nil {
 		return err
 	}
 
@@ -390,27 +403,41 @@ func collectViewKeys(d *mdl.Design, sequence bool) []string {
 	}
 	if sequence {
 		for _, v := range d.Views.DynamicViews {
-			add([]*mdl.ViewProps{v.ViewProps})
+			if v != nil {
+				add([]*mdl.ViewProps{v.ViewProps})
+			}
 		}
 		return keys
 	}
 	for _, v := range d.Views.LandscapeViews {
-		add([]*mdl.ViewProps{v.ViewProps})
+		if v != nil {
+			add([]*mdl.ViewProps{v.ViewProps})
+		}
 	}
 	for _, v := range d.Views.ContextViews {
-		add([]*mdl.ViewProps{v.ViewProps})
+		if v != nil {
+			add([]*mdl.ViewProps{v.ViewProps})
+		}
 	}
 	for _, v := range d.Views.ContainerViews {
-		add([]*mdl.ViewProps{v.ViewProps})
+		if v != nil {
+			add([]*mdl.ViewProps{v.ViewProps})
+		}
 	}
 	for _, v := range d.Views.ComponentViews {
-		add([]*mdl.ViewProps{v.ViewProps})
+		if v != nil {
+			add([]*mdl.ViewProps{v.ViewProps})
+		}
 	}
 	for _, v := range d.Views.DynamicViews {
-		add([]*mdl.ViewProps{v.ViewProps})
+		if v != nil {
+			add([]*mdl.ViewProps{v.ViewProps})
+		}
 	}
 	for _, v := range d.Views.DeploymentViews {
-		add([]*mdl.ViewProps{v.ViewProps})
+		if v != nil {
+			add([]*mdl.ViewProps{v.ViewProps})
+		}
 	}
 	// FilteredViews base on different struct, but still has Key
 	for _, v := range d.Views.FilteredViews {
@@ -645,6 +672,7 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "  %s gen PACKAGE [FLAGS]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "    Generate a JSON representation of the design described in PACKAGE.\n")
 	fmt.Fprintf(os.Stderr, "  %s svg PACKAGE [FLAGS]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "  %s svg -model DESIGN.json [FLAGS]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "    Export SVG diagram(s) using auto-layout or the positions in a saved layout.\n")
 	fmt.Fprintf(os.Stderr, "  %s skill install [-name SKILL] [-force]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "    Install Model diagram skills for detected coding agents.\n")

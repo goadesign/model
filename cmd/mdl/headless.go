@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"sync"
+
+	"goa.design/model/mdl"
 )
 
 type (
@@ -58,6 +60,22 @@ func readSVGLayout(path string) ([]byte, error) {
 		}
 	}
 	return data, nil
+}
+
+// readSVGModel reads an evaluated Model JSON snapshot before any view renders.
+func readSVGModel(path string) (*mdl.Design, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read Model JSON: %w", err)
+	}
+	var design mdl.Design
+	if err := json.Unmarshal(data, &design); err != nil {
+		return nil, fmt.Errorf("decode Model JSON %q: %w", path, err)
+	}
+	if design.Model == nil || design.Views == nil {
+		return nil, fmt.Errorf("design JSON %q must contain a model and its views", path)
+	}
+	return &design, nil
 }
 
 // register creates the one result channel allowed for a view and model digest.
