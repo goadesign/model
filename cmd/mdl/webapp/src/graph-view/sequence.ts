@@ -149,7 +149,7 @@ function drawArrow(step: SequenceLink, prefix: string, arrows: SVGGElement, top:
 	const maxHeaderWidth = Math.max(72, Math.min(labelWidth, span - sidePadding));
 
 	let badge: SVGGElement | undefined;
-	let label: {text: SVGElement; width: number; height: number} | undefined;
+	let label: SVGElement | undefined;
 	let headerHeight = 0;
 	let contentLeft = Math.min(from, end);
 	let contentRight = Math.max(from, end);
@@ -160,16 +160,16 @@ function drawArrow(step: SequenceLink, prefix: string, arrows: SVGGElement, top:
 		const totalWidth = badgeSize.width + badgeGap + measured.width;
 		const leftEdge = x - totalWidth / 2;
 		badge = drawOrderBadge(order, badgeSize, step.response, leftEdge, top);
-		label = renderLabelLines(measured.lines, measured.width, font, color, leftEdge + badgeSize.width + badgeGap, top, "start");
-		headerHeight = Math.max(badgeSize.height, label.height);
+		label = renderLabelLines(measured.lines, font, color, leftEdge + badgeSize.width + badgeGap, top, "start");
+		headerHeight = Math.max(badgeSize.height, measured.height);
 		contentLeft = Math.min(contentLeft, leftEdge);
 		contentRight = Math.max(contentRight, leftEdge + totalWidth);
 	} else if (text) {
 		const measured = wrapLabelLines(text, maxHeaderWidth, font);
-		label = renderLabelLines(measured.lines, measured.width, font, color, x, top, "middle");
-		headerHeight = label.height;
-		contentLeft = Math.min(contentLeft, x - label.width / 2);
-		contentRight = Math.max(contentRight, x + label.width / 2);
+		label = renderLabelLines(measured.lines, font, color, x, top, "middle");
+		headerHeight = measured.height;
+		contentLeft = Math.min(contentLeft, x - measured.width / 2);
+		contentRight = Math.max(contentRight, x + measured.width / 2);
 	} else if (badgeSize) {
 		const leftEdge = x - badgeSize.width / 2;
 		badge = drawOrderBadge(order, badgeSize, step.response, leftEdge, top);
@@ -196,7 +196,7 @@ function drawArrow(step: SequenceLink, prefix: string, arrows: SVGGElement, top:
 		group.append(badge);
 	}
 	if (label) {
-		group.append(label.text);
+		group.append(label);
 	}
 	group.append(path, title);
 	step.edge.ref = group;
@@ -242,10 +242,9 @@ function drawNote(step: SequenceNote, prefix: string, rows: SVGGElement, top: nu
 	if (measured) {
 		const textX = badgeSize ? left + notePaddingX + badgeSize.width + badgeGap : x;
 		const anchor = badgeSize ? "start" : "middle";
-		const label = renderLabelLines(
-			measured.lines, measured.width, font, "var(--mdl-text, #334155)", textX, top + notePaddingY, anchor,
-		);
-		group.append(label.text);
+		group.append(renderLabelLines(
+			measured.lines, font, "var(--mdl-text, #334155)", textX, top + notePaddingY, anchor,
+		));
 	}
 	group.append(title);
 	step.ref = group;
@@ -253,7 +252,7 @@ function drawNote(step: SequenceNote, prefix: string, rows: SVGGElement, top: nu
 	return {left, right: left + width, bottom: top + height, height: height + 12};
 }
 
-/** measureOrderBadge sizes a circular (1-2 chars) or pill (dotted/multi-digit) step badge. */
+/** measureOrderBadge sizes a single-digit circular or multi-character pill step badge. */
 function measureOrderBadge(order: string, font: number): BadgeSize {
 	const height = Math.max(20, font + 4);
 	const fontSize = Math.max(12, Math.round(font * 0.72));
@@ -269,7 +268,7 @@ function drawOrderBadge(order: string, size: BadgeSize, response: boolean, x: nu
 	const group = create.element("g", {}, "sequence-step-badge") as SVGGElement;
 	const radius = size.height / 2;
 	const pill = create.rect(size.width, size.height, x, y, radius);
-	pill.setAttribute("fill", response ? "var(--mdl-neutral, #64748b)" : "var(--mdl-accent, #2563eb)");
+	pill.setAttribute("fill", response ? "var(--mdl-neutral, #475569)" : "var(--mdl-accent, #2563eb)");
 	const label = create.element("text", {
 		x: x + size.width / 2,
 		y: y + size.height / 2,
@@ -297,9 +296,9 @@ function wrapLabelLines(value: string, width: number, font: number) {
 
 /** renderLabelLines builds the SVG text element for wrapped sequence step lines. */
 function renderLabelLines(
-	lines: readonly string[], width: number, font: number, color: string,
+	lines: readonly string[], font: number, color: string,
 	x: number, top: number, anchor: "start" | "middle",
-) {
+): SVGElement {
 	const text = create.element("text", {
 		"text-anchor": anchor, "font-family": labelFont, "font-size": font, fill: color, "data-field": "label",
 	});
@@ -309,7 +308,7 @@ function renderLabelLines(
 		span.textContent = line;
 		text.append(span);
 	}
-	return {text, width, height: lines.length * lineHeight};
+	return text;
 }
 
 /** drawBand identifies the rows whose authored order says they happen together. */

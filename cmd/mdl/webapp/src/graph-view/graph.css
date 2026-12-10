@@ -5,7 +5,7 @@
  * viewer loads only these, under its own root element.
  */
 
-.node.selected .nodeBorder, .edge.selected path, .edge.selected rect {
+.node.selected .nodeBorder, .edge.selected path, .edge.selected > rect {
     stroke: #29c229;
 }
 .edge .v-dot {

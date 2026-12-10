@@ -1319,7 +1319,11 @@ describe("sequence presentation", () => {
 		expect(Number(singlePill.getAttribute("rx"))).toBe(Number(singlePill.getAttribute("height")) / 2);
 		expect(Number(dottedPill.getAttribute("width"))).toBeGreaterThan(Number(dottedPill.getAttribute("height")));
 		expect(singlePill.getAttribute("fill")).toBe("var(--mdl-accent, #2563eb)");
-		expect(edges[2].querySelector(".sequence-step-badge rect").getAttribute("fill")).toBe("var(--mdl-neutral, #64748b)");
+		expect(edges[2].querySelector(".sequence-step-badge rect").getAttribute("fill")).toBe("var(--mdl-neutral, #475569)");
+		// Selecting a participant node highlights connected paths without stroking nested step badge pills.
+		click(node("gw2"));
+		expect(edges[0].classList.contains("selected")).toBe(true);
+		expect(getComputedStyle(singlePill).stroke).toBe("none");
 		expect(edges[2].getAttribute("data-from")).toBe("db");
 		expect(edges[2].getAttribute("data-to")).toBe("or2");
 		expect(container.querySelector("g.sequence-band text").textContent).toBe("2.2 · At the same time");
@@ -1464,36 +1468,66 @@ describe("sequence presentation", () => {
 		expect(Number(lifelines[0].getAttribute("y2"))).toBe(lastBottom);
 	});
 
-	it("hides sequence step badges with minimumTextSize and trims arrow lifelines cleanly", async () => {
+	it("hides sequence step badges with minimumTextSize across arrows and notes and trims arrow lifelines cleanly", async () => {
 		const sample = model();
+		sample.model.softwareSystems[0].containers[1].relationships[0].description = "";
 		sample.views.dynamicViews.push({
-			...sample.views.containerViews[0], key: "pair",
-			relationships: [{id: "r1", order: "1", description: "Places order"}],
+			...sample.views.containerViews[0], key: "mixed-min",
+			relationships: [
+				{id: "r1", order: "1", description: "Places order"},
+				{id: "r3", order: "2"},
+			],
+			notes: [{elementId: "or2", order: "3", text: "Checks inventory"}],
 		});
 		const computedStyle = getComputedStyle;
 		const style = vi.spyOn(globalThis, "getComputedStyle").mockImplementation((element) => {
 			const computed = computedStyle(element);
-			const font = element.getAttribute("font-size");
+			const font = element.closest("[font-size]")?.getAttribute("font-size");
 			if (font) {
 				Object.defineProperty(computed, "fontSize", {value: font});
 			}
 			return computed;
 		});
+		let currentScale = 0.4;
 		Object.defineProperty(SVGElement.prototype, "getScreenCTM", {
 			configurable: true,
-			value: () => ({c: 0, d: 0.2}),
+			value: () => ({c: 0, d: currentScale}),
 		});
+		const ref = createRef<ModelViewerHandle>();
 		try {
 			await mount({
-				modelJson: JSON.stringify(sample), viewKey: "pair",
+				modelJson: JSON.stringify(sample), viewKey: "mixed-min",
 				presentation: "sequence", minimumTextSize: 6,
+			}, ref);
+			const edges = [...container.querySelectorAll("g.edges > g.edge")];
+			const note = container.querySelector("g.sequence-note");
+			const labeledBadge = edges[0].querySelector("g.sequence-step-badge");
+			const orderOnlyBadge = edges[1].querySelector("g.sequence-step-badge");
+			const noteBadge = note.querySelector("g.sequence-step-badge");
+			// At 0.4x scale, 13px step badges (5.2px) hide while 18px labels (7.2px) stay visible.
+			expect(labeledBadge.getAttribute("data-mdl-text-size")).toBe("13");
+			expect(orderOnlyBadge.getAttribute("data-mdl-text-size")).toBe("13");
+			expect(noteBadge.getAttribute("data-mdl-text-size")).toBe("13");
+			expect(getComputedStyle(labeledBadge).visibility).toBe("hidden");
+			expect(getComputedStyle(orderOnlyBadge).visibility).toBe("hidden");
+			expect(getComputedStyle(noteBadge).visibility).toBe("hidden");
+			expect(getComputedStyle(edges[0].querySelector("text[data-field='label']")).visibility).toBe("visible");
+			expect(getComputedStyle(note.querySelector("text[data-field='label']")).visibility).toBe("visible");
+
+			// At 0.2x scale, zooming repaints and hides both badges and 18px labels (3.6px).
+			currentScale = 0.2;
+			await act(async () => ref.current.fit());
+			expect(getComputedStyle(edges[0].querySelector("text[data-field='label']")).visibility).toBe("hidden");
+			expect(getComputedStyle(note.querySelector("text[data-field='label']")).visibility).toBe("hidden");
+
+			// Arrow-ending lifeline stops right past the last arrow line (y + 4), not an orphaned tail.
+			sample.views.dynamicViews.push({
+				...sample.views.containerViews[0], key: "arrow-end",
+				relationships: [{id: "r1", order: "1", description: "Places order"}],
 			});
-			const edge = container.querySelector("g.edges > g.edge");
-			const badge = edge.querySelector("g.sequence-step-badge");
-			expect(getComputedStyle(badge).visibility).toBe("hidden");
-			expect(getComputedStyle(edge.querySelector("text[data-field='label']")).visibility).toBe("hidden");
-			// Arrow lifeline stops right past the last arrow line (y + 4), not an orphaned tail.
-			const arrowY = Number(/M[-\d.]+,([-\d.]+)/.exec(edge.querySelector("path.edge").getAttribute("d"))[1]);
+			await mount({modelJson: JSON.stringify(sample), viewKey: "arrow-end", presentation: "sequence"});
+			const lastArrow = container.querySelector("g.edges > g.edge path.edge");
+			const arrowY = Number(/M[-\d.]+,([-\d.]+)/.exec(lastArrow.getAttribute("d"))[1]);
 			for (const line of container.querySelectorAll(".sequence-lifeline")) {
 				expect(Number(line.getAttribute("y2"))).toBe(arrowY + 4);
 			}
