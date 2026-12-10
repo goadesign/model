@@ -415,7 +415,7 @@ export const parseView = (
 					kind: "link",
 					edge,
 					order: ref.order,
-					label: [ref.order, ref.description || rel.description, rel.technology && `[${rel.technology}]`]
+					text: [ref.description || rel.description, rel.technology && `[${rel.technology}]`]
 						.filter(Boolean).join(" "),
 					asynchronous: rel.interactionStyle === "Asynchronous",
 					response: ref.response === true,

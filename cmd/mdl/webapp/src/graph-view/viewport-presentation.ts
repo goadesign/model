@@ -10,6 +10,7 @@ const diagramText = [
 	"g.nodes > g.node text",
 	"g.edges > g.edge > text",
 	"g.edges > g.sequence-note > text",
+	"g.edges g.sequence-step-badge > text",
 	"g.groups > g.group > text",
 	"g.mdl-overlays text",
 ].join(", ");
@@ -38,10 +39,10 @@ export function watchViewportPresentation(
 		for (const text of svg.querySelectorAll<SVGTextElement>(diagramText)) {
 			const fontSize = Number.parseFloat(getComputedStyle(text.firstElementChild ?? text).fontSize);
 			sizes.add(fontSize);
-			const box = text.closest("g.mdl-overlays > g") ?? text;
+			const box = text.closest("g.mdl-overlays > g, g.sequence-step-badge") ?? text;
 			box.setAttribute(sizeAttribute, String(fontSize));
-			if (text.matches("g.edges > g.edge > text")) {
-				text.previousElementSibling?.setAttribute(sizeAttribute, String(fontSize));
+			if (text.matches("g.edges > g.edge > text") && text.previousElementSibling?.localName === "rect") {
+				text.previousElementSibling.setAttribute(sizeAttribute, String(fontSize));
 			}
 		}
 		for (const node of graph.nodes()) {
