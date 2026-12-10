@@ -1299,9 +1299,31 @@ describe("sequence presentation", () => {
 		const props = {modelJson: JSON.stringify(sample), viewKey: "flow", layoutJson, onSaveLayout, onSelect};
 		await mount({...props, nameOnly: true, presentation: "sequence", highlightedKeys: new Set(["step:place:3:1"])}, ref);
 		const edges = [...container.querySelectorAll("g.edges > g.edge")];
-		expect(edges.map(edge => edge.querySelector("text").textContent)).toEqual([
+		expect(edges.map(edge => [
+			edge.querySelector(".sequence-step-badge text[data-field='order']").textContent,
+			edge.querySelector("text[data-field='label']").textContent,
+		])).toEqual([
+			["1", "Starts"],
+			["2.2", "Checks status"],
+			["2.2", "Returns status"],
+			["2.10", "Notifies"],
+			["3", "Retries"],
+		]);
+		expect(edges.map(edge => edge.querySelector("title").textContent)).toEqual([
 			"1 Starts", "2.2 Checks status", "2.2 Returns status", "2.10 Notifies", "3 Retries",
 		]);
+		// Single-digit step badges are circles; wider dotted orders expand into pills.
+		const singlePill = edges[0].querySelector(".sequence-step-badge rect");
+		const dottedPill = edges[3].querySelector(".sequence-step-badge rect");
+		expect(Number(singlePill.getAttribute("width"))).toBe(Number(singlePill.getAttribute("height")));
+		expect(Number(singlePill.getAttribute("rx"))).toBe(Number(singlePill.getAttribute("height")) / 2);
+		expect(Number(dottedPill.getAttribute("width"))).toBeGreaterThan(Number(dottedPill.getAttribute("height")));
+		expect(singlePill.getAttribute("fill")).toBe("var(--mdl-accent, #2563eb)");
+		expect(edges[2].querySelector(".sequence-step-badge rect").getAttribute("fill")).toBe("var(--mdl-neutral, #475569)");
+		// Selecting a participant node highlights connected paths without stroking nested step badge pills.
+		click(node("gw2"));
+		expect(edges[0].classList.contains("selected")).toBe(true);
+		expect(getComputedStyle(singlePill).stroke).toBe("none");
 		expect(edges[2].getAttribute("data-from")).toBe("db");
 		expect(edges[2].getAttribute("data-to")).toBe("or2");
 		expect(container.querySelector("g.sequence-band text").textContent).toBe("2.2 · At the same time");
@@ -1309,7 +1331,7 @@ describe("sequence presentation", () => {
 		expect(edges[1].querySelector("path").hasAttribute("stroke-dasharray")).toBe(true);
 		expect(edges[2].querySelector("path").getAttribute("opacity")).toBe("0.65");
 		expect(edges[4].classList.contains("mdl-highlighted")).toBe(true);
-		click(edges[4].querySelector("path.edge"));
+		click(edges[4].querySelector(".sequence-step-badge rect"));
 		expect(onSelect).toHaveBeenLastCalledWith("step:place:3:1");
 		expect(position("gw2")).not.toEqual([600, 0]);
 		await act(async () => { await ref.current.resetLayout(); });
@@ -1339,7 +1361,10 @@ describe("sequence presentation", () => {
 		await mount({modelJson: JSON.stringify(sample), viewKey: "single", presentation: "sequence"});
 		expect(container.querySelectorAll("g.nodes > g.node")).toHaveLength(2);
 		expect(node("db").querySelector("text[data-field=name]").textContent).toBe("Orders Database");
-		expect(container.querySelector("g.edges > g.edge > text").textContent).toBe("1");
+		const edge = container.querySelector("g.edges > g.edge");
+		expect(edge.querySelector(".sequence-step-badge text[data-field='order']").textContent).toBe("1");
+		expect(edge.querySelector("text[data-field='label']")).toBeNull();
+		expect(edge.querySelector("title").textContent).toBe("1");
 	});
 
 	it("draws a note-only participant and marks and selects the shared-order note by key", async () => {
@@ -1358,12 +1383,14 @@ describe("sequence presentation", () => {
 		const note = container.querySelector("g.sequence-note");
 		expect(node("cu").querySelector("text").textContent).toBe("Customer");
 		expect(note.id.endsWith(noteKey)).toBe(true);
-		expect(note.querySelector("text").textContent).toBe("2 Checks the confirmation");
+		expect(note.querySelector(".sequence-step-badge text[data-field='order']").textContent).toBe("2");
+		expect(note.querySelector("text[data-field='label']").textContent).toBe("Checks the confirmation");
+		expect(note.getAttribute("aria-label")).toBe("2 Checks the confirmation");
 		expect(note.classList.contains("mdl-highlighted")).toBe(true);
 		expect(note.classList.contains("mdl-diff-changed")).toBe(true);
 		expect(note.querySelector("path")).toBeNull();
 		expect(container.querySelector("g.sequence-band text").textContent).toBe("2 · At the same time");
-		click(note.querySelector("rect"));
+		click(note.querySelector(".sequence-step-badge rect"));
 		expect(note.classList.contains("mdl-selected")).toBe(true);
 		expect(onSelect).toHaveBeenLastCalledWith(noteKey);
 		key(container.querySelector(".mdl-viewer"), "ArrowLeft");
@@ -1424,11 +1451,90 @@ describe("sequence presentation", () => {
 			],
 		});
 		await mount({modelJson: JSON.stringify(sample), viewKey: "local", presentation: "sequence"});
-		expect(container.querySelectorAll(".sequence-lifeline")).toHaveLength(1);
+		const lifelines = container.querySelectorAll(".sequence-lifeline");
+		expect(lifelines).toHaveLength(1);
 		expect(container.querySelectorAll("g.edges > g.edge")).toHaveLength(0);
-		expect([...container.querySelectorAll(".sequence-note > text")].map(note => note.textContent)).toEqual([
-			"1 Evaluates the request", "2 Records the result",
+		const notes = [...container.querySelectorAll("g.sequence-note")];
+		expect(notes.map(note => [
+			note.querySelector(".sequence-step-badge text[data-field='order']").textContent,
+			note.querySelector("text[data-field='label']").textContent,
+		])).toEqual([
+			["1", "Evaluates the request"],
+			["2", "Records the result"],
 		]);
+		// The lifeline ends cleanly at the bottom of the final note card with no dangling stub.
+		const lastRect = notes[notes.length - 1].querySelector("rect.sequence-note-border");
+		const lastBottom = Number(lastRect.getAttribute("y")) + Number(lastRect.getAttribute("height"));
+		expect(Number(lifelines[0].getAttribute("y2"))).toBe(lastBottom);
+	});
+
+	it("hides sequence step badges with minimumTextSize across arrows and notes and trims arrow lifelines cleanly", async () => {
+		const sample = model();
+		sample.model.softwareSystems[0].containers[1].relationships[0].description = "";
+		sample.views.dynamicViews.push({
+			...sample.views.containerViews[0], key: "mixed-min",
+			relationships: [
+				{id: "r1", order: "1", description: "Places order"},
+				{id: "r3", order: "2"},
+			],
+			notes: [{elementId: "or2", order: "3", text: "Checks inventory"}],
+		});
+		const computedStyle = getComputedStyle;
+		const style = vi.spyOn(globalThis, "getComputedStyle").mockImplementation((element) => {
+			const computed = computedStyle(element);
+			const font = element.closest("[font-size]")?.getAttribute("font-size");
+			if (font) {
+				Object.defineProperty(computed, "fontSize", {value: font});
+			}
+			return computed;
+		});
+		let currentScale = 0.4;
+		Object.defineProperty(SVGElement.prototype, "getScreenCTM", {
+			configurable: true,
+			value: () => ({c: 0, d: currentScale}),
+		});
+		const ref = createRef<ModelViewerHandle>();
+		try {
+			await mount({
+				modelJson: JSON.stringify(sample), viewKey: "mixed-min",
+				presentation: "sequence", minimumTextSize: 6,
+			}, ref);
+			const edges = [...container.querySelectorAll("g.edges > g.edge")];
+			const note = container.querySelector("g.sequence-note");
+			const labeledBadge = edges[0].querySelector("g.sequence-step-badge");
+			const orderOnlyBadge = edges[1].querySelector("g.sequence-step-badge");
+			const noteBadge = note.querySelector("g.sequence-step-badge");
+			// At 0.4x scale, 13px step badges (5.2px) hide while 18px labels (7.2px) stay visible.
+			expect(labeledBadge.getAttribute("data-mdl-text-size")).toBe("13");
+			expect(orderOnlyBadge.getAttribute("data-mdl-text-size")).toBe("13");
+			expect(noteBadge.getAttribute("data-mdl-text-size")).toBe("13");
+			expect(getComputedStyle(labeledBadge).visibility).toBe("hidden");
+			expect(getComputedStyle(orderOnlyBadge).visibility).toBe("hidden");
+			expect(getComputedStyle(noteBadge).visibility).toBe("hidden");
+			expect(getComputedStyle(edges[0].querySelector("text[data-field='label']")).visibility).toBe("visible");
+			expect(getComputedStyle(note.querySelector("text[data-field='label']")).visibility).toBe("visible");
+
+			// At 0.2x scale, zooming repaints and hides both badges and 18px labels (3.6px).
+			currentScale = 0.2;
+			await act(async () => ref.current.fit());
+			expect(getComputedStyle(edges[0].querySelector("text[data-field='label']")).visibility).toBe("hidden");
+			expect(getComputedStyle(note.querySelector("text[data-field='label']")).visibility).toBe("hidden");
+
+			// Arrow-ending lifeline stops right past the last arrow line (y + 4), not an orphaned tail.
+			sample.views.dynamicViews.push({
+				...sample.views.containerViews[0], key: "arrow-end",
+				relationships: [{id: "r1", order: "1", description: "Places order"}],
+			});
+			await mount({modelJson: JSON.stringify(sample), viewKey: "arrow-end", presentation: "sequence"});
+			const lastArrow = container.querySelector("g.edges > g.edge path.edge");
+			const arrowY = Number(/M[-\d.]+,([-\d.]+)/.exec(lastArrow.getAttribute("d"))[1]);
+			for (const line of container.querySelectorAll(".sequence-lifeline")) {
+				expect(Number(line.getAttribute("y2"))).toBe(arrowY + 4);
+			}
+		} finally {
+			style.mockRestore();
+			Reflect.deleteProperty(SVGElement.prototype, "getScreenCTM");
+		}
 	});
 });
 

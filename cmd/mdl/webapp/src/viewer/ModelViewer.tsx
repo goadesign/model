@@ -142,7 +142,7 @@ const viewerStyles = `
 	.edge.mdl-proposed path.edge { stroke-dasharray: 10 6; }
 
 	.node.selected .nodeBorder { stroke: ${color.selection}; stroke-width: 5; }
-	.edge.selected path, .edge.selected rect { stroke: ${color.selection}; }
+	.edge.selected path, .edge.selected > rect { stroke: ${color.selection}; }
 	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
 
 	.sequence-note.mdl-diff-added .sequence-note-border { stroke: ${color.success}; stroke-width: 4; }
