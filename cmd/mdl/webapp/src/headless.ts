@@ -10,7 +10,7 @@ import {LayoutOptions} from "./graph-view/layout";
 import {applySavedLayout} from "./graph-view/saved-layout";
 import {parseView} from "./parseModel";
 import {loadDiagramFonts} from "./graph-view/svg-text";
-import type {SavedLayout} from "./viewer/identity";
+import {layoutForView, type SavedLayout} from "./viewer/identity";
 
 interface RenderRequest {
 	viewId: string;
@@ -87,7 +87,7 @@ async function readSavedLayout(viewId: string): Promise<SavedLayout | undefined>
 		throw new Error(`load saved layout: HTTP ${response.status}`);
 	}
 	const layouts: Record<string, SavedLayout> = await response.json();
-	return Object.prototype.hasOwnProperty.call(layouts, viewId) ? layouts[viewId] : undefined;
+	return layoutForView(layouts, viewId);
 }
 
 /** readRequest reads the view, model digest, and explicit layout choices. */

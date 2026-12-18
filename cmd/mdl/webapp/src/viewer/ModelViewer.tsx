@@ -28,6 +28,7 @@ import {elementStyle, parseView} from "../parseModel";
 import {
 	Identities,
 	isPosition,
+	layoutForView,
 	loadSavedLayout,
 	ownBends,
 	Position,
@@ -395,7 +396,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	const {layouts, error: invalidLayout} = useMemo(
 		() => parseLayouts(mode === "sequence" ? undefined : layoutJson), [layoutJson, mode],
 	);
-	const incoming = layouts[viewKey];
+	const incoming = layoutForView(layouts, viewKey);
 	const layoutError = invalidLayout ?? (mode === "name-only" && incoming !== undefined
 		? `Name-only view "${viewKey}" uses automatic layout. Remove its saved layout or show the detailed view.`
 		: undefined);

@@ -1288,7 +1288,9 @@ describe("name-only views", () => {
 		expect(container.textContent).toMatch(/name-only.*saved layout/i);
 		expect(container.querySelector("svg")).toBeNull();
 
-		await mount({layoutJson, viewKey: "context", nameOnly: true});
+		const sample = model();
+		sample.views.systemLandscapeViews[0].key = "constructor";
+		await mount({modelJson: JSON.stringify(sample), layoutJson, viewKey: "constructor", nameOnly: true});
 		expect(container.querySelectorAll("g.nodes > g.node").length).toBeGreaterThan(0);
 	});
 });

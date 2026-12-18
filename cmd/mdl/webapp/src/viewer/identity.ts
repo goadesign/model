@@ -73,6 +73,11 @@ export interface LoadedLayout {
 const edgePrefix = "e-";
 const deletedSuffix = "-deleted";
 
+/** layoutForView returns the layout saved under the view's authored key. */
+export function layoutForView(layouts: Record<string, SavedLayout>, key: string): SavedLayout | undefined {
+	return Object.prototype.hasOwnProperty.call(layouts, key) ? layouts[key] : undefined;
+}
+
 /** isPosition reports whether value is the saved position of a node. */
 export function isPosition(value: unknown): value is Position {
 	return typeof value === "object" && value !== null &&
