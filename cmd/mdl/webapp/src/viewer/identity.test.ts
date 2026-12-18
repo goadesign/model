@@ -149,15 +149,16 @@ describe("saving a layout", () => {
 		});
 	});
 
-	it("loads what it saved after a rename", () => {
-		const before: Identities = {nodes: [{id: "gw1", key: "gateway"}, {id: "or1"}], edges: [{id: "r1", key: "place"}]};
+	it.each(["gateway", "__proto__", "constructor"])("reopens a saved layout after renaming the node with key %s", key => {
+		const before: Identities = {nodes: [{id: "gw1", key}, {id: "or1"}], edges: [{id: "r1", key: "place"}]};
 		const saved = tokenLayout({gw1: {x: 1, y: 2}, or1: {x: 3, y: 4}, "e-r1": [{x: 5, y: 6}]}, before);
+		const reopened = JSON.parse(JSON.stringify(saved));
 		// Both elements are renamed: every ID changes, the keys do not.
 		const after: Identities = {
-			nodes: [{id: "gw2", key: "gateway"}, {id: "or2", legacyIds: ["or1"]}],
+			nodes: [{id: "gw2", key}, {id: "or2", legacyIds: ["or1"]}],
 			edges: [{id: "r2", key: "place"}],
 		};
-		expect(loadSavedLayout(saved, after)).toEqual({
+		expect(loadSavedLayout(reopened, after)).toEqual({
 			layout: {gw2: {x: 1, y: 2}, or2: {x: 3, y: 4}, "e-r2": [{x: 5, y: 6}]},
 			missing: [],
 			unmatched: {},

@@ -190,12 +190,11 @@ export function loadSavedLayout(saved: SavedLayout | undefined, identities: Iden
 export function tokenLayout(layout: SavedLayout, identities: Identities): SavedLayout {
 	const nodeTokens = new Map(identities.nodes.map(node => [node.id, tokenOf(node)]));
 	const edgeTokens = new Map(identities.edges.map(edge => [edge.id, tokenOf(edge)]));
-	const result: SavedLayout = {};
-	for (const [name, value] of Object.entries(layout)) {
+	// Build own data properties so every authored key survives JSON encoding.
+	return Object.fromEntries(Object.entries(layout).map(([name, value]): [string, unknown] => {
 		const nodeToken = nodeTokens.get(name);
 		if (nodeToken !== undefined) {
-			result[nodeToken] = value;
-			continue;
+			return [nodeToken, value];
 		}
 		if (name.startsWith(edgePrefix)) {
 			const deleted = name.endsWith(deletedSuffix) && !edgeTokens.has(name.slice(edgePrefix.length));
@@ -204,13 +203,11 @@ export function tokenLayout(layout: SavedLayout, identities: Identities): SavedL
 				: name.slice(edgePrefix.length);
 			const edgeToken = edgeTokens.get(id);
 			if (edgeToken !== undefined) {
-				result[edgePrefix + edgeToken + (deleted ? deletedSuffix : "")] = value;
-				continue;
+				return [edgePrefix + edgeToken + (deleted ? deletedSuffix : ""), value];
 			}
 		}
-		result[name] = value;
-	}
-	return result;
+		return [name, value];
+	}));
 }
 
 /**
