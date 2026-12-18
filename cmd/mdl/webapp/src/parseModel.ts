@@ -1,7 +1,7 @@
 import {GraphData, LayoutDirection, NodeLink} from "./graph-view/graph";
 import {EdgeStyle, NodeStyle} from "./graph-view/constants";
 import {orderedSequence, sequenceParticipants, SequenceStep} from "./graph-view/sequence";
-import {EdgeIdentity, Identity, loadSavedLayout, relationshipUse, SavedLayout} from "./viewer/identity";
+import {EdgeIdentity, Identity, layoutForView, loadSavedLayout, relationshipUse, SavedLayout} from "./viewer/identity";
 
 
 interface Model {
@@ -494,7 +494,7 @@ export const parseView = (
 		graph.nodesMap = new Map(graph.sequence.flatMap(sequenceParticipants).map(node => [node.id, node]));
 		return graph;
 	}
-	const saved = layouts[graph.id]
+	const saved = layoutForView(layouts, graph.id)
 	if (saved) {
 		const loaded = loadSavedLayout(saved, graph.identities)
 		graph.init({...loaded.layout, ...loaded.unmatched} as Parameters<GraphData["init"]>[0])

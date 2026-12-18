@@ -28,6 +28,7 @@ import {elementStyle, parseView} from "../parseModel";
 import {
 	Identities,
 	isPosition,
+	layoutForView,
 	loadSavedLayout,
 	ownBends,
 	Position,
@@ -395,7 +396,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	const {layouts, error: invalidLayout} = useMemo(
 		() => parseLayouts(mode === "sequence" ? undefined : layoutJson), [layoutJson, mode],
 	);
-	const incoming = layouts[viewKey];
+	const incoming = layoutForView(layouts, viewKey);
 	const layoutError = invalidLayout ?? (mode === "name-only" && incoming !== undefined
 		? `Name-only view "${viewKey}" uses automatic layout. Remove its saved layout or show the detailed view.`
 		: undefined);
@@ -489,19 +490,19 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		}
 		injectStyles();
 		if (layoutError) {
-			container.querySelector("svg")?.remove();
 			setError(layoutError);
 			setZoomable(false);
 			return;
 		}
-		let cancelled = false;
+		const controller = new AbortController();
 		let dispose = () => {};
 		const presentationKey = JSON.stringify([viewKey, mode]);
 		void draw(
 			container, modelJson, viewKey, source.current.layout, JSON.parse(proposedKey) ?? undefined, icons, mode,
+			controller.signal,
 		).then(
 			result => {
-				if (cancelled) {
+				if (controller.signal.aborted) {
 					result.dispose();
 					return;
 				}
@@ -538,16 +539,15 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				setVersion(count => count + 1);
 			},
 			(failure: unknown) => {
-				if (!cancelled) {
+				if (!controller.signal.aborted) {
 					drawing.current = null;
-					container.querySelector("svg")?.remove();
 					setError(failure instanceof Error ? failure.message : String(failure));
 					setZoomable(false);
 				}
 			},
 		);
 		return () => {
-			cancelled = true;
+			controller.abort();
 			drawing.current = null;
 			setMenu(null);
 			dispose();
@@ -1010,8 +1010,8 @@ function ZoomControls({onZoom, onShowWhole}: {
  * draw parses the model, adds the proposals, positions every node and draws
  * the view into container. Nodes with a saved position get it; the others go
  * outside them; with no saved position the whole view is laid out
- * automatically. The caller then fits or restores the zoom. The returned
- * dispose removes the drawing and its listeners.
+ * automatically. Cancellation removes this draw's provisional SVG and its
+ * listeners while layout is pending. The caller owns disposal after success.
  */
 async function draw(
 	container: HTMLElement,
@@ -1021,10 +1021,12 @@ async function draw(
 	proposal: ModelViewerProps["proposed"],
 	icons: boolean,
 	presentation: Presentation,
+	signal: AbortSignal,
 ): Promise<{drawing: Drawing; dispose: () => void}> {
 	if (presentation !== undefined) {
 		await document.fonts.ready;
 	}
+	signal.throwIfAborted();
 	const model = readModel(modelJson, icons);
 	const graph = parseView(model, {}, viewKey, presentation);
 	if (!graph) {
@@ -1077,24 +1079,32 @@ async function draw(
 	const view = buildGraph(graph, () => {}, "pan", (current, direction) =>
 		limitViewerZoom(graph, current * zoomStep ** -direction, current),
 	);
-	container.querySelector("svg")?.remove();
-	container.prepend(view.svg);
-	markProposed(graph, proposedIDs);
-	if (!graph.sequence && restored === undefined && graph.nodes().length > 0) {
-		await graph.autoLayout();
-	}
-
-	const drawing: Drawing = {viewKey, graph, identities, ids, relationshipUses, tokens, proposedIDs, bent, saved: ""};
-	if (!graph.nameOnly) {
-		drawing.saved = JSON.stringify(savedLayout(drawing));
-	}
-	return {
-		drawing,
-		dispose() {
-			(view.svg as unknown as {__cursorInteractionCleanup?: () => void}).__cursorInteractionCleanup?.();
-			view.svg.remove();
-		},
+	const dispose = () => {
+		(view.svg as unknown as {__cursorInteractionCleanup?: () => void}).__cursorInteractionCleanup?.();
+		view.svg.remove();
 	};
+	signal.addEventListener("abort", dispose, {once: true});
+	try {
+		container.prepend(view.svg);
+		markProposed(graph, proposedIDs);
+		if (!graph.sequence && restored === undefined && graph.nodes().length > 0) {
+			await graph.autoLayout();
+			signal.throwIfAborted();
+		}
+
+		const drawing: Drawing = {viewKey, graph, identities, ids, relationshipUses, tokens, proposedIDs, bent, saved: ""};
+		if (!graph.nameOnly) {
+			drawing.saved = JSON.stringify(savedLayout(drawing));
+		}
+		return {drawing, dispose};
+	} catch (failure) {
+		if (!signal.aborted) {
+			dispose();
+		}
+		throw failure;
+	} finally {
+		signal.removeEventListener("abort", dispose);
+	}
 }
 
 /**

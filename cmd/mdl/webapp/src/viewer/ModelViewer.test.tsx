@@ -12,6 +12,7 @@ import React, {act, createRef} from "react";
 import {createRoot, Root} from "react-dom/client";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 
+import * as graphLayout from "../graph-view/layout";
 import {ModelViewer} from "./ModelViewer";
 import {ModelViewerHandle, ModelViewerProps} from "./types";
 
@@ -1189,6 +1190,56 @@ describe("the viewer's ref", () => {
 	});
 });
 
+describe("drawing lifecycle", () => {
+	it.each(["sequence", "name-only"] as const)("keeps the detailed view when a superseded %s draw finishes waiting for fonts", async (mode) => {
+		const fonts = pauseDrawing();
+		Object.defineProperty(document, "fonts", {configurable: true, value: {ready: fonts.ready}});
+		const sample = model();
+		sample.views.dynamicViews.push({
+			...sample.views.containerViews[0], key: "flow",
+			relationships: [{id: "r1", order: "1"}],
+		});
+		const options = props({modelJson: JSON.stringify(sample), viewKey: "flow"});
+		await act(async () => {
+			root.render(<ModelViewer {...options} nameOnly={mode === "name-only"}
+				presentation={mode === "sequence" ? "sequence" : undefined} />);
+		});
+		expect(container.querySelector("svg")).toBeNull();
+
+		await act(async () => {
+			root.render(<ModelViewer {...options}
+				layoutJson={layout("flow", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})} />);
+		});
+		const detailed = container.querySelector(".mdl-viewer > svg");
+		expect(detailed).not.toBeNull();
+		expect(detailed.querySelector("g.node")).not.toBeNull();
+		await act(async () => { fonts.release(); await fonts.ready; });
+
+		expect(container.querySelector(".mdl-viewer > svg")).toBe(detailed);
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+	});
+
+	it("disposes an unfinished drawing when the viewer unmounts during automatic layout", async () => {
+		const pending = pauseDrawing();
+		const layOut = graphLayout.autoLayout;
+		const layoutRead = vi.spyOn(graphLayout, "autoLayout").mockImplementationOnce(async (...args) => {
+			await pending.ready;
+			return layOut(...args);
+		});
+		try {
+			await act(async () => { root.render(<ModelViewer {...props({})} />); });
+			const unfinished = container.querySelector(".mdl-viewer > svg");
+			expect(layoutRead).toHaveBeenCalledTimes(1);
+			expect(unfinished).not.toBeNull();
+			await act(async () => { root.render(null); });
+			expect(unfinished.parentNode).toBeNull();
+		} finally {
+			await act(async () => { pending.release(); await pending.ready; });
+			layoutRead.mockRestore();
+		}
+	});
+});
+
 describe("name-only views", () => {
 	it("measures names, keeps relationships and exports the compact drawing", async () => {
 		const sample = model();
@@ -1237,7 +1288,9 @@ describe("name-only views", () => {
 		expect(container.textContent).toMatch(/name-only.*saved layout/i);
 		expect(container.querySelector("svg")).toBeNull();
 
-		await mount({layoutJson, viewKey: "context", nameOnly: true});
+		const sample = model();
+		sample.views.systemLandscapeViews[0].key = "constructor";
+		await mount({modelJson: JSON.stringify(sample), layoutJson, viewKey: "constructor", nameOnly: true});
 		expect(container.querySelectorAll("g.nodes > g.node").length).toBeGreaterThan(0);
 	});
 });
@@ -1537,6 +1590,13 @@ describe("sequence presentation", () => {
 		}
 	});
 });
+
+/** pauseDrawing lets a test resolve a pending font wait or layout explicitly. */
+function pauseDrawing(): {ready: Promise<void>; release: () => void} {
+	let release: () => void;
+	const ready = new Promise<void>(resolve => { release = resolve; });
+	return {ready, release};
+}
 
 /** mount renders the viewer with the given props and waits for its drawing. */
 async function mount(overrides: Partial<ModelViewerProps>, ref?: React.Ref<ModelViewerHandle>): Promise<void> {
