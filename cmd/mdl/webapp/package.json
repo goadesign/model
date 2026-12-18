@@ -11,7 +11,7 @@
 		"react": "^19.2.8",
 		"react-dom": "^19.2.8",
 		"react-is": "^19.2.8",
-		"react-router-dom": "^7.18.2"
+		"react-router-dom": "^7.18.5"
 	},
 	"devDependencies": {
 		"@babel/core": "^8.0.1",
