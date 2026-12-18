@@ -239,9 +239,12 @@ rendered result.
 ### Describe an ordered interaction
 
 In a `DynamicView`, `Link` selects an existing directed relationship. When
-more than one relationship connects the two elements, pass the exact source
-`Uses` description to select the intended one. A `Description` inside the
-`Link` options can label that use in this view once the relationship is selected.
+more than one relationship connects the same source and destination, pass
+its exact description. If those relationships share a description, also
+select the relationship key in the link options. For example,
+`Link(Gateway, Orders, "Calls", func() { Key("read") })` selects the
+relationship with key `read`. Set `Description` in the link options to
+give the selected relationship a display label in this view.
 
 Use another `Link` to show the same relationship again at a different step.
 `Order(n)` inside a `Link` or `Note` assigns a positive step number. Steps with
