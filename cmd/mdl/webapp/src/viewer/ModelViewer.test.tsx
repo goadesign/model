@@ -394,6 +394,42 @@ describe("proposals", () => {
 		}
 	});
 
+	it("keeps proposals dashed, selected or not, when the host sets a minimum stroke width", async () => {
+		Object.defineProperty(SVGElement.prototype, "getScreenCTM", {configurable: true, value: () => ({c: 0, d: 1})});
+		/** outline reads a property of the visible outline of a drawn item. */
+		const outline = (drawn: Element, property: string) => {
+			const paint = drawn.querySelector(".mdl-marked-outline");
+			return paint ? getComputedStyle(paint).getPropertyValue(property) : "no outline";
+		};
+		const dashes = (drawn: Element) => outline(drawn, "stroke-dasharray");
+		const edge = (id: string) => [...container.querySelectorAll("g.edge")].find(g => g.id.replace(/^g\d+-/, "") === id);
+		const shown = {
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			minimumMarkedStrokeWidth: 1.5,
+			proposed: {
+				elements: [{key: "notifier", name: "Notifier", kind: "Container"}],
+				relationships: [{key: "notify", sourceKey: "orders", destinationKey: "notifier", description: "Sends notices"}],
+			},
+		};
+		try {
+			await mount({...shown, selectedKey: "notify"});
+			const proposalDashes = dashes(edge("proposed:notify"));
+			expect(proposalDashes).toBe("10px 6px");
+			expect(dashes(node("proposed:notifier"))).toBe(proposalDashes);
+
+			await mount({...shown, selectedKey: "notifier"});
+			expect(dashes(node("proposed:notifier"))).toBe(proposalDashes);
+			expect(dashes(edge("proposed:notify"))).toBe(proposalDashes);
+			// Nothing else marks this proposal: its outline still has a width.
+			expect(outline(edge("proposed:notify"), "stroke-width")).toBe("2px");
+
+			await mount({...shown, selectedKey: "r1"});
+			expect(dashes(edge("r1"))).toBe("none");
+		} finally {
+			Reflect.deleteProperty(SVGElement.prototype, "getScreenCTM");
+		}
+	});
+
 	it.each([
 		{kind: "Container", tags: ["Database"], subtitle: "Container"},
 		{kind: "Database", tags: ["Container", "Database"], subtitle: "Database"},

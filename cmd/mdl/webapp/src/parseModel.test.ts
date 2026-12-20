@@ -158,6 +158,13 @@ describe("authored visual styles", () => {
 		expect(node.contentLayout.icon).toBe(model.views.styles.elements[0].icon);
 	});
 
+	it("draws a relationship whose styles set no color in the neutral tone", () => {
+		const model = componentModel();
+		model.views.styles.relationships = [{tag: "Relationship", thickness: 4}];
+		const graph = parseView(model, {}, "components");
+		expect(graph.edges[0].style).toMatchObject({thickness: 4, color: "var(--mdl-neutral, #64748b)"});
+	});
+
 	it("keeps ordinary metadata and descriptions and carries relationship technology", () => {
 		const model = componentModel();
 		const handler = model.model.softwareSystems[0].containers[0].components[0];

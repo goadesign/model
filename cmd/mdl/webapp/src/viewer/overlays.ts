@@ -127,8 +127,9 @@ export function applySelection(graph: GraphData, id: string | undefined): void {
 			graph.setNodeSelected(node, node.id === id);
 		}
 		if (paintMarkedStrokes) {
-			const marked = Boolean(node.selected) || node.ref.classList.contains("mdl-highlighted") ||
-				diffClasses.some(mark => node.ref.classList.contains(mark));
+			const classes = node.ref.classList;
+			const marked = Boolean(node.selected) || classes.contains("mdl-highlighted") ||
+				classes.contains("mdl-proposed") || diffClasses.some(mark => classes.contains(mark));
 			paintMarkedOutline(node.ref.querySelector(".nodeBorder"), marked);
 		}
 	}
@@ -152,7 +153,8 @@ export function styleRelationshipsAndNotes(graph: GraphData, styles: Relationshi
 		const classes = ref.classList;
 		const highlighted = styles.highlighted.has(id);
 		const selected = styles.selected?.has(id) ?? false;
-		classes.toggle("mdl-proposed", styles.proposed.has(id));
+		const proposed = styles.proposed.has(id);
+		classes.toggle("mdl-proposed", proposed);
 		classes.toggle("mdl-highlighted", highlighted);
 		classes.toggle("mdl-selected", selected);
 		const mark = styles.marks.get(id);
@@ -165,7 +167,7 @@ export function styleRelationshipsAndNotes(graph: GraphData, styles: Relationshi
 			ref.append(title);
 		}
 		if (paintMarkedStrokes) {
-			paintMarkedOutline(ref.querySelector(border), Boolean(mark) || highlighted || selected);
+			paintMarkedOutline(ref.querySelector(border), Boolean(mark) || highlighted || selected || proposed);
 		}
 	};
 	for (const edge of graph.edges) {

@@ -163,6 +163,9 @@ const viewerStyles = `
 			--mdl-outline-floor: var(--mdl-stroke-floor);
 			stroke-width: max(var(--mdl-outline-width), var(--mdl-outline-floor));
 		}
+		/* A proposal is always outlined, so its dashes stay visible at any
+		   zoom; the marks below widen and color the outline. */
+		:where(.mdl-proposed) .${markedOutline} { --mdl-outline-width: 2px; }
 		.mdl-diff-added .${markedOutline} {
 			stroke: ${color.success};
 			--mdl-outline-width: 4px;
@@ -194,6 +197,10 @@ const viewerStyles = `
 			stroke: ${color.selection};
 			--mdl-outline-width: 5px;
 			--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 3);
+		}
+		/* Selection is drawn solid, except on a proposal: its dashes are
+		   what tell it from the model's own items. */
+		:is(.node.selected, :is(.edge, .sequence-note).mdl-selected):not(.mdl-proposed) .${markedOutline} {
 			stroke-dasharray: none;
 		}
 	}

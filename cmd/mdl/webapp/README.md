@@ -339,7 +339,8 @@ for example on the element that holds it to give it a dark theme. The
 viewer never sets them itself; each one the page leaves unset takes the
 viewer's own light color. Badges and difference marks write their label in
 the surface color on their tone, so a page that darkens the surface picks
-light tones.
+light tones. A relationship whose styles set no color is drawn in the
+neutral tone, so a page that darkens the surface lightens it too.
 
 For diagram colors, set `--mdl-<tag>-bg`, `--mdl-<tag>-stroke`, or
 `--mdl-<tag>-color` for elements and `--mdl-rel-<tag>-color` for
