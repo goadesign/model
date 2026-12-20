@@ -141,7 +141,8 @@ export interface ModelViewerProps {
 	 * minimumMarkedStrokeWidth sets the minimum stroke in CSS pixels for
 	 * added, changed and removed elements, relationships and sequence notes. Highlighted
 	 * outlines have five-sixths of that floor, and the selected outline
-	 * is solid with five-thirds of the floor. This only affects live paint.
+	 * has five-thirds of the floor: solid, except that a selected proposal
+	 * stays dashed. This only affects live paint.
 	 */
 	minimumMarkedStrokeWidth?: number;
 	/**

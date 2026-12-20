@@ -163,9 +163,6 @@ const viewerStyles = `
 			--mdl-outline-floor: var(--mdl-stroke-floor);
 			stroke-width: max(var(--mdl-outline-width), var(--mdl-outline-floor));
 		}
-		/* A proposal is always outlined, so its dashes stay visible at any
-		   zoom; the marks below widen and color the outline. */
-		:where(.mdl-proposed) .${markedOutline} { --mdl-outline-width: 2px; }
 		.mdl-diff-added .${markedOutline} {
 			stroke: ${color.success};
 			--mdl-outline-width: 4px;

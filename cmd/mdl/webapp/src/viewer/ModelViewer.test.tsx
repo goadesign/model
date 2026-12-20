@@ -394,7 +394,7 @@ describe("proposals", () => {
 		}
 	});
 
-	it("keeps proposals dashed, selected or not, when the host sets a minimum stroke width", async () => {
+	it("keeps a selected proposal dashed and a bare one at its authored width when the host sets a minimum stroke width", async () => {
 		Object.defineProperty(SVGElement.prototype, "getScreenCTM", {configurable: true, value: () => ({c: 0, d: 1})});
 		/** outline reads a property of the visible outline of a drawn item. */
 		const outline = (drawn: Element, property: string) => {
@@ -403,7 +403,12 @@ describe("proposals", () => {
 		};
 		const dashes = (drawn: Element) => outline(drawn, "stroke-dasharray");
 		const edge = (id: string) => [...container.querySelectorAll("g.edge")].find(g => g.id.replace(/^g\d+-/, "") === id);
+		const design = model();
 		const shown = {
+			modelJson: JSON.stringify({
+				...design,
+				views: {...design.views, styles: {...design.views.styles, relationships: [{tag: "Relationship", thickness: 4}]}},
+			}),
 			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
 			minimumMarkedStrokeWidth: 1.5,
 			proposed: {
@@ -415,13 +420,14 @@ describe("proposals", () => {
 			await mount({...shown, selectedKey: "notify"});
 			const proposalDashes = dashes(edge("proposed:notify"));
 			expect(proposalDashes).toBe("10px 6px");
-			expect(dashes(node("proposed:notifier"))).toBe(proposalDashes);
 
 			await mount({...shown, selectedKey: "notifier"});
 			expect(dashes(node("proposed:notifier"))).toBe(proposalDashes);
-			expect(dashes(edge("proposed:notify"))).toBe(proposalDashes);
-			// Nothing else marks this proposal: its outline still has a width.
-			expect(outline(edge("proposed:notify"), "stroke-width")).toBe("2px");
+			// Nothing marks the proposed relationship now: it keeps its own dashed line.
+			const line = edge("proposed:notify").querySelector("path.edge");
+			expect(dashes(edge("proposed:notify"))).toBe("no outline");
+			expect(line.getAttribute("stroke-width")).toBe("4");
+			expect(getComputedStyle(line).getPropertyValue("stroke-dasharray")).toBe("10 6");
 
 			await mount({...shown, selectedKey: "r1"});
 			expect(dashes(edge("r1"))).toBe("none");
