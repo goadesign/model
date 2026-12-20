@@ -1,5 +1,5 @@
 import {GraphData, LayoutDirection, NodeLink} from "./graph-view/graph";
-import {EdgeStyle, NodeStyle} from "./graph-view/constants";
+import {DEFAULT_NODE_STYLE, EdgeStyle, NodeStyle, SVG_STYLES} from "./graph-view/constants";
 import {orderedSequence, sequenceParticipants, SequenceStep} from "./graph-view/sequence";
 import {EdgeIdentity, Identity, layoutForView, loadSavedLayout, relationshipUse, SavedLayout} from "./viewer/identity";
 
@@ -130,16 +130,40 @@ export type ViewsList = {
 	section: string;
 }[]
 
-/** elementStyle applies a design's element styles in tag order. */
-export function elementStyle(model: Model, tags: readonly string[]): NodeStyle {
+/**
+ * elementStyle applies a design's element styles in tag order; the last tag
+ * that sets a property wins. The tag that sets a background or a text color
+ * supplies both, so a page that themes one tag never draws that tag's text
+ * color on another tag's background, or the reverse. The color the tag
+ * leaves out keeps the earlier tags' color, or base's, as its fallback:
+ * without a page theme the colors are the authored ones.
+ */
+export function elementStyle(model: Model, tags: readonly string[], base: NodeStyle = DEFAULT_NODE_STYLE): NodeStyle {
 	const style: NodeStyle = {};
+	let {background, color} = base;
 	for (const tag of tags) {
 		const authored = model.views.styles?.elements?.find(element => element.tag === tag);
 		if (!authored) continue;
 		Object.assign(style, authored);
-		if (authored.background) style.background = tagColor(tag, "bg", authored.background);
+		if (authored.background || authored.color) {
+			background = authored.background || background;
+			color = authored.color || color;
+			style.background = tagColor(tag, "bg", background);
+			style.color = tagColor(tag, "color", color);
+		}
 		if (authored.stroke) style.stroke = tagColor(tag, "stroke", authored.stroke);
-		if (authored.color) style.color = tagColor(tag, "color", authored.color);
+	}
+	return style;
+}
+
+/** relationshipStyle applies a design's relationship styles in tag order. */
+export function relationshipStyle(model: Model, tags: readonly string[]): EdgeStyle {
+	const style: EdgeStyle = {};
+	for (const tag of tags) {
+		const authored = model.views.styles?.relationships?.find(relationship => relationship.tag === tag);
+		if (!authored) continue;
+		Object.assign(style, authored);
+		if (authored.color && tag) style.color = tagColor(`rel-${tag}`, "color", authored.color);
 	}
 	return style;
 }
@@ -307,8 +331,6 @@ export const parseView = (
 		groupingIDs[p.id] = true
 	}
 
-	const styles = model.views.styles
-
 	//nodes
 	displayedElements.forEach((ref) => {
 		// except grouping elements
@@ -380,13 +402,7 @@ export const parseView = (
 				}
 				return;
 			}
-			let style: any = {}
-			rel.tags.split(',').forEach(tag => {
-				const authored = styles?.relationships?.find(relationship => relationship.tag === tag)
-				if (!authored) return
-				Object.assign(style, authored)
-				if (authored.color && tag) style.color = tagColor(`rel-${tag}`, "color", authored.color)
-			})
+			const style: EdgeStyle & {routing?: string} = relationshipStyle(model, rel.tags.split(','))
 			if (ref.routing) style.routing = ref.routing
 
 			let description = rel.description
@@ -439,7 +455,7 @@ export const parseView = (
 		let style = {}
 		if (section == 'deploymentViews') {
 			const el = elements.get(parent.id)
-			style = elementStyle(model, el.tags.split(','))
+			style = elementStyle(model, el.tags.split(','), {background: "none", color: SVG_STYLES.groupText.fill})
 		}
 		
 		// Filter group members more carefully to respect boundaries

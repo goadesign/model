@@ -59,7 +59,8 @@ export interface EdgeStyle {
 // Default styles
 export const DEFAULT_EDGE_STYLE: EdgeStyle = {
 	thickness: 2,
-	color: '#64748b',
+	// A relationship without an authored color follows the page's neutral tone.
+	color: 'var(--mdl-neutral, #64748b)',
 	opacity: 1,
 	fontSize: 18,
 	width: 200,

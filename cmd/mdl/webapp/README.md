@@ -229,7 +229,8 @@ keyboard is on it, and leaves every key it has no use for to the page.
   not in the model as dashed proposals. A proposed element that names a
   `parentKey` is drawn inside that element's boundary when the view shows it.
   Proposed elements use the model's `Element` style, the style for their
-  `kind`, and any additional `tags` in order. A proposal with
+  `kind`, and any additional `tags` in order; proposed relationships use the
+  model's `Relationship` style. A proposal with
   `kind: "Container", tags: ["Database"]` can combine the Container colors
   with the Database shape. With tags alone, the last tag is the subtitle.
   Proposals are not part of the saved layout or of the exported SVG.
@@ -256,8 +257,9 @@ keyboard is on it, and leaves every key it has no use for to the page.
   visible when the viewer fits a large diagram. Added, changed and removed
   elements and relationships have a 1.5 CSS pixel minimum. Highlighted
   outlines use five-sixths of the supplied minimum (1.25 px here). The
-  selected element or relationship gets a solid outline with five-thirds of
-  the minimum (2.5 px here). Dash gaps grow with the painted stroke, and the
+  selected element or relationship gets an outline with five-thirds of the
+  minimum (2.5 px here), solid unless it is a proposal, which stays dashed.
+  Dash gaps grow with the painted stroke, and the
   usual widths take over as they grow above these minimums. Arrowheads, the
   areas that respond to pointer input, the layout and SVG exports keep their
   original sizes. Omit the option to use the usual outlines at every zoom.
@@ -338,17 +340,21 @@ for example on the element that holds it to give it a dark theme. The
 viewer never sets them itself; each one the page leaves unset takes the
 viewer's own light color. Badges and difference marks write their label in
 the surface color on their tone, so a page that darkens the surface picks
-light tones.
+light tones. A relationship whose styles set no color is drawn in the
+neutral tone, so a page that darkens the surface lightens it too.
 
 For diagram colors, set `--mdl-<tag>-bg`, `--mdl-<tag>-stroke`, or
 `--mdl-<tag>-color` for elements and `--mdl-rel-<tag>-color` for
 relationships. Write the tag in lowercase and replace each character outside
 `a-z`, `0-9`, and `-` with a hyphen. For example, set
 `--mdl-software-system-bg` when the `Software System` style supplies a
-background. Each color follows the tag that supplies that property, so a tag
-that only sets a shape inherits colors from the earlier styles. The editor,
-embedded viewer, and exported SVG use the same properties with the design's
-colors as fallbacks.
+background. Each color follows the tag that supplies it, so a tag that only
+sets a shape inherits colors from the earlier styles. A tag that supplies a
+background or a text color supplies both: the one it leaves out keeps the
+earlier color as its fallback under this tag's property. A page that themes a
+tag's background and text color together therefore never draws that text on
+another tag's background. The editor, embedded viewer, and exported SVG use
+the same properties with the design's colors as fallbacks.
 
 Build the viewer with `pnpm run build:viewer`; `make build-ui` builds it with
 the editor. The output in `dist-viewer/` is committed, like `dist/`, because

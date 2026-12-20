@@ -363,6 +363,79 @@ describe("proposals", () => {
 		expect(proposal.querySelector("image")).toBeNull();
 	});
 
+	it("draws a proposed relationship with the model's Relationship style, dashed and as legible as the model", async () => {
+		const design = model();
+		const styled = {
+			...design,
+			views: {
+				...design.views,
+				styles: {...design.views.styles, relationships: [{tag: "Relationship", color: "#5b6b82", dashed: false}]},
+			},
+		};
+		await mount({
+			modelJson: JSON.stringify(styled),
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			diffMarks: {db: "removed"},
+			proposed: {
+				elements: [{key: "notifier", name: "Notifier", kind: "Container"}],
+				relationships: [{key: "notify", sourceKey: "orders", destinationKey: "notifier", description: "Sends notices"}],
+			},
+		});
+
+		const edge = container.querySelector("g.edge.mdl-proposed");
+		const line = edge.querySelector("path.edge");
+		expect(line.getAttribute("stroke")).toBe("var(--mdl-rel-relationship-color, #5b6b82)");
+		expect(edge.querySelector("text").getAttribute("fill")).toBe("var(--mdl-rel-relationship-color, #5b6b82)");
+		// The Relationship style draws solid lines; the proposal stays dashed.
+		expect(getComputedStyle(line).getPropertyValue("stroke-dasharray")).toBe("10 6");
+		// Proposals and removed elements keep their names and labels at full strength.
+		for (const drawn of [edge, node("proposed:notifier"), node("db")]) {
+			expect(getComputedStyle(drawn).opacity).toBe("1");
+		}
+	});
+
+	it("keeps a selected proposal dashed and a bare one at its authored width when the host sets a minimum stroke width", async () => {
+		Object.defineProperty(SVGElement.prototype, "getScreenCTM", {configurable: true, value: () => ({c: 0, d: 1})});
+		/** outline reads a property of the visible outline of a drawn item. */
+		const outline = (drawn: Element, property: string) => {
+			const paint = drawn.querySelector(".mdl-marked-outline");
+			return paint ? getComputedStyle(paint).getPropertyValue(property) : "no outline";
+		};
+		const dashes = (drawn: Element) => outline(drawn, "stroke-dasharray");
+		const edge = (id: string) => [...container.querySelectorAll("g.edge")].find(g => g.id.replace(/^g\d+-/, "") === id);
+		const design = model();
+		const shown = {
+			modelJson: JSON.stringify({
+				...design,
+				views: {...design.views, styles: {...design.views.styles, relationships: [{tag: "Relationship", thickness: 4}]}},
+			}),
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			minimumMarkedStrokeWidth: 1.5,
+			proposed: {
+				elements: [{key: "notifier", name: "Notifier", kind: "Container"}],
+				relationships: [{key: "notify", sourceKey: "orders", destinationKey: "notifier", description: "Sends notices"}],
+			},
+		};
+		try {
+			await mount({...shown, selectedKey: "notify"});
+			const proposalDashes = dashes(edge("proposed:notify"));
+			expect(proposalDashes).toBe("10px 6px");
+
+			await mount({...shown, selectedKey: "notifier"});
+			expect(dashes(node("proposed:notifier"))).toBe(proposalDashes);
+			// Nothing marks the proposed relationship now: it keeps its own dashed line.
+			const line = edge("proposed:notify").querySelector("path.edge");
+			expect(dashes(edge("proposed:notify"))).toBe("no outline");
+			expect(line.getAttribute("stroke-width")).toBe("4");
+			expect(getComputedStyle(line).getPropertyValue("stroke-dasharray")).toBe("10 6");
+
+			await mount({...shown, selectedKey: "r1"});
+			expect(dashes(edge("r1"))).toBe("none");
+		} finally {
+			Reflect.deleteProperty(SVGElement.prototype, "getScreenCTM");
+		}
+	});
+
 	it.each([
 		{kind: "Container", tags: ["Database"], subtitle: "Container"},
 		{kind: "Database", tags: ["Container", "Database"], subtitle: "Database"},
