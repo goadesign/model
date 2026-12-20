@@ -24,7 +24,7 @@ import {
 } from "../graph-view/viewport-presentation";
 import {sequenceStepID} from "../graph-view/sequence";
 import {applySavedLayout, bendsApart} from "../graph-view/saved-layout";
-import {elementStyle, parseView} from "../parseModel";
+import {elementStyle, parseView, relationshipStyle} from "../parseModel";
 import {
 	Identities,
 	isPosition,
@@ -129,7 +129,6 @@ const viewerStyles = `
 	.node.mdl-diff-added .nodeBorder { stroke: ${color.success}; stroke-width: 4; }
 	.node.mdl-diff-changed .nodeBorder { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
 	.node.mdl-diff-removed .nodeBorder { stroke: ${color.danger}; stroke-width: 4; stroke-dasharray: 3 5; }
-	.node.mdl-diff-removed { opacity: 0.6; }
 	.edge.mdl-diff-added path.edge { stroke: ${color.success}; stroke-width: 4; }
 	.edge.mdl-diff-changed path.edge { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
 	.edge.mdl-diff-removed path.edge { stroke: ${color.danger}; stroke-width: 3; stroke-dasharray: 3 5; }
@@ -137,9 +136,7 @@ const viewerStyles = `
 	.node.mdl-highlighted .nodeBorder { stroke: ${color.accent}; stroke-width: 6; }
 	.edge.mdl-highlighted path.edge { stroke: ${color.accent}; stroke-width: 5; }
 
-	.node.mdl-proposed { opacity: 0.6; }
 	.node.mdl-proposed .nodeBorder { stroke-dasharray: 10 6; }
-	.edge.mdl-proposed { opacity: 0.6; }
 	.edge.mdl-proposed path.edge { stroke-dasharray: 10 6; }
 
 	.node.selected .nodeBorder { stroke: ${color.selection}; stroke-width: 5; }
@@ -1196,7 +1193,7 @@ function addProposed(
 		const id = prefix + relationship.key;
 		const description = relationship.description ?? "";
 		const label = relationship.technology ? `${description}\n[${relationship.technology}]` : description;
-		graph.addEdge(id, source, destination, label, undefined, {});
+		graph.addEdge(id, source, destination, label, undefined, relationshipStyle(model, ["Relationship"]));
 		ids.set(relationship.key, id);
 		tokens.set(id, relationship.key);
 		added.add(id);

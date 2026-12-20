@@ -79,11 +79,62 @@ describe("authored visual styles", () => {
 
 		const graph = parseView(model, {}, "components");
 		expect(graph.nodesMap.get("handler").style).toMatchObject({
-			background: "var(--mdl-gateway-bg, #b6cbe0)", color: "var(--mdl-component-color, #b6cbe0)",
+			background: "var(--mdl-gateway-bg, #b6cbe0)", color: "var(--mdl-gateway-color, #b6cbe0)",
 		});
 		expect(graph.nodesMap.get("store").style.background).toBe("var(--mdl-ledger-bg, #b6cbe0)");
 		expect(graph.edges.find(edge => edge.id === "save").style.color).toBe("var(--mdl-rel-write-color, #b6cbe0)");
 		expect(graph.edges.find(edge => edge.id === "read").style.color).toBe("var(--mdl-rel-read-color, #b6cbe0)");
+	});
+
+	// A page may theme a tag's background and text color together, for
+	// example a dark card with light text: the text color drawn on a
+	// background must come from the same tag, or the page could draw its
+	// light text on another tag's pale card. Without a theme, the colors
+	// stay the authored ones.
+	it.each([
+		{
+			name: "a background alone takes the earlier text color",
+			styles: [{tag: "Component", background: "#eff5ff", color: "#0f172a"}, {tag: "Pale", background: "#e6e6ea"}],
+			tags: "Component,Pale",
+			want: {background: "var(--mdl-pale-bg, #e6e6ea)", color: "var(--mdl-pale-color, #0f172a)"},
+		},
+		{
+			name: "a background with no earlier text color takes the default one",
+			styles: [{tag: "Component", background: "#e6e6ea", stroke: "#5b6b82"}],
+			tags: "Component",
+			want: {
+				background: "var(--mdl-component-bg, #e6e6ea)", color: "var(--mdl-component-color, #334155)",
+				stroke: "var(--mdl-component-stroke, #5b6b82)",
+			},
+		},
+		{
+			name: "a text color alone takes the earlier background",
+			styles: [{tag: "Component", background: "#eff5ff", color: "#0f172a"}, {tag: "Authored", color: "#7c2d12"}],
+			tags: "Component,Authored",
+			want: {background: "var(--mdl-authored-bg, #eff5ff)", color: "var(--mdl-authored-color, #7c2d12)"},
+		},
+	])("draws text with the tag that sets its background: $name", ({styles, tags, want}) => {
+		const model = componentModel();
+		model.model.softwareSystems[0].containers[0].components[0].tags = tags;
+		model.views.styles.elements = styles;
+		const graph = parseView(model, {}, "components");
+		expect(graph.nodesMap.get("handler").style).toMatchObject(want);
+	});
+
+	it("names a deployment node in the group text color when its tag sets only a background", () => {
+		const model = componentModel();
+		model.model.deploymentNodes = [{
+			id: "region", name: "Region", tags: "Element,Deployment Node,Cloud",
+			containerInstances: [{id: "copy", containerId: "database"}],
+		} as (typeof model.model.deploymentNodes)[number]];
+		model.views.deploymentViews = [{
+			key: "deployment", title: "Deployment", description: "", elements: [{id: "region"}, {id: "copy"}], relationships: [],
+		} as (typeof model.views.deploymentViews)[number]];
+		model.views.styles.elements = [{tag: "Cloud", background: "#e6e6ea"}];
+		const graph = parseView(model, {}, "deployment");
+		expect(graph.groupsMap.get("region").style).toMatchObject({
+			background: "var(--mdl-cloud-bg, #e6e6ea)", color: "var(--mdl-cloud-color, #475569)",
+		});
 	});
 
 	it("preserves shapes, colors and dimensions while honoring visible content", () => {

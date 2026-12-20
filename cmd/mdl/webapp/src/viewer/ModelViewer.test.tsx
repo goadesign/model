@@ -363,6 +363,37 @@ describe("proposals", () => {
 		expect(proposal.querySelector("image")).toBeNull();
 	});
 
+	it("draws a proposed relationship with the model's Relationship style, dashed and as legible as the model", async () => {
+		const design = model();
+		const styled = {
+			...design,
+			views: {
+				...design.views,
+				styles: {...design.views.styles, relationships: [{tag: "Relationship", color: "#5b6b82", dashed: false}]},
+			},
+		};
+		await mount({
+			modelJson: JSON.stringify(styled),
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]}),
+			diffMarks: {db: "removed"},
+			proposed: {
+				elements: [{key: "notifier", name: "Notifier", kind: "Container"}],
+				relationships: [{key: "notify", sourceKey: "orders", destinationKey: "notifier", description: "Sends notices"}],
+			},
+		});
+
+		const edge = container.querySelector("g.edge.mdl-proposed");
+		const line = edge.querySelector("path.edge");
+		expect(line.getAttribute("stroke")).toBe("var(--mdl-rel-relationship-color, #5b6b82)");
+		expect(edge.querySelector("text").getAttribute("fill")).toBe("var(--mdl-rel-relationship-color, #5b6b82)");
+		// The Relationship style draws solid lines; the proposal stays dashed.
+		expect(getComputedStyle(line).getPropertyValue("stroke-dasharray")).toBe("10 6");
+		// Proposals and removed elements keep their names and labels at full strength.
+		for (const drawn of [edge, node("proposed:notifier"), node("db")]) {
+			expect(getComputedStyle(drawn).opacity).toBe("1");
+		}
+	});
+
 	it.each([
 		{kind: "Container", tags: ["Database"], subtitle: "Container"},
 		{kind: "Database", tags: ["Container", "Database"], subtitle: "Database"},

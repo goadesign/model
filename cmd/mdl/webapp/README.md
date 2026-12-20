@@ -229,7 +229,8 @@ keyboard is on it, and leaves every key it has no use for to the page.
   not in the model as dashed proposals. A proposed element that names a
   `parentKey` is drawn inside that element's boundary when the view shows it.
   Proposed elements use the model's `Element` style, the style for their
-  `kind`, and any additional `tags` in order. A proposal with
+  `kind`, and any additional `tags` in order; proposed relationships use the
+  model's `Relationship` style. A proposal with
   `kind: "Container", tags: ["Database"]` can combine the Container colors
   with the Database shape. With tags alone, the last tag is the subtitle.
   Proposals are not part of the saved layout or of the exported SVG.
@@ -345,10 +346,13 @@ For diagram colors, set `--mdl-<tag>-bg`, `--mdl-<tag>-stroke`, or
 relationships. Write the tag in lowercase and replace each character outside
 `a-z`, `0-9`, and `-` with a hyphen. For example, set
 `--mdl-software-system-bg` when the `Software System` style supplies a
-background. Each color follows the tag that supplies that property, so a tag
-that only sets a shape inherits colors from the earlier styles. The editor,
-embedded viewer, and exported SVG use the same properties with the design's
-colors as fallbacks.
+background. Each color follows the tag that supplies it, so a tag that only
+sets a shape inherits colors from the earlier styles. A tag that supplies a
+background or a text color supplies both: the one it leaves out keeps the
+earlier color as its fallback under this tag's property. A page that themes a
+tag's background and text color together therefore never draws that text on
+another tag's background. The editor, embedded viewer, and exported SVG use
+the same properties with the design's colors as fallbacks.
 
 Build the viewer with `pnpm run build:viewer`; `make build-ui` builds it with
 the editor. The output in `dist-viewer/` is committed, like `dist/`, because
