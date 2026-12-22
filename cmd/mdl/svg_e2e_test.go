@@ -174,7 +174,9 @@ func TestSVGEndToEnd(t *testing.T) {
 }
 
 // TestManualEditAfterAutoLayout proves editor changes enter the complete manual
-// contract instead of mixing changed nodes with stale automatic geometry.
+// contract instead of mixing changed nodes with stale automatic geometry. It
+// first checks that drawing the view, which measures its text, gives the page
+// no room to scroll down: a page that embeds the viewer shares that code.
 func TestManualEditAfterAutoLayout(t *testing.T) {
 	if !hasChrome() {
 		t.Skip("skipping: Chrome/Chromium not available in PATH")
@@ -230,11 +232,16 @@ func TestManualEditAfterAutoLayout(t *testing.T) {
 			expectedHeight: graph.validatedLayout.bounds.height + 100,
 		};
 	})()`
+	// The editor's toolbar alone is wider than the default window, so only
+	// the vertical scroll range belongs to the drawn view.
+	const scrollRangeScript = `document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight`
+	var scrollRange float64
 	var dimensions exportDimensions
 	if err := chromedp.Run(
 		testContext,
 		chromedp.Navigate(pageURL),
 		chromedp.Poll(editorDrawnScript, nil),
+		chromedp.Evaluate(scrollRangeScript, &scrollRange),
 		chromedp.Evaluate(
 			script,
 			&dimensions,
@@ -244,6 +251,9 @@ func TestManualEditAfterAutoLayout(t *testing.T) {
 		),
 	); err != nil {
 		t.Fatalf("auto layout, edit, and export: %v", err)
+	}
+	if scrollRange != 0 {
+		t.Errorf("drawing the view let the page scroll %.0f px down", scrollRange)
 	}
 	if dimensions.Width != dimensions.ExpectedWidth || dimensions.Height != dimensions.ExpectedHeight {
 		t.Fatalf(
