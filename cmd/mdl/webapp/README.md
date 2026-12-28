@@ -240,7 +240,14 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   there is a highlight in the view. Selecting or hovering over a faded item
   brings it into focus. `proposed` draws elements and relationships that are
   not in the model as dashed proposals. A proposed element that names a
-  `parentKey` is drawn inside that element's boundary when the view shows it.
+  `parentKey` belongs inside that element's boundary when the view shows it.
+  Automatic layout and `resetLayout` draw it there, and it stays there while
+  the user moves things and the same proposal is drawn again. **Known
+  limitation:** over a layout that was saved, or that the user changed before
+  this proposal was given, it is placed past the other elements instead,
+  outside its boundary, and can overlap the outline of another one. Switching
+  the view or its presentation and back has the same effect once the page has
+  saved the layout. `resetLayout` draws it inside again.
   Proposed elements use the model's `Element` style, the style for their
   `kind`, and any additional `tags` in order; proposed relationships use the
   model's `Relationship` style. A proposal with

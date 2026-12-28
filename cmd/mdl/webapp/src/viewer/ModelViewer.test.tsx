@@ -608,28 +608,14 @@ describe("a proposed element whose parent is drawn as a boundary", () => {
 		expect(onSaveLayout).toHaveBeenCalledTimes(1);
 	});
 
-	it("is placed again when a new element is saved at its place", async () => {
-		// The page stores where an element goes before the model has it.
-		const arranged = JSON.parse(saved).containers;
-		const layoutJson = JSON.stringify({containers: {...arranged, new: {x: 0, y: 660}}});
-		const next = edited((shop, view) => {
-			shop.containers.push({id: "new", key: "new", name: "New", tags: "Element,Container", relationships: []});
-			view.elements.push({id: "new"});
-		});
-		await mount({layoutJson, proposed: proposing("shop")});
-		expect(position("proposed:notifier")).toEqual([0, 660]);
-		await mount({layoutJson, proposed: proposing("shop"), modelJson: next});
-		expect(position("new")).toEqual([0, 660]);
-		expect(position("proposed:notifier")[1]).toBeGreaterThan(660);
-	});
-
 	describe("with a call", () => {
 		const proposed = {...proposing("shop"), relationships: [
 			// The caller is named by its ID, which another element can have in the next model.
 			{key: "notify", sourceKey: "gw2", destinationKey: "notifier", description: "Sends"},
+			{key: "audit", sourceKey: "gateway", destinationKey: "db", description: "Records"},
 		]};
-		const calls = () => [...container.querySelectorAll("g.edge")]
-			.filter(edge => /notify$/.test(edge.id)).map(edge => edge.querySelector("path").getAttribute("d"));
+		const calls = (key = "notify") => [...container.querySelectorAll("g.edge")]
+			.filter(edge => edge.id.endsWith(key)).map(edge => edge.querySelector("path").getAttribute("d"));
 		/** bent matches a route through the bend automatic layout gave the call. */
 		const bent = /L600,300 /;
 		const removed = edited((_, view) => { view.elements.shift(); });
@@ -645,6 +631,7 @@ describe("a proposed element whose parent is drawn as a boundary", () => {
 			await mount({proposed});
 			drag("db");
 			expect(calls()).toEqual([expect.stringMatching(bent)]);
+			expect(calls("audit")).toEqual([expect.stringMatching(bent)]);
 		});
 
 		it("keeps its route each time the view is drawn again", async () => {
@@ -673,7 +660,7 @@ describe("a proposed element whose parent is drawn as a boundary", () => {
 			expect(calls()).toEqual([expect.not.stringMatching(bent)]);
 		});
 
-		it.each([
+		it.each<{when: string; modelJson: string; key?: string}>([
 			{when: "another element has the ID of its caller", modelJson: edited(shop => {
 				const [gateway, orders] = shop.containers;
 				[gateway.id, orders.id] = [orders.id, gateway.id];
@@ -690,10 +677,16 @@ describe("a proposed element whose parent is drawn as a boundary", () => {
 				view.elements.push({id: "n1"});
 				view.relationships.push({id: "notify"});
 			})},
-		])("does not lend its route when $when", async ({modelJson}) => {
+			{when: "the model has its own call by that key between the same elements", key: "audit", modelJson: edited((shop, view) => {
+				shop.containers[0].relationships.push({
+					...shop.containers[0].relationships[0], id: "audit", key: "audit", destinationId: "db",
+				});
+				view.relationships.push({id: "audit"});
+			})},
+		])("does not lend its route when $when", async ({modelJson, key}) => {
 			await mount({proposed, modelJson});
 			expect(container.querySelector(".mdl-error")).toBeNull();
-			expect(calls()).toEqual([expect.not.stringMatching(bent)]);
+			expect(calls(key)).toEqual([expect.not.stringMatching(bent)]);
 		});
 
 		it("does not lend its route to a call to the element once that is in the model, at a saved place", async () => {
@@ -715,13 +708,6 @@ describe("a proposed element whose parent is drawn as a boundary", () => {
 			expect(position("n1")).toEqual([0, 900]);
 			expect(calls()).toEqual([expect.not.stringMatching(bent)]);
 		});
-	});
-
-	it("is placed again when another boundary has the ID of its parent", async () => {
-		await mount({proposed: proposing("s1")});
-		drag("db");
-		await mount({proposed: proposing("s1"), modelJson: edited(shop => { shop.key = "store"; })});
-		expect(position("proposed:notifier")[1]).toBeGreaterThan(0);
 	});
 
 	it("does not lend its place to an element of the model with its key", async () => {
@@ -756,18 +742,19 @@ describe("a proposed element whose parent is drawn as a boundary", () => {
 		expect(container.querySelector("g.group rect").outerHTML).toBe(rect);
 	});
 
-	it.each<{when: string; props: Partial<ModelViewerProps>}>([
+	it.each<{when: string; props: Partial<ModelViewerProps>; parentKey?: string}>([
 		{when: "the page gives another layout", props: {layoutJson: saved}},
 		{when: "the proposal changes", props: {proposed: {...proposing("shop"), elements: [
 			{key: "notifier", name: "Mailer", kind: "Container", parentKey: "shop"},
 		]}}},
 		{when: "a box it was clear of grows over it", props: {modelJson: grown}},
 		{when: "its parent is no longer drawn", props: {modelJson: edited(shop => { shop.key = "store"; })}},
-	])("is placed again after a drag when $when", async ({props: next}) => {
-		await mount({proposed: proposing("shop")});
+		{when: "another boundary has the ID of its parent", parentKey: "s1", props: {modelJson: edited(shop => { shop.key = "store"; })}},
+	])("is placed again after a drag when $when", async ({props: next, parentKey = "shop"}) => {
+		await mount({proposed: proposing(parentKey)});
 		drag("db");
 		const at = position("proposed:notifier");
-		await mount({proposed: proposing("shop"), ...next});
+		await mount({proposed: proposing(parentKey), ...next});
 		expect(position("proposed:notifier")[1]).toBeGreaterThan(at[1]);
 	});
 
