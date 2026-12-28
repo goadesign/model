@@ -885,8 +885,9 @@ export class GraphData {
 					this.edgeVertices.delete(vertex.id)
 				}
 				edge.vertices = v.map((saved, index) => {
-					const point = requiredSavedPoint(`${k}[${index}]`, saved)
-					const vertex = edge.initVertex(point)
+					// The layout stays the caller's: a vertex refers to its edge.
+					const {x, y} = requiredSavedPoint(`${k}[${index}]`, saved)
+					const vertex = edge.initVertex({x, y})
 					vertex.label = saved.label
 					vertex.auto = saved.auto
 					return vertex

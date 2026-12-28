@@ -25,7 +25,8 @@ import {
 	markedOutline, markedStrokeAttribute, markedStrokeSource, watchViewportPresentation,
 } from "../graph-view/viewport-presentation";
 import {sequenceStepID} from "../graph-view/sequence";
-import {applySavedLayout, bendsApart} from "../graph-view/saved-layout";
+import {boxesOverlap, uncenterBox} from "../graph-view/intersect";
+import {applySavedLayout, bendsApart, ProposedLayout} from "../graph-view/saved-layout";
 import {elementStyle, parseView, relationshipStyle} from "../parseModel";
 import {
 	Identities,
@@ -307,6 +308,8 @@ interface Drawing {
 	relationshipUses: Map<string, string[]>;
 	/** tokens gives the key (or ID) of a node or edge from its graph ID. */
 	tokens: Map<string, string>;
+	/** proposal is the content of the proposals, as proposalText returns it. */
+	proposal: string;
 	/** proposedIDs lists the graph IDs of the proposed nodes and edges. */
 	proposedIDs: Set<string>;
 	/** boundaries holds the boundary each proposed node belongs to, for those whose parent is drawn as one. */
@@ -320,6 +323,8 @@ interface Drawing {
 	bent: Set<string>;
 	/** saved is the last layout reported to the page, as JSON. */
 	saved: string;
+	/** arrangement is the last layout drawn, proposals included, as JSON. */
+	arrangement: string;
 	/**
 	 * fitted is how the drawing was last fitted to the viewer and the zoom
 	 * and position that gave it. While it still has them the user has not
@@ -350,6 +355,20 @@ interface ShownView {
 }
 
 /**
+ * DrawnProposals is where a drawing shows its proposals. Everything is named
+ * by the key (or ID) the page knows it by: another drawing may number it
+ * differently.
+ */
+interface DrawnProposals {
+	/** proposal is their content, as proposalText returns it. */
+	proposal: string;
+	/** nodes gives each element its position, the boundary it is inside and the nodes it covers. */
+	nodes: Map<string, Position & {inside?: string; covers: string[]}>;
+	/** routes gives each relationship the nodes it connects, as endName returns them, and its layout entries by suffix. */
+	routes: Map<string, {ends: string[]; entries: Array<[suffix: string, value: unknown]>}>;
+}
+
+/**
  * LayoutSource is the layout the next drawing of a view starts from: what the
  * page gave, then what the user changed since.
  */
@@ -360,6 +379,8 @@ interface LayoutSource {
 	incoming: SavedLayout | undefined;
 	/** layout is the layout to draw from. */
 	layout: SavedLayout | undefined;
+	/** proposals is the part of the drawn layout the page never gets. It goes with layout. */
+	proposals?: DrawnProposals;
 	/** revision changes each time the view must be drawn again from layout. */
 	revision: number;
 }
@@ -424,7 +445,10 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		// place nodes the drawing does not have yet.
 		source.current.layout = incoming;
 		const current = drawing.current;
-		if (!(current && current.viewKey === viewKey && drawnAs(incoming, current))) {
+		if (current && current.viewKey === viewKey && drawnAs(incoming, current)) {
+			source.current.proposals = drawnProposals(current);
+		} else {
+			source.current.proposals = undefined;
 			source.current.revision += 1;
 		}
 	}
@@ -457,13 +481,18 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		}
 		const layout = savedLayout(current);
 		const serialized = JSON.stringify(layout);
+		// The next drawing starts from what is on screen, proposals included.
+		// The page only gets the part of it that belongs to the model.
+		const arrangement = JSON.stringify(current.graph.exportLayout());
+		if (arrangement !== current.arrangement && source.current.viewKey === current.viewKey) {
+			source.current.layout = layout;
+			source.current.proposals = drawnProposals(current);
+		}
+		current.arrangement = arrangement;
 		if (serialized === current.saved) {
 			return;
 		}
 		current.saved = serialized;
-		if (source.current.viewKey === current.viewKey) {
-			source.current.layout = layout;
-		}
 		latest.current.onSaveLayout?.(current.viewKey, layout);
 	}, [restyle]);
 
@@ -530,7 +559,8 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		let dispose = () => {};
 		const presentationKey = JSON.stringify([viewKey, mode]);
 		void draw(
-			container, modelJson, viewKey, source.current.layout, JSON.parse(proposedKey) ?? undefined, icons, mode,
+			container, modelJson, viewKey, source.current.layout, source.current.proposals,
+			JSON.parse(proposedKey) ?? undefined, icons, mode,
 			() => arranges(latest.current), arranged, controller.signal,
 		).then(
 			result => {
@@ -1017,6 +1047,7 @@ async function draw(
 	modelJson: string,
 	viewKey: string,
 	saved: SavedLayout | undefined,
+	drawn: DrawnProposals | undefined,
 	proposal: ModelViewerProps["proposed"],
 	icons: boolean,
 	presentation: Presentation,
@@ -1077,7 +1108,10 @@ async function draw(
 		tokens.set(step.id, step.id);
 	}
 	const {proposedIDs, boundaries} = addProposed(graph, model, proposal, ids, tokens);
-	const restored = applySavedLayout(graph, saved);
+	const text = proposalText(proposal);
+	const restored = applySavedLayout(
+		graph, saved, undefined, drawn?.proposal === text ? proposedLayout(drawn, {graph, ids, tokens, proposedIDs, boundaries}) : undefined,
+	);
 	const bent = restored ?? new Set<string>();
 
 	const view = buildGraph(graph, () => {}, "pan", (current, direction) =>
@@ -1096,7 +1130,10 @@ async function draw(
 			signal.throwIfAborted();
 		}
 
-		const drawing: Drawing = {viewKey, graph, identities, ids, relationshipUses, tokens, proposedIDs, boundaries, bent, saved: ""};
+		const drawing: Drawing = {
+			viewKey, graph, identities, ids, relationshipUses, tokens, proposal: text, proposedIDs, boundaries, bent,
+			saved: "", arrangement: JSON.stringify(graph.exportLayout()),
+		};
 		if (!graph.nameOnly) {
 			drawing.saved = JSON.stringify(savedLayout(drawing));
 		}
@@ -1114,8 +1151,8 @@ async function draw(
 /**
  * layOut positions every node automatically, with each proposed node inside
  * the boundary it belongs to. Nodes restored from a saved layout keep the
- * outlines they were saved with, so proposals join a boundary only here. When
- * the layout fails the drawing stays as it was, without them.
+ * outlines they were saved with, so proposals first join a boundary only here.
+ * When the layout fails the drawing stays as it was, without them.
  */
 async function layOut(graph: GraphData, boundaries: ReadonlyMap<GraphNode, Group>): Promise<void> {
 	const joining = [...boundaries].filter(([node, boundary]) => !boundary.nodes.includes(node));
@@ -1130,6 +1167,79 @@ async function layOut(graph: GraphData, boundaries: ReadonlyMap<GraphNode, Group
 		}
 		throw failure;
 	}
+}
+
+/** proposalText returns the content of a proposal, the same whatever the order of its items and fields. */
+function proposalText(proposal: ModelViewerProps["proposed"]): string {
+	const byKey = (items: Array<{key: string}>) => Object.fromEntries(items.map(item => [item.key, item]));
+	return canonical({elements: byKey(proposal?.elements ?? []), relationships: byKey(proposal?.relationships ?? [])});
+}
+
+/** boundaryName returns the key of a boundary, or its ID when it has none. */
+function boundaryName(boundary: Group): string {
+	return boundary.key || boundary.id;
+}
+
+/** endName names an end of a proposed relationship. A proposed element and one of the model never have the same name. */
+function endName(id: string, {tokens, proposedIDs}: Pick<Drawing, "tokens" | "proposedIDs">): string {
+	return (proposedIDs.has(id) ? "proposed " : "drawn ") + tokens.get(id);
+}
+
+/** drawnProposals returns where the drawing shows its proposals, without the bends the viewer computes itself. */
+function drawnProposals(drawing: Drawing): DrawnProposals {
+	const {graph, tokens, proposal, proposedIDs, boundaries, bent} = drawing;
+	const layout = graph.exportLayout() as SavedLayout;
+	const own = new Set(ownBends(layout, bent));
+	const nodes: DrawnProposals["nodes"] = new Map();
+	for (const node of graph.nodes().filter(candidate => proposedIDs.has(candidate.id))) {
+		const boundary = boundaries.get(node);
+		nodes.set(tokens.get(node.id), {
+			x: node.x, y: node.y,
+			inside: boundary?.nodes.includes(node) ? boundaryName(boundary) : undefined,
+			covers: graph.nodes().filter(other => other !== node && boxesOverlap(uncenterBox(other), uncenterBox(node)))
+				.map(other => tokens.get(other.id)),
+		});
+	}
+	const routes: DrawnProposals["routes"] = new Map();
+	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id) && !own.has(candidate.id))) {
+		routes.set(tokens.get(edge.id), {
+			ends: [endName(edge.from.id, drawing), endName(edge.to.id, drawing)],
+			entries: ["", "-deleted"].filter(suffix => "e-" + edge.id + suffix in layout)
+				.map(suffix => [suffix, layout["e-" + edge.id + suffix]]),
+		});
+	}
+	return {proposal, nodes, routes};
+}
+
+/**
+ * proposedLayout returns what of the drawn proposals still holds in a new
+ * graph with the same proposal. What is now in the model is no longer
+ * proposed. An element drawn inside a boundary needs to belong to it still,
+ * and a relationship needs to connect the same two nodes.
+ */
+function proposedLayout(
+	drawn: DrawnProposals,
+	next: Pick<Drawing, "graph" | "ids" | "tokens" | "proposedIDs" | "boundaries">,
+): ProposedLayout {
+	const {graph, ids, tokens, proposedIDs, boundaries} = next;
+	const nodes: ProposedLayout["nodes"] = new Map();
+	for (const [key, {x, y, inside, covers}] of drawn.nodes) {
+		const id = ids.get(key);
+		const boundary = boundaries.get(graph.nodesMap.get(id));
+		if (proposedIDs.has(id) && (inside === undefined || boundary && boundaryName(boundary) === inside)) {
+			nodes.set(id, {
+				x, y, boundary: inside === undefined ? undefined : boundary, covers: new Set(covers.map(token => ids.get(token))),
+			});
+		}
+	}
+	const routes: ProposedLayout["routes"] = new Map();
+	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id))) {
+		const route = drawn.routes.get(tokens.get(edge.id));
+		if (route?.ends[0] === endName(edge.from.id, next) && route.ends[1] === endName(edge.to.id, next)) {
+			routes.set(edge.id, Object.fromEntries(route.entries.map(([suffix, value]) => ["e-" + edge.id + suffix, value])));
+		}
+	}
+	return {nodes, routes};
 }
 
 /** presentationOf returns how the page asks to show the view. */

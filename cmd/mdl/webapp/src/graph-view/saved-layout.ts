@@ -1,5 +1,6 @@
 // A saved spatial view keeps its positions and routes in the editor and SVG.
-import type {GraphData, LayoutDirection} from "./graph";
+import type {GraphData, Group, LayoutDirection} from "./graph";
+import {boxesOverlap, uncenterBox} from "./intersect";
 import {
 	Box, loadSavedLayout, parallelBends, placeNewNodes, Position, SavedLayout, UnplacedNode,
 } from "../viewer/identity";
@@ -10,15 +11,28 @@ const nodeGap = 80;
 /** edgeGap separates relationships between the same pair of nodes. */
 const edgeGap = 90;
 
+/** ProposedLayout places proposed nodes and relationships, by graph ID, next to a saved layout. */
+export interface ProposedLayout {
+	/**
+	 * nodes gives each node its position, the boundary it is drawn inside and
+	 * the nodes it may cover. It is placed as a new node if it would cover another.
+	 */
+	nodes: Map<string, Position & {boundary?: Group; covers: ReadonlySet<string>}>;
+	/** routes gives layout entries for each relationship, used while both its ends keep their position. */
+	routes: Map<string, SavedLayout>;
+}
+
 /**
  * applySavedLayout imports saved positions and bends. It places new nodes
  * around the saved ones and returns the relationships it routed automatically.
- * An undefined result leaves placement to the caller's automatic layout.
+ * An undefined result leaves placement to the caller's automatic layout, and
+ * proposed unused.
  */
 export function applySavedLayout(
 	graph: GraphData,
 	saved: SavedLayout | undefined,
 	direction: LayoutDirection = graph.layoutOptions.direction ?? "DOWN",
+	proposed?: ProposedLayout,
 ): Set<string> | undefined {
 	if (graph.sequence || saved === undefined) {
 		return undefined;
@@ -35,6 +49,22 @@ export function applySavedLayout(
 		const position = loaded.layout[id] as Position;
 		return {id, x: position.x, y: position.y, width: node.width, height: node.height};
 	});
+	for (const [id, {x, y, boundary, covers}] of proposed?.nodes ?? []) {
+		const node = graph.nodesMap.get(id);
+		const box: Box = {id, x, y, width: node.width, height: node.height};
+		if (placed.some(other => !covers.has(other.id) && boxesOverlap(uncenterBox(other), uncenterBox(box)))) {
+			continue;
+		}
+		layout[id] = {x, y};
+		placed.push(box);
+		placedIDs.add(id);
+		boundary?.nodes.push(node);
+	}
+	for (const edge of graph.edges) {
+		if (placedIDs.has(edge.from.id) && placedIDs.has(edge.to.id)) {
+			Object.assign(layout, proposed?.routes.get(edge.id));
+		}
+	}
 	const unplaced: UnplacedNode[] = graph.nodes()
 		.filter(node => !placedIDs.has(node.id))
 		.map(node => ({
