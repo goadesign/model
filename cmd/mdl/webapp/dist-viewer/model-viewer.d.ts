@@ -43,8 +43,9 @@ export interface ProposedElement {
 	 *
 	 * Known limitation: over a layout that was saved, or that the user changed
 	 * before this proposal was given, it is placed past the other elements
-	 * instead, usually outside its boundary, and never on the outline of
-	 * another one at that moment. resetLayout draws it inside again.
+	 * instead, usually outside its boundary, with its shape clear of the
+	 * outlines of other boundaries when it is placed. resetLayout draws it
+	 * inside again.
 	 */
 	parentKey?: string;
 }
