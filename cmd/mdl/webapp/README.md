@@ -241,19 +241,19 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   brings it into focus. `proposed` draws elements and relationships that are
   not in the model as dashed proposals. A proposed element that names a
   `parentKey` belongs inside that element's boundary when the view shows it.
-  Automatic layout and `resetLayout` draw it there. It stays there while the
-  user moves things, and when the model changes and the same proposal is drawn
-  again, unless an element now covers it, its boundary is no longer drawn, or
-  the page gives another layout. **Known limitation:** in those cases, and over
-  a layout that was saved or that the user changed before this proposal was
-  given, it is placed past the other elements instead, usually outside its
-  boundary. Its shape is then clear of the outlines of other boundaries, until
-  an element that is added or moved stretches one over it. Switching the view
-  or its presentation and back has the same effect once the page has saved the
-  layout. A relationship with it can then run behind another element, and its
-  description can be hidden there: dragging that element aside shows it.
-  `resetLayout` replaces the saved arrangement and draws the proposal inside
-  again.
+  Automatic layout and `resetLayout` draw it there. Once the user has moved
+  something, it stays where it is as they move other things and as the model
+  changes. It is placed again when an element now covers it, when its boundary
+  is no longer drawn, or when the page gives another layout. **Known
+  limitation:** a proposal placed again this way, or given over a layout that
+  was saved or that the user changed, goes past the other elements, usually
+  outside its boundary. Its shape is then clear of the outlines of other
+  boundaries. A later change to the model or the arrangement can stretch one
+  over it. Switching the view or its presentation and back has the same effect
+  once the page has saved the layout. A relationship with it can then run
+  behind another element, and its description can be hidden there: dragging
+  that element aside shows it. `resetLayout` replaces the saved arrangement and
+  draws the proposal inside again.
   Proposed elements use the model's `Element` style, the style for their
   `kind`, and any additional `tags` in order; proposed relationships use the
   model's `Relationship` style. A proposal with
