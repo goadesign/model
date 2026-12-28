@@ -11,13 +11,35 @@ export class Undo<Doc> {
 	private lastSavedPos: number = 0;
 	private readonly exportDoc: () => Doc;
 	private readonly importDoc: (d: Doc) => void;
-	change: () => void;
 	private tmpPreviousState: Doc | null = null;
+	// pendingSave saves the changes collected since beforeChange once no
+	// change came for 300 ms.
+	private pendingSave: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(id: string, exportDoc: () => Doc, importDoc: (d: Doc) => void) {
 		this.exportDoc = exportDoc;
 		this.importDoc = importDoc;
-		this.change = debounce(() => this.saveNow(), 300);
+	}
+
+	// change saves the document as a new version once no other change came
+	// for 300 ms; beforeChange must have been called first.
+	change() {
+		clearTimeout(this.pendingSave);
+		this.pendingSave = setTimeout(() => this.saveNow(), 300);
+	}
+
+	/**
+	 * dropUnchanged forgets the changes collected since beforeChange when the
+	 * document is back as it was before them: a change taken back then leaves
+	 * no version to undo and does not make the document changed. Changes that
+	 * left the document different are saved as usual.
+	 */
+	dropUnchanged() {
+		if (!this.tmpPreviousState || JSON.stringify(this.exportDoc()) !== JSON.stringify(this.tmpPreviousState)) {
+			return;
+		}
+		clearTimeout(this.pendingSave);
+		this.tmpPreviousState = null;
 	}
 
 	// Store the state previous to the changes collected in the debounce period
@@ -78,17 +100,4 @@ export class Undo<Doc> {
 	setSaved() {
 		this.lastSavedPos = this.pos;
 	}
-}
-
-function debounce(func: () => void, wait: number) {
-	let timeout: ReturnType<typeof setTimeout>;
-	return function () {
-		const context = this;
-		const later = function () {
-			timeout = null;
-			func.apply(context);
-		};
-		clearTimeout(timeout);
-		timeout = setTimeout(later, wait);
-	};
 }

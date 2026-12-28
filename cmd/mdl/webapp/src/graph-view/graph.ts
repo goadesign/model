@@ -176,6 +176,16 @@ export class GraphData {
 	 */
 	pageShortcuts = true;
 	/**
+	 * touchDrags tells, when a finger or a pen presses the drawing, whether it
+	 * drags there as the mouse does: it moves nodes and bends, pans, or draws
+	 * the selection box. A page that turns it off leaves touches to the
+	 * browser, which scrolls and zooms the page with them, and a tap then
+	 * selects through its click. The page sets the CSS touch-action of the
+	 * drawing to match: pinch-zoom while touches drag, so that one finger
+	 * stays with the drawing and two fingers still zoom the page.
+	 */
+	touchDrags: () => boolean = () => true;
+	/**
 	 * svg is the element this graph draws into. Each graph has its own element,
 	 * so several graphs on one page never change each other's drawing, zoom, or
 	 * export. It carries no document-wide id; exportSVG adds id "graph" to the copy.
@@ -424,6 +434,54 @@ export class GraphData {
 		this.redrawEdge(v.edge)
 		if (!skipUndo) {
 			this._undo.change()
+		}
+	}
+
+	/**
+	 * holdArrangement records how the drawing is arranged: where its nodes
+	 * and bends are, which bends the automatic layout placed, and the routes,
+	 * labels and group boxes that layout resolved, which moving a node
+	 * clears. The function it returns puts that arrangement back and draws it
+	 * again, so that a gesture the user did not finish changes nothing: when
+	 * the layout is then as it was before the change waiting to be saved for
+	 * undo, that change is dropped.
+	 */
+	holdArrangement(): () => void {
+		const validated = this.validatedLayout
+		const nodes = this.nodes().map(node => ({node, x: node.x, y: node.y}))
+		const vertices = [...this.edgeVertices.values()].map(vertex => ({vertex, x: vertex.x, y: vertex.y, auto: vertex.auto}))
+		const edges = this.edges.map(edge => ({edge, sections: edge.layoutSections, labelBounds: edge.layoutLabelBounds}))
+		const groups = [...this.groupsMap.values()].map(group => ({
+			group,
+			bounds: group.layoutBounds,
+			titleBounds: group.layoutTitleBounds,
+			box: {x: group.x, y: group.y, width: group.width, height: group.height},
+		}))
+		return () => {
+			this.validatedLayout = validated
+			for (const {node, x, y} of nodes) {
+				node.x = x
+				node.y = y
+				setPosition(node.ref, x, y)
+			}
+			for (const {vertex, x, y, auto} of vertices) {
+				vertex.x = x
+				vertex.y = y
+				vertex.auto = auto
+			}
+			for (const {edge, sections, labelBounds} of edges) {
+				edge.layoutSections = sections
+				edge.layoutLabelBounds = labelBounds
+				this.redrawEdge(edge)
+			}
+			this.updateEdgesSel()
+			for (const {group, bounds, titleBounds, box} of groups) {
+				group.layoutBounds = bounds
+				group.layoutTitleBounds = titleBounds
+				Object.assign(group, box)
+			}
+			this.redrawGroups(null)
+			this._undo.dropUnchanged()
 		}
 	}
 
@@ -1584,9 +1642,13 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 	let panStartY = 0
 	let initialTransform = { x: 0, y: 0 }
 	let pendingSelectionChange: { node: Handle; shiftKey: boolean } | null = null
-	let pendingNavigation: string | null = null
 	let hasDragged = false
+	// suppressLinkClick says whether the last press ended as a drag or was
+	// cancelled: the click it causes opens no link.
 	let suppressLinkClick = false
+	// pressStart holds what the press in progress can change, as it was when
+	// the press began, for cancel to put back.
+	let pressStart: {restoreArrangement: () => void; transform: string | null; selection: Handle[]} | null = null
 	
 	// Store event listeners for cleanup
 	const eventListeners: Array<{ element: Element | Window, event: string, handler: EventListener }> = []
@@ -1688,11 +1750,13 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 
 	function onMouseDown(e: MouseEvent) {
 		e.preventDefault();
+		pressStart = {
+			restoreArrangement: data.holdArrangement(),
+			transform: svg.querySelector('g.zoom')?.getAttribute('transform') ?? null,
+			selection: conn.getSelection(),
+		}
 		hasDragged = false
 		pendingSelectionChange = null
-		const target = e.target
-		const link = target instanceof Element ? target.closest('a.nodeLink') : null
-		pendingNavigation = e.shiftKey ? null : link?.getAttribute('href') || null
 
 		const node = conn.nodeFromEvent(e)
 		
@@ -1774,7 +1838,6 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 		const dragThreshold = 3 // pixels
 		if (!hasDragged && (Math.abs(dx) > dragThreshold || Math.abs(dy) > dragThreshold)) {
 			hasDragged = true
-			pendingNavigation = null
 			
 			// If we have a pending selection change and we're now dragging, apply it
 			if (pendingSelectionChange) {
@@ -1812,13 +1875,7 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 	}
 
 	function onMouseUp(e: MouseEvent) {
-		const navigation = hasDragged ? null : pendingNavigation
-		if (hasDragged) {
-			suppressLinkClick = true
-			window.setTimeout(() => {
-				suppressLinkClick = false
-			}, 0)
-		}
+		suppressLinkClick = hasDragged
 		
 		// If we have a pending selection change and didn't drag, apply it now (it was just a click)
 		if (pendingSelectionChange && !hasDragged) {
@@ -1844,77 +1901,116 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 			saveViewState(data)
 		}
 		
-		// Reset state
+		resetPress()
+	}
+
+	/**
+	 * cancel ends the press in progress without its effects, when the browser
+	 * or the system takes the pointer over or another pointer presses: the
+	 * nodes, the bends, the pan and the selection go back to how they were
+	 * when it began, the selection box goes away and no link is followed.
+	 * Nothing is saved, shown as changed or offered to undo.
+	 */
+	function cancel() {
+		const {restoreArrangement, transform, selection} = pressStart
+		restoreArrangement()
+		const zoomGroup = svg.querySelector('g.zoom')
+		if (transform === null) {
+			zoomGroup?.removeAttribute('transform')
+		} else {
+			zoomGroup?.setAttribute('transform', transform)
+		}
+		elastic?.end()
+		elastic = null
+		conn.setSelection(selection)
+		suppressLinkClick = true
+		resetPress()
+	}
+
+	// resetPress forgets the press that ended.
+	function resetPress() {
+		pressStart = null
 		pendingSelectionChange = null
-		pendingNavigation = null
 		hasDragged = false
 		isPanning = false
 		conn.updatePanning()
-		if (navigation) {
-			window.location.href = navigation
-		}
 	}
 
+	/**
+	 * onClick leaves a click on the link of a node to the browser, which
+	 * follows it, except a click that ends a drag or a cancelled press, or
+	 * one with a modifier the editor uses: Shift changes the selection and
+	 * Alt adds a bend. The keyboard clicks a link without any press; the
+	 * detail of its click is 0.
+	 */
 	function onClick(e: MouseEvent) {
 		const target = e.target
 		if (!(target instanceof Element) || !target.closest('a.nodeLink')) return
+		if (e.detail === 0 || !(suppressLinkClick || e.shiftKey || e.altKey)) return
 		e.preventDefault()
-		if (!suppressLinkClick) return
-		e.stopPropagation()
-		suppressLinkClick = false
 	}
 
-	// Add drag and drop functionality
+	/**
+	 * addDnd makes a press on element drag: one of the mouse, of a pen, or of
+	 * one finger while data.touchDrags() allows it. The press is followed
+	 * over the whole document until it is released, so that a node can be
+	 * dropped outside the drawing. The pointer taken over by the browser or
+	 * the system, or a second pointer pressing anywhere, such as a second
+	 * finger zooming the page, cancels the press; the other pointers are then
+	 * ignored until they are all lifted. The returned function stops
+	 * following a press in progress, for the cleanup of the interaction.
+	 */
 	function addDnd(element: SVGSVGElement) {
-		let md: { ex: number; ey: number } | null = null
+		// press is the pointer whose press is in progress, and where it pressed.
+		let press: {id: number; x: number; y: number} | null = null
 
-		function convertEvent(e: MouseEvent | TouchEvent): MouseEvent {
-			if ('changedTouches' in e && e.changedTouches) {
-				return e.changedTouches[0] as any
-			}
-			return e as MouseEvent
-		}
-
-		function onMouseMoveHandler(e: MouseEvent | TouchEvent) {
-			if (!md) return
-			e = convertEvent(e)
-			onMouseMove(e, e.clientX - md.ex, e.clientY - md.ey)
-		}
-
-		function removeListeners() {
-			document.removeEventListener('touchmove', onMouseMoveHandler as any)
-			document.removeEventListener('mousemove', onMouseMoveHandler as any)
-			document.removeEventListener('mouseup', onMouseUpHandler)
-			document.removeEventListener('touchend', onMouseUpHandler)
-		}
-
-		function onMouseUpHandler(e: MouseEvent | TouchEvent) {
-			removeListeners()
-			onMouseUp(convertEvent(e))
-			md = null
-		}
-
-		function onMouseDownHandler(e: MouseEvent | TouchEvent) {
-			e = convertEvent(e)
-			md = { ex: e.clientX, ey: e.clientY }
+		function onPointerDown(e: PointerEvent) {
+			// A pointer that is not primary presses while another finger is down.
+			if (!e.isPrimary) return
+			if ((e.pointerType === 'touch' || e.pointerType === 'pen') && !data.touchDrags()) return
+			press = {id: e.pointerId, x: e.clientX, y: e.clientY}
 			onMouseDown(e)
-			document.addEventListener('touchmove', onMouseMoveHandler as any)
-			document.addEventListener('mousemove', onMouseMoveHandler as any)
-			document.addEventListener('mouseup', onMouseUpHandler)
-			document.addEventListener('touchend', onMouseUpHandler)
+			document.addEventListener('pointerdown', onOtherPointerDown, true)
+			document.addEventListener('pointermove', onPointerMove)
+			document.addEventListener('pointerup', onPointerUp)
+			document.addEventListener('pointercancel', onPointerCancel)
 		}
 
-		element.addEventListener('mousedown', onMouseDownHandler as any)
-		element.addEventListener('touchstart', onMouseDownHandler as any)
-		
-		// Track these listeners for cleanup
-		eventListeners.push(
-			{ element, event: 'mousedown', handler: onMouseDownHandler as any },
-			{ element, event: 'touchstart', handler: onMouseDownHandler as any }
-		)
-		// A drag in progress listens on the document until the button is
-		// released: the cleanup must end it too.
-		return removeListeners
+		function onPointerMove(e: PointerEvent) {
+			if (e.pointerId !== press.id) return
+			onMouseMove(e, e.clientX - press.x, e.clientY - press.y)
+		}
+
+		function onPointerUp(e: PointerEvent) {
+			if (e.pointerId !== press.id) return
+			endPress()
+			onMouseUp(e)
+		}
+
+		function onPointerCancel(e: PointerEvent) {
+			if (e.pointerId !== press.id) return
+			endPress()
+			cancel()
+		}
+
+		// Any other pointer pressing during the press cancels it.
+		function onOtherPointerDown() {
+			endPress()
+			cancel()
+		}
+
+		// endPress stops following the press.
+		function endPress() {
+			document.removeEventListener('pointerdown', onOtherPointerDown, true)
+			document.removeEventListener('pointermove', onPointerMove)
+			document.removeEventListener('pointerup', onPointerUp)
+			document.removeEventListener('pointercancel', onPointerCancel)
+			press = null
+		}
+
+		element.addEventListener('pointerdown', onPointerDown)
+		eventListeners.push({element, event: 'pointerdown', handler: onPointerDown as EventListener})
+		return endPress
 	}
 
 	const endDrag = addDnd(svg)

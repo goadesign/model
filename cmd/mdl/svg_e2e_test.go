@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -176,7 +177,9 @@ func TestSVGEndToEnd(t *testing.T) {
 // TestManualEditAfterAutoLayout proves editor changes enter the complete manual
 // contract instead of mixing changed nodes with stale automatic geometry. It
 // first checks that drawing the view, which measures its text, gives the page
-// no room to scroll down: a page that embeds the viewer shares that code.
+// no room to scroll down: a page that embeds the viewer shares that code. It
+// ends with a finger moving a node, which only a real browser can prove: the
+// style sheet must keep the browser from taking the touch over to scroll.
 func TestManualEditAfterAutoLayout(t *testing.T) {
 	if !hasChrome() {
 		t.Skip("skipping: Chrome/Chromium not available in PATH")
@@ -263,6 +266,34 @@ func TestManualEditAfterAutoLayout(t *testing.T) {
 			dimensions.ExpectedWidth,
 			dimensions.ExpectedHeight,
 		)
+	}
+
+	const nodeMiddleScript = `(() => {
+		const box = ` + editorGraphScript + `.nodes()[0].ref.getBoundingClientRect();
+		return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+	})()`
+	const dragged = 100.0
+	var pressed, dropped pagePoint
+	if err := chromedp.Run(testContext, chromedp.Evaluate(nodeMiddleScript, &pressed)); err != nil {
+		t.Fatalf("find node: %v", err)
+	}
+	finger := func(kind input.TouchType, down float64) chromedp.Action {
+		return input.DispatchTouchEvent(kind, []*input.TouchPoint{{X: pressed.X, Y: pressed.Y + down}})
+	}
+	drag := chromedp.Tasks{finger(input.TouchStart, 0)}
+	for down := 10.0; down <= dragged; down += 10 {
+		drag = append(drag, finger(input.TouchMove, down))
+	}
+	drag = append(drag,
+		input.DispatchTouchEvent(input.TouchEnd, []*input.TouchPoint{}),
+		chromedp.Evaluate(nodeMiddleScript, &dropped),
+	)
+	if err := chromedp.Run(testContext, drag); err != nil {
+		t.Fatalf("drag node with a finger: %v", err)
+	}
+	// The node lands on the closest line of the editor's 25px grid.
+	if moved := dropped.Y - pressed.Y; math.Abs(moved-dragged) > 25 {
+		t.Errorf("a finger dragging the node %.0f px down moved it %.0f px", dragged, moved)
 	}
 }
 

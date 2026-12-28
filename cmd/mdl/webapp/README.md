@@ -16,7 +16,12 @@ The webapp provides intuitive mouse interactions for navigating and editing diag
 - **Multi-Selection**: Shift+click to add/remove elements from selection
 - **Box Selection**: Shift+drag on empty space to select multiple elements
 - **Move Elements**: Drag selected elements to reposition them
+- **Open Links**: Click an element that has a link to open it, or press Enter while the keyboard is on the link
 - **Undo/Redo**: All changes are tracked for easy reversal
+
+On a touch screen, one finger does what the mouse does and two fingers zoom
+the page. A second finger during a drag, or the browser taking the touch over,
+puts back what the drag had moved and leaves nothing to undo.
 
 #### Toolbar Features
 
@@ -204,6 +209,13 @@ the DSL), or its ID when it has no key.
 The viewer is made to sit among other content. A click selects: it never
 follows the link of an element. It handles the keyboard only while the
 keyboard is on it, and leaves every key it has no use for to the page.
+On a touch screen, one finger scrolls the page over the viewer and a tap
+selects, so a diagram never traps the page. While the page passes
+`onSaveLayout`, one finger on the diagram moves nodes and pans it as the
+mouse does instead, and the page scrolls from outside the diagram. Two
+fingers zoom the page either way. A second finger during a drag, or the
+browser taking the touch over, puts back what the drag had moved and reports
+nothing.
 
 - **Layout.** `layoutJson` holds the saved layout of each view by view key:
   the position of each node and the routes of relationships, shaped by the

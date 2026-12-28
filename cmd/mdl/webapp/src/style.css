@@ -229,6 +229,8 @@ button:disabled {
 #root > div > svg {
     position: absolute;
     user-select: none;
+    /* One finger edits the diagram as the mouse does; two fingers zoom the page. */
+    touch-action: pinch-zoom;
 }
 
 
