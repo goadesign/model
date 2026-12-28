@@ -494,6 +494,292 @@ describe("proposals", () => {
 	});
 });
 
+describe("a proposed element whose parent is drawn as a boundary", () => {
+	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
+	const proposing = (parentKey: string | undefined) => ({
+		elements: [{key: "notifier", name: "Notifier", kind: "Container", parentKey}], relationships: [] as never[],
+	});
+	/** members watches the automatic layouts and returns what the Shop boundary held in each. */
+	const members = () => {
+		const laidOut: string[][] = [];
+		const autoLayout = graphLayout.autoLayout;
+		vi.spyOn(graphLayout, "autoLayout").mockImplementation((graph, options) => {
+			laidOut.push(graph.groupsMap.get("s1").nodes.map(member => member.id));
+			return autoLayout(graph, options);
+		});
+		return laidOut;
+	};
+	/** height returns the height of the Shop outline. A proposal added to a saved view goes below it. */
+	const height = () => container.querySelector("g.group rect").getAttribute("height");
+	const drawn = ["gw2", "or2", "db"];
+	/** drag moves a node 60 to the right, which gives the view an arrangement of its own. */
+	const drag = (id: string) => act(() => {
+		for (const [target, type, clientX] of [
+			[node(id), "pointerdown", 0], [document, "pointermove", 60], [document, "pointerup", 60],
+		] as const) {
+			target.dispatchEvent(new PointerEvent(type, {
+				bubbles: true, cancelable: true, clientX, pointerId: 1, pointerType: "mouse", isPrimary: true,
+			}));
+		}
+	});
+
+	afterEach(() => { vi.restoreAllMocks(); });
+
+	it.each([
+		{parent: "key", parentKey: "shop", inside: ["proposed:notifier"]},
+		{parent: "ID", parentKey: "s1", inside: ["proposed:notifier"]},
+		{parent: "key of an element drawn as a node", parentKey: "orders", inside: []},
+		{parent: "key that is unknown", parentKey: "billing", inside: []},
+		{parent: "key left out", parentKey: undefined, inside: []},
+	])("is laid out inside it only when named by its $parent", async ({parentKey, inside}) => {
+		const laidOut = members();
+		await mount({proposed: proposing(parentKey)});
+		expect(laidOut).toEqual([[...drawn, ...inside]]);
+	});
+
+	it("is laid out inside it when no saved position matches the view", async () => {
+		const laidOut = members();
+		await mount({layoutJson: layout("containers", {retired: [0, 0]}), proposed: proposing("shop")});
+		expect(laidOut).toEqual([[...drawn, "proposed:notifier"]]);
+	});
+
+	it("leaves a saved arrangement and its outline as they are, until the view is laid out again", async () => {
+		const laidOut = members();
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: saved}, ref);
+		const before = height();
+		await mount({layoutJson: saved, proposed: proposing("shop")}, ref);
+		expect(height()).toBe(before);
+		expect(laidOut).toEqual([]);
+		// Resetting twice still counts the proposal once.
+		await act(async () => { await ref.current.resetLayout(); });
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(laidOut).toEqual(Array(2).fill([...drawn, "proposed:notifier"]));
+	});
+
+	/** edited returns the test model after change. */
+	const edited = (change: (
+		shop: ReturnType<typeof model>["model"]["softwareSystems"][0],
+		view: {elements: {id: string}[]; relationships: {id: string}[]},
+		styles: {tag: string; width?: number}[],
+	) => void) => {
+		const next = model();
+		change(next.model.softwareSystems[0], next.views.containerViews[0], next.views.styles.elements);
+		return JSON.stringify(next);
+	};
+	const grown = edited((shop, _, styles) => {
+		shop.containers[2].tags += ",Large";
+		styles.push({tag: "Large", width: 1200});
+	});
+	const renamed = edited(shop => { shop.name = "Store"; });
+
+	it.each<{when: string; props: Partial<ModelViewerProps>; outline?: "changes"}>([
+		{when: "the model changes", props: {modelJson: renamed}},
+		{when: "an element is added", outline: "changes", props: {modelJson: edited((shop, view) => {
+			shop.containers.push({id: "new", key: "new", name: "New", tags: "Element,Container", relationships: []});
+			view.elements.push({id: "new"});
+		})}},
+		{when: "an element is removed", outline: "changes", props: {modelJson: edited((_, view) => { view.elements.shift(); })}},
+		{when: "the fields of the proposal change order", props: {proposed: {relationships: [], elements: [
+			{parentKey: "shop", kind: "Container", name: "Notifier", key: "notifier"},
+		]}}},
+	])("stays where it is after a drag when $when", async ({props: next, outline}) => {
+		const onSaveLayout = vi.fn();
+		await mount({proposed: proposing("shop"), onSaveLayout});
+		drag("db");
+		const [arranged] = onSaveLayout.mock.lastCall.slice(1);
+		expect(Object.keys(arranged).join()).not.toContain("notifier");
+		const at = position("proposed:notifier");
+		const rect = container.querySelector("g.group rect").outerHTML;
+		const first = drawingNumber();
+		// The page gives the arrangement back, then the view is drawn again, twice.
+		const layoutJson = JSON.stringify({containers: arranged});
+		await mount({proposed: proposing("shop"), layoutJson, onSaveLayout});
+		expect(drawingNumber()).toBe(first);
+		await mount({proposed: proposing("shop"), layoutJson, onSaveLayout, ...next});
+		expect(drawingNumber()).toBeGreaterThan(first);
+		expect(position("proposed:notifier")).toEqual(at);
+		if (outline !== "changes") {
+			expect(container.querySelector("g.group rect").outerHTML).toBe(rect);
+		}
+		await mount({proposed: proposing("shop"), layoutJson, onSaveLayout});
+		expect(position("proposed:notifier")).toEqual(at);
+		expect(container.querySelector("g.group rect").outerHTML).toBe(rect);
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+	});
+
+	it("stays beside a new element of its boundary over a saved layout", async () => {
+		// The new element stretches the outline of the boundary around both.
+		await mount({layoutJson: saved, proposed: proposing("shop"), modelJson: edited((shop, view) => {
+			shop.containers.push({id: "new", key: "new", name: "New", tags: "Element,Container", relationships: []});
+			view.elements.push({id: "new"});
+		})});
+		expect(position("proposed:notifier")[1]).toBe(position("new")[1]);
+	});
+
+	describe("with a call", () => {
+		const proposed = {...proposing("shop"), relationships: [
+			// The caller is named by its ID, which another element can have in the next model.
+			{key: "notify", sourceKey: "gw2", destinationKey: "notifier", description: "Sends"},
+			{key: "audit", sourceKey: "gateway", destinationKey: "db", description: "Records"},
+		]};
+		const calls = (key = "notify") => [...container.querySelectorAll("g.edge")]
+			.filter(edge => edge.id.endsWith(key)).map(edge => edge.querySelector("path").getAttribute("d"));
+		/** bent matches a route through the bend automatic layout gave the call. */
+		const bent = /L600,300 /;
+		const removed = edited((_, view) => { view.elements.shift(); });
+
+		beforeEach(async () => {
+			const autoLayout = graphLayout.autoLayout;
+			vi.spyOn(graphLayout, "autoLayout").mockImplementation(async (graph, options) => ({
+				...await autoLayout(graph, options),
+				edges: graph.edges.map(edge => ({
+					id: edge.id, sections: [[{x: 140, y: 70}, {x: 600, y: 300}, {x: 1060, y: 70}]],
+				})) as never[],
+			}));
+			await mount({proposed});
+			drag("db");
+			expect(calls()).toEqual([expect.stringMatching(bent)]);
+			expect(calls("audit")).toEqual([expect.stringMatching(bent)]);
+		});
+
+		it("keeps its route each time the view is drawn again", async () => {
+			const [route] = calls();
+			// Drawing from the arrangement leaves it as it was, so it can be drawn from again.
+			for (const modelJson of [renamed, JSON.stringify(model()), renamed]) {
+				await mount({proposed, modelJson});
+				expect(container.querySelector(".mdl-error")).toBeNull();
+				expect(calls()).toEqual([route]);
+			}
+		});
+
+		it("is not drawn without its caller, and has its route again when the caller is back in place", async () => {
+			const [route] = calls();
+			await mount({proposed, modelJson: removed});
+			expect(container.querySelector(".mdl-error")).toBeNull();
+			expect(calls()).toEqual([]);
+			await mount({proposed});
+			expect(calls()).toEqual([route]);
+		});
+
+		it("loses its route when the user moves something while its caller is away", async () => {
+			await mount({proposed, modelJson: removed});
+			drag("db");
+			await mount({proposed});
+			expect(calls()).toEqual([expect.not.stringMatching(bent)]);
+		});
+
+		it.each<{when: string; modelJson: string; key?: string}>([
+			{when: "another element has the ID of its caller", modelJson: edited(shop => {
+				const [gateway, orders] = shop.containers;
+				[gateway.id, orders.id] = [orders.id, gateway.id];
+				gateway.relationships = [];
+				orders.relationships = [];
+			})},
+			{when: "what it calls is placed again", modelJson: grown},
+			{when: "its caller comes back under another key", modelJson: edited(shop => { shop.containers[0].key = "entrance"; })},
+			{when: "the model has its own element and call by those keys", modelJson: edited((shop, view) => {
+				shop.containers.push({id: "n1", key: "notifier", name: "Notifier", tags: "Element,Container", relationships: []});
+				shop.containers[0].relationships.push({
+					...shop.containers[0].relationships[0], id: "notify", key: "notify", destinationId: "n1",
+				});
+				view.elements.push({id: "n1"});
+				view.relationships.push({id: "notify"});
+			})},
+			{when: "the model has its own call by that key between the same elements", key: "audit", modelJson: edited((shop, view) => {
+				shop.containers[0].relationships.push({
+					...shop.containers[0].relationships[0], id: "audit", key: "audit", destinationId: "db",
+				});
+				view.relationships.push({id: "audit"});
+			})},
+		])("does not lend its route when $when", async ({modelJson, key}) => {
+			await mount({proposed, modelJson});
+			expect(container.querySelector(".mdl-error")).toBeNull();
+			expect(calls(key)).toEqual([expect.not.stringMatching(bent)]);
+		});
+
+		it("does not lend its route to a call to the element once that is in the model, at a saved place", async () => {
+			// The page stores where the element goes before the model has it.
+			const layoutJson = layout("containers", {
+				gateway: position("gw2"), orders: position("or2"), db: position("db"), notifier: [0, 900],
+			});
+			const arranged = JSON.parse(layoutJson).containers;
+			for (const name of ["place", "query", "r3"]) {
+				arranged["e-" + name] = [{x: 600, y: 300, auto: true}];
+			}
+			const first = drawingNumber();
+			await mount({proposed, layoutJson: JSON.stringify({containers: arranged})});
+			expect(drawingNumber()).toBe(first);
+			await mount({proposed, layoutJson: JSON.stringify({containers: arranged}), modelJson: edited((shop, view) => {
+				shop.containers.push({id: "n1", key: "notifier", name: "Notifier", tags: "Element,Container", relationships: []});
+				view.elements.push({id: "n1"});
+			})});
+			expect(position("n1")).toEqual([0, 900]);
+			expect(calls()).toEqual([expect.not.stringMatching(bent)]);
+		});
+	});
+
+	it("does not lend its place to an element of the model with its key", async () => {
+		await mount({proposed: proposing(undefined)});
+		drag("db");
+		const at = position("proposed:notifier");
+		await mount({proposed: proposing(undefined), modelJson: edited((shop, view) => {
+			shop.containers.push({id: "n1", key: "notifier", name: "Notifier", tags: "Element,Container", relationships: []});
+			view.elements.push({id: "n1"});
+		})});
+		expect(position("n1")).not.toEqual(at);
+	});
+
+	it("stays where the user drags it, and the page is not told", async () => {
+		const onSaveLayout = vi.fn();
+		await mount({proposed: proposing("shop"), onSaveLayout});
+		drag("proposed:notifier");
+		const at = position("proposed:notifier");
+		expect(at).not.toEqual([1200, 0]);
+		await mount({proposed: proposing("shop"), onSaveLayout, modelJson: renamed});
+		expect(position("proposed:notifier")).toEqual(at);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+	});
+
+	it("stays inside after a reset when the view is drawn again", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: saved, proposed: proposing("shop")}, ref);
+		await act(async () => { await ref.current.resetLayout(); });
+		const rect = container.querySelector("g.group rect").outerHTML;
+		await mount({layoutJson: saved, proposed: proposing("shop"), modelJson: renamed}, ref);
+		expect(position("proposed:notifier")).toEqual([1200, 0]);
+		expect(container.querySelector("g.group rect").outerHTML).toBe(rect);
+	});
+
+	it.each<{when: string; props: Partial<ModelViewerProps>; parentKey?: string}>([
+		{when: "the page gives another layout", props: {layoutJson: saved}},
+		{when: "the proposal changes", props: {proposed: {...proposing("shop"), elements: [
+			{key: "notifier", name: "Mailer", kind: "Container", parentKey: "shop"},
+		]}}},
+		{when: "a box it was clear of grows over it", props: {modelJson: grown}},
+		{when: "its parent is no longer drawn", props: {modelJson: edited(shop => { shop.key = "store"; })}},
+		{when: "another boundary has the ID of its parent", parentKey: "s1", props: {modelJson: edited(shop => { shop.key = "store"; })}},
+	])("is placed again after a drag when $when", async ({props: next, parentKey = "shop"}) => {
+		await mount({proposed: proposing(parentKey)});
+		drag("db");
+		const at = position("proposed:notifier");
+		await mount({proposed: proposing(parentKey), ...next});
+		expect(position("proposed:notifier")[1]).toBeGreaterThan(at[1]);
+	});
+
+	it("keeps the outline when laying the view out again fails", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: saved, proposed: proposing("shop")}, ref);
+		const before = height();
+		vi.spyOn(graphLayout, "autoLayout").mockRejectedValue(new Error("no room"));
+		await act(async () => { await expect(ref.current.resetLayout()).rejects.toThrow("no room"); });
+		// Moving a node draws the outline again from its members.
+		drag("db");
+		expect(position("db")[0]).not.toBe(500);
+		expect(height()).toBe(before);
+	});
+});
+
 describe("the icons of element styles", () => {
 	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
 	const images = () => [...container.querySelectorAll("g.node image")].map(image => image.getAttribute("href"));

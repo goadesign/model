@@ -1,9 +1,10 @@
 import {arrowMarkerID, defs} from "./defs";
 import {create, setPosition} from "./svg-create";
-import {shapeLabelOffsetY, shapes} from "./shapes";
+import {drawnBox, shapeLabelOffsetY, shapes} from "./shapes";
 import {
 	boxesOverlap,
 	cabDistance,
+	centerBox,
 	insideBox,
 	intersectPolylineBox,
 	project,
@@ -60,6 +61,8 @@ import {Identities, isPosition, tokenLayout} from "../viewer/identity";
 
 export interface Group extends BBox {
 	id: string;
+	/** key is the stable identifier the design gives the element drawn as this boundary, if any. */
+	key?: string;
 	name: string;
 	nodes: (Node | Group)[];
 	ref?: SVGGElement;
@@ -100,6 +103,15 @@ const defaultEdgeStyle = DEFAULT_EDGE_STYLE;
 const defaultNodeStyle = DEFAULT_NODE_STYLE;
 const minimumManualZoom = 0.1;
 const maximumManualZoom = 5;
+/** groupPadding separates the outline of a boundary from its members. */
+const groupPadding = 25;
+/**
+ * containedShapes lists the shapes an outline makes room for past the width and
+ * height of their node. Other shapes, such as a circle, can be drawn over the
+ * outline: making room for them would stretch it over its neighbors in diagrams
+ * that are already arranged.
+ */
+const containedShapes = new Set(["hexagon", "robot"]);
 
 // Edge and EdgeVertex interfaces are now defined in edge-utils.ts
 // Using local interfaces for compatibility with existing code
@@ -347,13 +359,13 @@ export class GraphData {
 		return edge
 	}
 
-	addGroup(id: string, name: string, nodesOrGroups: string[], style: NodeStyle) {
+	addGroup(id: string, name: string, nodesOrGroups: string[], style: NodeStyle, key?: string) {
 		if (this.groupsMap.has(id)) {
 			console.error(`Group exists: ${id} ${name}`)
 			return
 		}
 		const group: Group = {
-			id, name, x: null, y: null, width: null, height: null,
+			id, key, name, x: null, y: null, width: null, height: null,
 			nodes: nodesOrGroups.map(k => {
 				const n = this.nodesMap.get(k) || this.groupsMap.get(k)
 				if (!n) console.error(`Node or group ${k} not found for group ${id} "${name}"`)
@@ -883,8 +895,9 @@ export class GraphData {
 					this.edgeVertices.delete(vertex.id)
 				}
 				edge.vertices = v.map((saved, index) => {
-					const point = requiredSavedPoint(`${k}[${index}]`, saved)
-					const vertex = edge.initVertex(point)
+					// The layout stays the caller's: a vertex refers to its edge.
+					const {x, y} = requiredSavedPoint(`${k}[${index}]`, saved)
+					const vertex = edge.initVertex({x, y})
 					vertex.label = saved.label
 					vertex.auto = saved.auto
 					return vertex
@@ -1539,64 +1552,44 @@ function buildGroup(group: Group) {
 		return
 	}
 
-	let p0: Point = {x: 1e100, y: 1e100}, p1: Point = {x: 0, y: 0}
-	group.nodes.forEach(n => {
-		// Calculate visual bounds accounting for shapes that extend beyond center
-		const shape = (n as Node).style?.shape?.toLowerCase() || 'box'
-		
-		let topExtension = n.height / 2
-		let bottomExtension = n.height / 2
-		
-		if (shape === 'robot') {
-			// Robot shape extends above with antenna
-			// Account for antenna height (h * 0.08) plus some margin
-			const antennaH = n.height * 0.12
-			topExtension = n.height / 2 + antennaH
-			bottomExtension = n.height / 2
-		} else if (shape === 'hexagon') {
-			// Hexagon extends to ±0.866 * (width/2) vertically
-			// For width=280, that's ±121.24px from center
-			const hexHeight = n.width / 2 * 0.866
-			topExtension = hexHeight
-			bottomExtension = hexHeight
-		}
-		
-		const b = {
-			x: n.x - n.width / 2,
-			y: n.y - topExtension,
-			width: n.width,
-			height: topExtension + bottomExtension
-		}
-		p0.x = Math.min(p0.x, b.x)
-		p0.y = Math.min(p0.y, b.y)
-		p1.x = Math.max(p1.x, b.x + b.width)
-		p1.y = Math.max(p1.y, b.y + b.height)
-	})
-	const pad = 25  // Padding around content
-	const labelHeight = 30  // Space for the group label at bottom
-	const w = Math.max(p1.x - p0.x, 200)
-	const h = p1.y - p0.y
-	const bb = {
-		x: p0.x - pad,
-		y: p0.y - pad,
-		width: w + pad * 2,
-		height: h + pad * 2 + labelHeight,
-	}
+	const bb = groupOutline(group)
 	const r = create.rect(bb.width, bb.height, bb.x, bb.y)
-	group.x = bb.x + bb.width / 2
-	group.y = bb.y + bb.height / 2
-	group.width = bb.width
-	group.height = bb.height
+	Object.assign(group, centerBox(bb))
 	applyStyle(r, SVG_STYLES.groupRect)
 	group.style.stroke && r.setAttribute('stroke', group.style.stroke)
 	group.style.background && r.setAttribute('fill', group.style.background)
 
-	const txt = create.text(group.name, {x: p0.x, y: bb.y + bb.height - SVG_STYLES.groupText["font-size"]})
+	const txt = create.text(group.name, {x: bb.x + groupPadding, y: bb.y + bb.height - SVG_STYLES.groupText["font-size"]})
 	applyStyle(txt, SVG_STYLES.groupText)
 	group.style.color && txt.setAttribute('fill', group.style.color)
 
 	g.append(r, txt)
 	group.ref = g
+}
+
+/**
+ * groupOutline returns the outline drawn around the members of a boundary
+ * where they are now, from its top left corner. The boundary has members.
+ */
+export function groupOutline(group: Group): BBox {
+	let p0: Point = {x: 1e100, y: 1e100}, p1: Point = {x: 0, y: 0}
+	group.nodes.map(member => "nodes" in member ? {...member, ...centerBox(groupOutline(member))} : member).forEach(n => {
+		const b = containedShapes.has((n as Node).style?.shape?.toLowerCase()) ? drawnBox(n, n) : uncenterBox(n)
+		p0.x = Math.min(p0.x, b.x)
+		p0.y = Math.min(p0.y, b.y)
+		p1.x = Math.max(p1.x, b.x + b.width)
+		p1.y = Math.max(p1.y, b.y + b.height)
+	})
+	const pad = groupPadding
+	const labelHeight = 30  // Space for the group label at bottom
+	const w = Math.max(p1.x - p0.x, 200)
+	const h = p1.y - p0.y
+	return {
+		x: p0.x - pad,
+		y: p0.y - pad,
+		width: w + pad * 2,
+		height: h + pad * 2 + labelHeight,
+	}
 }
 
 function findClosestSegment(graph: GraphData, p: Point) {

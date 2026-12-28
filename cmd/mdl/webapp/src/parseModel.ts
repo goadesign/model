@@ -475,7 +475,8 @@ export const parseView = (
 				parent.id,
 				parent.name,
 				groupMembers,
-				style
+				style,
+				parent.key
 			)
 		}
 	})

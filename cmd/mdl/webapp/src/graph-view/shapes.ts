@@ -35,6 +35,51 @@ export function shapeLabelOffsetY(shape: string, width: number, height: number) 
 	}
 }
 
+/**
+ * drawnBox returns the box around the shape of a node whose center is at the
+ * given point, from its top left corner. Several shapes are drawn past the
+ * width and height of their node. Placement and the outlines of boundaries
+ * both use it.
+ */
+export function drawnBox(node: {width: number; height: number; style?: {shape?: string}}, at: Point): BBox {
+	const {width, height} = node;
+	let left = width / 2, right = left, top = height / 2, bottom = top;
+	switch (node.style?.shape?.toLowerCase()) {
+		case "circle":
+			top = bottom = width / 2;
+			break;
+		case "component":
+			left += width / 10;
+			break;
+		case "ellipse":
+			left = right = width * 0.55;
+			top = bottom = width * 0.45;
+			break;
+		case "hexagon":
+			top = bottom = width / 2 * 0.866;
+			break;
+		case "mobiledevice":
+		case "mobiledeviceportrait":
+			top = bottom = top + width / 8;
+			break;
+		case "mobiledevicelandscape":
+			left = right = left + width / 8;
+			break;
+		case "person":
+			// The head is an arc of radius width / 6 on a chord a third of the way down.
+			top += Math.max(0, width * (1 / 6 + Math.sqrt(1 / 36 - 0.12 * 0.12)) - height / 3);
+			break;
+		case "pipe":
+			left += 2 * pipeRadiusX(width, height);
+			break;
+		case "robot":
+			// This is a margin above the antenna.
+			top += height * 0.12;
+			break;
+	}
+	return {x: at.x - left, y: at.y - top, width: left + right, height: top + bottom};
+}
+
 class D3Element {
 	private readonly _el: SVGElement
 
@@ -280,11 +325,16 @@ function mobiledeviceportrait(parent: D3Element, bbox: BBox, node: D3Node) {
 	return shapeSvg;
 }
 
+/** pipeRadiusX returns the half width of the round ends of a pipe. */
+function pipeRadiusX(width: number, height: number) {
+	return height / 2 / (2.5 + width / 70);
+}
+
 function pipe(parent: D3Element, bbox: BBox, node: D3Node) {
 	const w = node.width;
 	const h = node.height;
 	const ry = h / 2;
-	const rx = ry / (2.5 + w / 70);
+	const rx = pipeRadiusX(w, h);
 
 	const shape =
 		`M${-rx},0
