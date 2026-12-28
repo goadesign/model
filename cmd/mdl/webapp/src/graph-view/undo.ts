@@ -11,13 +11,54 @@ export class Undo<Doc> {
 	private lastSavedPos: number = 0;
 	private readonly exportDoc: () => Doc;
 	private readonly importDoc: (d: Doc) => void;
-	change: () => void;
 	private tmpPreviousState: Doc | null = null;
+	// pendingSave saves the changes collected since beforeChange once no
+	// change came for 300 ms.
+	private pendingSave: ReturnType<typeof setTimeout> | undefined;
+	// lasting says that begin started a change that end or drop finishes: the
+	// delay does not save it meanwhile.
+	private lasting = false;
 
 	constructor(id: string, exportDoc: () => Doc, importDoc: (d: Doc) => void) {
 		this.exportDoc = exportDoc;
 		this.importDoc = importDoc;
-		this.change = debounce(() => this.saveNow(), 300);
+	}
+
+	// change saves the document as a new version once no other change came
+	// for 300 ms; beforeChange must have been called first.
+	change() {
+		if (this.lasting) return;
+		clearTimeout(this.pendingSave);
+		this.pendingSave = setTimeout(() => this.saveNow(), 300);
+	}
+
+	/**
+	 * begin starts a change that lasts until end or drop, such as a drag, and
+	 * is one version however long it takes. The changes made before it are
+	 * saved first, as a version of their own.
+	 */
+	begin() {
+		if (this.tmpPreviousState) this.saveNow();
+		this.beforeChange();
+		this.lasting = true;
+	}
+
+	/** end saves the change begin started, unless it left the document as it was. */
+	end() {
+		if (JSON.stringify(this.exportDoc()) === JSON.stringify(this.tmpPreviousState)) {
+			this.drop();
+			return;
+		}
+		this.saveNow();
+	}
+
+	/**
+	 * drop forgets the change begin started, once the document is back as it
+	 * was: it leaves no version to undo and does not make the document changed.
+	 */
+	drop() {
+		this.tmpPreviousState = null;
+		this.lasting = false;
 	}
 
 	// Store the state previous to the changes collected in the debounce period
@@ -40,6 +81,8 @@ export class Undo<Doc> {
 			throw Error("undo.change() was called without previously calling undo.beforeChange()!");
 		}
 		
+		clearTimeout(this.pendingSave);
+		this.lasting = false;
 		this.versions[this.pos] = this.deepClone(this.exportDoc());
 		this.versions[this.pos - 1] = this.tmpPreviousState;
 		this.tmpPreviousState = null;
@@ -78,17 +121,4 @@ export class Undo<Doc> {
 	setSaved() {
 		this.lastSavedPos = this.pos;
 	}
-}
-
-function debounce(func: () => void, wait: number) {
-	let timeout: ReturnType<typeof setTimeout>;
-	return function () {
-		const context = this;
-		const later = function () {
-			timeout = null;
-			func.apply(context);
-		};
-		clearTimeout(timeout);
-		timeout = setTimeout(later, wait);
-	};
 }

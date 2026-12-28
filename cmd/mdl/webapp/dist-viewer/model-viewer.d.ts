@@ -192,7 +192,10 @@ export interface ModelViewerProps {
 	/**
 	 * onSaveLayout receives the layout of the view each time the user moves
 	 * nodes, shapes a relationship or resets the layout. It is the value
-	 * layoutJson holds for that view: store it as given.
+	 * layoutJson holds for that view: store it as given. While it is given,
+	 * one finger on the diagram moves nodes and pans it. Without it, and for a
+	 * sequence or a view of names only, whose layout is never saved, one
+	 * finger scrolls the page. A tap selects either way.
 	 */
 	onSaveLayout?: (viewKey: string, layout: ViewLayout) => void;
 }

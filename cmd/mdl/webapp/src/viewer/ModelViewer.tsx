@@ -111,6 +111,10 @@ const viewerStyles = `
 
 	&:focus-visible { outline: 2px solid ${color.accent}; outline-offset: -2px; }
 	& > svg { position: absolute; inset: 0; user-select: none; }
+	/* While the page saves the layout, one finger on the drawing moves and
+	   pans it, and two fingers still zoom the page. Otherwise the browser
+	   scrolls the page with touches. */
+	&.mdl-arranging > svg { touch-action: pinch-zoom; }
 
 	.mdl-overlays { cursor: default; }
 	.mdl-badge rect, .mdl-diff-mark rect { stroke: ${color.surface}; stroke-width: 2; }
@@ -370,9 +374,9 @@ interface OpenMenu {
 export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(function ModelViewer(props, ref) {
 	const {
 		modelJson, layoutJson, viewKey, badges, diffMarks, proposed, highlightedKeys,
-		dimUnhighlighted, selectedKey, minimumTextSize, minimumMarkedStrokeWidth, nameOnly, presentation,
+		dimUnhighlighted, selectedKey, minimumTextSize, minimumMarkedStrokeWidth,
 	} = props;
-	const mode = presentation === "sequence" ? "sequence" : nameOnly ? "name-only" : undefined;
+	const mode = presentationOf(props);
 	const icons = props.icons !== false;
 	const host = useRef<HTMLDivElement>(null);
 	const drawing = useRef<Drawing | null>(null);
@@ -459,6 +463,29 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		latest.current.onSaveLayout?.(current.viewKey, layout);
 	}, [restyle]);
 
+	/**
+	 * arranged follows the user moving nodes and bends in the drawing: badges
+	 * and marks stay on their node, and the relationships of a moving node,
+	 * which the editor draws again at each step, keep what the page laid over
+	 * them. The page gets the layout once the drawing settled.
+	 */
+	const followFrame = useRef(0);
+	const arranged = useCallback((settled: boolean) => {
+		cancelAnimationFrame(followFrame.current);
+		const follow = () => {
+			if (drawing.current) {
+				positionOverlays(drawing.current.graph);
+				restyle();
+			}
+		};
+		if (!settled) {
+			followFrame.current = requestAnimationFrame(follow);
+			return;
+		}
+		follow();
+		reportLayout();
+	}, [reportLayout, restyle]);
+
 	/** select makes key the selection and tells the page. */
 	const select = useCallback((key: string | null) => {
 		selection.current = key;
@@ -500,7 +527,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		const presentationKey = JSON.stringify([viewKey, mode]);
 		void draw(
 			container, modelJson, viewKey, source.current.layout, JSON.parse(proposedKey) ?? undefined, icons, mode,
-			controller.signal,
+			() => arranges(latest.current), arranged, controller.signal,
 		).then(
 			result => {
 				if (controller.signal.aborted) {
@@ -528,12 +555,14 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				);
 				drawing.current = result.drawing;
 				dispose = () => {
+					// A drag in progress is taken back first: the view is
+					// remembered as it is without it.
+					result.drawing.stopViewportPresentation?.();
+					result.dispose();
 					const transform = transformOf(graph);
 					if (transform) {
 						shown.current.set(presentationKey, {placement: placement(graph), transform, fitted: result.drawing.fitted});
 					}
-					result.drawing.stopViewportPresentation?.();
-					result.dispose();
 				};
 				setError(null);
 				setZoomable(graph.nodes().length > 0);
@@ -553,7 +582,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			setMenu(null);
 			dispose();
 		};
-	}, [modelJson, viewKey, revision, proposedKey, layoutError, icons, mode]);
+	}, [modelJson, viewKey, revision, proposedKey, layoutError, icons, mode, arranged]);
 
 	useEffect(() => {
 		if (drawing.current) {
@@ -612,20 +641,14 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		return () => observer.disconnect();
 	}, []);
 
-	// Selection, the menu, the keyboard and layout changes are read from
-	// events on the viewer itself, never from the page around it.
+	// Selection, the menu and the keyboard are read from events on the viewer
+	// itself, never from the page around it.
 	useEffect(() => {
 		const container = host.current;
 		if (!container) {
 			return;
 		}
-		// A press that moved is a drag or a pan, not a selection. It is
-		// held until the pointer is released, wherever that happens.
-		let pressed: {x: number; y: number} | undefined;
-		let held = false;
 		const onPointerDown = (event: PointerEvent) => {
-			pressed = {x: event.clientX, y: event.clientY};
-			held = true;
 			// The editor keeps the browser from moving the keyboard to what
 			// is pressed; the viewer takes it so that its keys work.
 			if (event.target instanceof Element && event.target.closest("svg")) {
@@ -638,7 +661,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				return;
 			}
 			setMenu(null);
-			if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4) {
+			// The editor prevents the default of a click that ends a drag, a
+			// pan or a cancelled press: it selects nothing.
+			if (event.defaultPrevented) {
 				return;
 			}
 			const target = targetOf(drawing.current, event.target);
@@ -734,35 +759,6 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			// Only a key the viewer acted on is kept from the page.
 			event.preventDefault();
 		};
-		// Badges and marks follow their node while it moves, and the
-		// relationships of a moving node, which the editor draws again at
-		// each step, keep what the page laid over them.
-		let frame = 0;
-		const follow = () => {
-			if (!held) {
-				return;
-			}
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(() => {
-				if (drawing.current) {
-					positionOverlays(drawing.current.graph);
-					restyle();
-				}
-			});
-		};
-		// A move ends with the pointer released. The editor finishes the
-		// move while handling the same event, so the positions are read
-		// once it is done.
-		let pending = 0;
-		const moved = () => {
-			if (!held) {
-				return;
-			}
-			follow();
-			held = false;
-			clearTimeout(pending);
-			pending = window.setTimeout(reportLayout, 0);
-		};
 		// Scrolling zooms the drawing under an open menu.
 		const closeMenu = () => setMenu(null);
 		container.addEventListener("pointerdown", onPointerDown);
@@ -770,25 +766,14 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		container.addEventListener("contextmenu", onContextMenu);
 		container.addEventListener("keydown", onKeyDown);
 		container.addEventListener("wheel", closeMenu, {passive: true});
-		// The editor follows a drag over the whole document, so a node can
-		// be dropped outside the viewer: the move and the release of a press
-		// that started on the viewer are heard wherever they happen.
-		window.addEventListener("pointermove", follow, true);
-		window.addEventListener("pointerup", moved, true);
-		window.addEventListener("pointercancel", moved, true);
 		return () => {
-			cancelAnimationFrame(frame);
-			clearTimeout(pending);
 			container.removeEventListener("pointerdown", onPointerDown);
 			container.removeEventListener("click", onClick);
 			container.removeEventListener("contextmenu", onContextMenu);
 			container.removeEventListener("keydown", onKeyDown);
 			container.removeEventListener("wheel", closeMenu);
-			window.removeEventListener("pointermove", follow, true);
-			window.removeEventListener("pointerup", moved, true);
-			window.removeEventListener("pointercancel", moved, true);
 		};
-	}, [openMenu, reportLayout, restyle, select]);
+	}, [openMenu, select]);
 
 	useImperativeHandle(ref, () => ({
 		exportSVG() {
@@ -852,7 +837,13 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	}), [reportLayout]);
 
 	return (
-		<div className="mdl-viewer" ref={host} tabIndex={0} role="group" aria-label={`Diagram ${viewKey}`}>
+		<div
+			className={arranges(props) ? "mdl-viewer mdl-arranging" : "mdl-viewer"}
+			ref={host}
+			tabIndex={0}
+			role="group"
+			aria-label={`Diagram ${viewKey}`}
+		>
 			{error && <p className="mdl-error" role="alert">{error}</p>}
 			{zoomable && (
 				<ZoomControls
@@ -1011,8 +1002,11 @@ function ZoomControls({onZoom, onShowWhole}: {
  * draw parses the model, adds the proposals, positions every node and draws
  * the view into container. Nodes with a saved position get it; the others go
  * outside them; with no saved position the whole view is laid out
- * automatically. Cancellation removes this draw's provisional SVG and its
- * listeners while layout is pending. The caller owns disposal after success.
+ * automatically. touchDrags tells, at each press of a finger, whether it
+ * drags on the drawing, and arranged is told what the user moves there, as
+ * the drawing's arrangeListener is. Cancellation removes this draw's
+ * provisional SVG and its listeners while layout is pending. The caller owns
+ * disposal after success.
  */
 async function draw(
 	container: HTMLElement,
@@ -1022,6 +1016,8 @@ async function draw(
 	proposal: ModelViewerProps["proposed"],
 	icons: boolean,
 	presentation: Presentation,
+	touchDrags: () => boolean,
+	arranged: (settled: boolean) => void,
 	signal: AbortSignal,
 ): Promise<{drawing: Drawing; dispose: () => void}> {
 	if (presentation !== undefined) {
@@ -1035,9 +1031,12 @@ async function draw(
 	}
 	// The page receives every layout change as it happens, so nothing is
 	// ever left unsaved in the drawing; it handles the keyboard on the
-	// viewer itself; and a click selects, it never follows a link.
+	// viewer itself; a click selects, it never follows a link; and a touch
+	// drags on the drawing only while the page saves the layout.
 	graph.confirmLeave = false;
 	graph.pageShortcuts = false;
+	graph.touchDrags = touchDrags;
+	graph.arrangeListener = arranged;
 	for (const node of graph.nodes()) {
 		node.link = undefined;
 	}
@@ -1106,6 +1105,20 @@ async function draw(
 	} finally {
 		signal.removeEventListener("abort", dispose);
 	}
+}
+
+/** presentationOf returns how the page asks to show the view. */
+function presentationOf({presentation, nameOnly}: ModelViewerProps): Presentation {
+	return presentation === "sequence" ? "sequence" : nameOnly ? "name-only" : undefined;
+}
+
+/**
+ * arranges tells whether the user arranges the view with one finger, which
+ * otherwise scrolls the page: the page saves the layout, and the view has one
+ * to save, which a sequence and a view of names only do not.
+ */
+function arranges(props: ModelViewerProps): boolean {
+	return props.onSaveLayout !== undefined && presentationOf(props) === undefined;
 }
 
 /**

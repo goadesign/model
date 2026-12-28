@@ -1117,8 +1117,21 @@ describe("highlight focus", () => {
 describe("moving nodes with the pointer", () => {
 	const saved = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
 	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
-	const mouse = (target: EventTarget, type: string, x: number, y: number, shiftKey = false) =>
-		target.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, shiftKey}));
+	/**
+	 * pointer dispatches a pointer event as the browser sends it: from the
+	 * mouse unless init says otherwise.
+	 */
+	const pointer = (target: EventTarget, type: string, x: number, y: number, init: PointerEventInit = {}) => {
+		const event = new PointerEvent(type, {
+			bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y,
+			pointerId: 1, pointerType: "mouse", isPrimary: true, ...init,
+		});
+		target.dispatchEvent(event);
+		return event;
+	};
+	/** finger dispatches a pointer event of the given finger; the first one down is the primary. */
+	const finger = (target: EventTarget, type: string, x: number, y: number, id = 1, isPrimary = true) =>
+		pointer(target, type, x, y, {pointerId: id, pointerType: "touch", isPrimary});
 	/** classes returns what the page laid over the relationship with the given model ID. */
 	const classes = (id: string) => {
 		const edge = [...container.querySelectorAll("g.edge")].find(g => g.id.replace(/^g\d+-/, "") === id);
@@ -1129,14 +1142,11 @@ describe("moving nodes with the pointer", () => {
 	it("reports a move that ends outside the viewer, and keeps relationships styled while it lasts", async () => {
 		const onSaveLayout = vi.fn();
 		await mount({layoutJson: layout("containers", saved), onSaveLayout, highlightedKeys: new Set(["place"]), diffMarks: {query: "added"}});
-		// The browser sends pointer events to the page and mouse events to
-		// the editor, which follows the drag over the whole document.
+		// The editor follows the drag over the whole document.
 		act(() => {
-			viewer().dispatchEvent(new Event("pointerdown", {bubbles: true}));
-			mouse(node("gw2"), "mousedown", 10, 10);
-			mouse(document, "mousemove", 60, 40);
-			mouse(document, "mousemove", 110, 70);
-			document.body.dispatchEvent(new Event("pointermove", {bubbles: true}));
+			pointer(node("gw2"), "pointerdown", 10, 10);
+			pointer(document, "pointermove", 60, 40);
+			pointer(document, "pointermove", 110, 70);
 		});
 		await settle();
 		// Still held: the relationships of the moving node were drawn again.
@@ -1145,8 +1155,7 @@ describe("moving nodes with the pointer", () => {
 		expect(onSaveLayout).not.toHaveBeenCalled();
 		// Released over the page, outside the viewer.
 		act(() => {
-			mouse(document, "mouseup", 110, 70);
-			document.body.dispatchEvent(new Event("pointerup", {bubbles: true}));
+			pointer(document, "pointerup", 110, 70);
 		});
 		await settle();
 		expect(onSaveLayout).toHaveBeenCalledTimes(1);
@@ -1160,16 +1169,265 @@ describe("moving nodes with the pointer", () => {
 		const svg = container.querySelector("svg");
 		// Shift and a drag over empty space select every node under the box.
 		act(() => {
-			viewer().dispatchEvent(new Event("pointerdown", {bubbles: true}));
-			mouse(svg, "mousedown", -5000, -5000, true);
-			mouse(document, "mousemove", 0, 0, true);
-			mouse(document, "mousemove", 5000, 5000, true);
-			mouse(document, "mouseup", 5000, 5000, true);
-			document.body.dispatchEvent(new Event("pointerup", {bubbles: true}));
+			pointer(svg, "pointerdown", -5000, -5000, {shiftKey: true});
+			pointer(document, "pointermove", 0, 0, {shiftKey: true});
+			pointer(document, "pointermove", 5000, 5000, {shiftKey: true});
+			pointer(document, "pointerup", 5000, 5000, {shiftKey: true});
 		});
 		await settle();
 		const selected = [...container.querySelectorAll("g.node.selected")].map(g => g.id.replace(/^g\d+-/, ""));
 		expect(selected.sort()).toEqual(["db", "gw2", "or2"]);
+	});
+
+	it("leaves a finger to the page, which scrolls with it, while the page does not save the layout", async () => {
+		await mount({layoutJson: layout("containers", saved)});
+		expect(viewer().classList.contains("mdl-arranging")).toBe(false);
+		let pressed: PointerEvent;
+		act(() => {
+			pressed = finger(node("gw2"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 60, 40);
+			finger(document, "pointerup", 60, 40);
+		});
+		await settle();
+		expect(pressed.defaultPrevented).toBe(false);
+		expect(position("gw2")).toEqual([0, 0]);
+	});
+
+	it("lets a finger move nodes once the page saves the layout, and not after, without drawing again", async () => {
+		const onSaveLayout = vi.fn();
+		const drag = () => act(() => {
+			finger(node("gw2"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 60, 40);
+			finger(document, "pointerup", 60, 40);
+		});
+		await mount({layoutJson: layout("containers", saved)});
+		const first = drawingNumber();
+		await mount({layoutJson: layout("containers", saved), onSaveLayout});
+		expect(viewer().classList.contains("mdl-arranging")).toBe(true);
+		drag();
+		await settle();
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		const moved = position("gw2");
+		expect(moved).not.toEqual([0, 0]);
+		// The page stores the layout and stops saving it.
+		await mount({layoutJson: JSON.stringify({containers: onSaveLayout.mock.calls[0][1]})});
+		expect(viewer().classList.contains("mdl-arranging")).toBe(false);
+		drag();
+		await settle();
+		expect(position("gw2")).toEqual(moved);
+		expect(drawingNumber()).toBe(first);
+	});
+
+	// Each interruption takes the pointer from a finger that is dragging
+	// the gateway: a second finger, which zooms the page, or the browser.
+	const interruptions: Record<string, () => void> = {
+		"a second finger outside the diagram": () => {
+			finger(document.body, "pointerdown", 300, 300, 2, false);
+			finger(document, "pointermove", 160, 100);
+			finger(document, "pointerup", 160, 100);
+			finger(document, "pointerup", 300, 300, 2, false);
+		},
+		"a second finger on a node": () => {
+			finger(node("or2"), "pointerdown", 300, 300, 2, false);
+			finger(document, "pointermove", 350, 350, 2, false);
+			finger(document, "pointermove", 160, 100);
+			finger(document, "pointerup", 160, 100);
+			finger(document, "pointerup", 350, 350, 2, false);
+		},
+		"the browser": () => {
+			finger(document, "pointercancel", 110, 70);
+			finger(document, "pointermove", 160, 100);
+		},
+	};
+	for (const [by, interrupt] of Object.entries(interruptions)) {
+		it(`puts back a drag of one finger taken over by ${by}, and moves with the next finger`, async () => {
+			const onSaveLayout = vi.fn();
+			// The automatic layout also places the routes, the labels and the
+			// group boxes, which a move clears.
+			const layOut = graphLayout.autoLayout;
+			const placing = vi.spyOn(graphLayout, "autoLayout").mockImplementationOnce(async (graph, options) => ({
+				...await layOut(graph, options),
+				groups: [...graph.groupsMap.keys()].map(id => ({
+					id,
+					bounds: {x: -150, y: -120, width: 1150, height: 240},
+					titleBounds: {x: -140, y: -110, width: 40, height: 16},
+				})),
+				edges: [{
+					id: "r1",
+					sections: [[{x: 50, y: 0}, {x: 200, y: -60}, {x: 350, y: 0}]],
+					labelBounds: {x: 180, y: -90, width: 40, height: 16},
+				}],
+			}));
+			await mount({
+				onSaveLayout, highlightedKeys: new Set(["place"]), badges: {gateway: {label: "Checked", tone: "success"}},
+			});
+			placing.mockRestore();
+			const drawn = container.querySelector("svg").innerHTML;
+			const start = position("gw2");
+			act(() => {
+				finger(node("gw2"), "pointerdown", 10, 10);
+				finger(document, "pointermove", 60, 40);
+				finger(document, "pointermove", 110, 70);
+			});
+			// The badge of the gateway followed it.
+			await settle();
+			expect(position("gw2")).not.toEqual(start);
+			act(interrupt);
+			expect(container.querySelector("svg").innerHTML).toBe(drawn);
+			expect(classes("r1")).toEqual(["mdl-highlighted"]);
+			await settle();
+			expect(onSaveLayout).not.toHaveBeenCalled();
+			// Once every finger is lifted, the next one drags again.
+			act(() => {
+				finger(node("gw2"), "pointerdown", 10, 10, 3);
+				finger(document, "pointermove", 60, 40, 3);
+				finger(document, "pointerup", 60, 40, 3);
+			});
+			await settle();
+			expect(onSaveLayout).toHaveBeenCalledTimes(1);
+			const [x, y] = position("gw2");
+			expect(onSaveLayout.mock.calls[0][1].gateway).toEqual({x, y});
+		});
+	}
+
+	// A sequence and a view of names only have no layout to save.
+	const unsaved: Record<string, Partial<ModelViewerProps>> = {
+		"a sequence": {viewKey: "flow", presentation: "sequence"},
+		"a view of names only": {nameOnly: true},
+	};
+	for (const [what, options] of Object.entries(unsaved)) {
+		it(`leaves a finger to the page over ${what}, which stays as drawn when a pan of the mouse is taken back`, async () => {
+			const sample = model();
+			// Both containers of the flow belong to the shop, which groups them.
+			sample.views.dynamicViews.push({
+				...sample.views.containerViews[0], key: "flow",
+				relationships: [{id: "r1", order: "1", description: "Starts work"}, {id: "r3", order: "2"}],
+			});
+			const failures: string[] = [];
+			const failed = (event: ErrorEvent) => { failures.push(event.message); };
+			window.addEventListener("error", failed);
+			await mount({modelJson: JSON.stringify(sample), onSaveLayout: vi.fn(), ...options});
+			expect(viewer().classList.contains("mdl-arranging")).toBe(false);
+			const svg = container.querySelector("svg");
+			const drawn = svg.innerHTML;
+			let pressed: PointerEvent;
+			act(() => {
+				pressed = finger(svg, "pointerdown", 10, 10, 5);
+				finger(document, "pointerup", 10, 10, 5);
+				pointer(svg, "pointerdown", 10, 10);
+				pointer(document, "pointermove", 60, 40);
+				finger(document.body, "pointerdown", 300, 300, 6);
+			});
+			window.removeEventListener("error", failed);
+			expect(pressed.defaultPrevented).toBe(false);
+			expect(failures).toEqual([]);
+			expect(svg.innerHTML).toBe(drawn);
+		});
+	}
+
+	it("lets a pen move nodes as the mouse does, whether or not the page saves the layout", async () => {
+		await mount({layoutJson: layout("containers", saved)});
+		const pen = {pointerId: 4, pointerType: "pen"};
+		act(() => {
+			pointer(node("gw2"), "pointerdown", 10, 10, pen);
+			pointer(document, "pointermove", 60, 40, pen);
+			pointer(document, "pointerup", 60, 40, pen);
+		});
+		expect(position("gw2")).not.toEqual([0, 0]);
+	});
+
+	it("reports a tap once and the click that ends a drag not at all, and keeps the selection shown while it pans", async () => {
+		const onSelect = vi.fn();
+		await mount({layoutJson: layout("containers", saved), selectedKey: "orders", onSelect});
+		act(() => {
+			finger(node("gw2"), "pointerdown", 10, 10, 5);
+			finger(document, "pointerup", 10, 10, 5);
+			node("gw2").dispatchEvent(new PointerEvent("click", {bubbles: true, cancelable: true, detail: 1, pointerId: 5}));
+		});
+		expect(onSelect.mock.calls).toEqual([["gateway"]]);
+		// The keys of the viewer work from here on.
+		expect(document.activeElement).toBe(viewer());
+		await mount({layoutJson: layout("containers", saved), selectedKey: "gateway", onSelect});
+		const svg = container.querySelector("svg");
+		act(() => {
+			pointer(svg, "pointerdown", 10, 10);
+			pointer(document, "pointermove", 60, 40);
+			pointer(document, "pointerup", 60, 40);
+			svg.dispatchEvent(new PointerEvent("click", {bubbles: true, cancelable: true, detail: 1, pointerId: 1}));
+		});
+		expect(onSelect).toHaveBeenCalledTimes(1);
+		expect(node("gw2").classList.contains("selected")).toBe(true);
+	});
+
+	it("takes a drag back when the page changes the view, and tells nothing about it then or later", async () => {
+		const onSaveLayout = vi.fn();
+		const options = {layoutJson: layout("containers", saved), onSaveLayout};
+		await mount(options);
+		// The user panned the view: it is shown there again later.
+		act(() => {
+			finger(container.querySelector("svg"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 70, 45);
+			finger(document, "pointerup", 70, 45);
+		});
+		const start = shown();
+		act(() => {
+			finger(node("gw2"), "pointerdown", 10, 10, 2);
+			finger(document, "pointermove", 60, 40, 2);
+			finger(document, "pointermove", 110, 70, 2);
+		});
+		expect(position("gw2")).not.toEqual([0, 0]);
+		await mount({...options, viewKey: "context"});
+		act(() => {
+			finger(document, "pointermove", 160, 100, 2);
+			finger(document, "pointerup", 160, 100, 2);
+		});
+		await mount(options);
+		await settle();
+		expect(position("gw2")).toEqual([0, 0]);
+		expect(shown()).toEqual(start);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+	});
+
+	it("puts back a pan of one finger taken over by the browser", async () => {
+		await mount({layoutJson: layout("containers", saved), onSaveLayout: vi.fn()});
+		const start = shown();
+		act(() => {
+			finger(container.querySelector("svg"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 60, 40);
+		});
+		expect(shown()).toEqual({...start, left: start.left + 50, top: start.top + 30});
+		act(() => {
+			finger(document, "pointercancel", 60, 40);
+		});
+		expect(shown()).toEqual(start);
+	});
+
+	it("follows only the pointer that pressed, and reports where that one drops the node", async () => {
+		const onSaveLayout = vi.fn();
+		await mount({layoutJson: layout("containers", saved), onSaveLayout});
+		act(() => {
+			finger(node("gw2"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 60, 40);
+		});
+		const dragged = position("gw2");
+		// A mouse and a pen pressed elsewhere before the finger was.
+		act(() => {
+			pointer(document, "pointermove", 400, 400, {pointerId: 8});
+			pointer(document, "pointerup", 400, 400, {pointerId: 8});
+			pointer(document, "pointercancel", 400, 400, {pointerId: 9, pointerType: "pen"});
+		});
+		await settle();
+		expect(position("gw2")).toEqual(dragged);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+		act(() => {
+			finger(document, "pointermove", 110, 70);
+			finger(document, "pointerup", 110, 70);
+		});
+		await settle();
+		const [x, y] = position("gw2");
+		expect([x, y]).not.toEqual(dragged);
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		expect(onSaveLayout.mock.calls[0][1].gateway).toEqual({x, y});
 	});
 });
 

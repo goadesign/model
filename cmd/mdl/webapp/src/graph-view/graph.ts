@@ -176,6 +176,31 @@ export class GraphData {
 	 */
 	pageShortcuts = true;
 	/**
+	 * touchDrags tells, when a finger presses the drawing, whether it drags
+	 * there as the mouse and a pen do: it moves nodes and bends, pans, or draws
+	 * the selection box. A page that turns it off leaves fingers to the
+	 * browser, which scrolls and zooms the page with them. A tap selects
+	 * either way, through its click. The page sets the CSS touch-action of the
+	 * drawing to match: pinch-zoom while touches drag, so that one finger
+	 * stays with the drawing and two fingers still zoom the page.
+	 */
+	touchDrags: () => boolean = () => true;
+	/**
+	 * arrangeListener is told how the user arranges the drawing: each time a
+	 * drag moved nodes or bends, and once more, with settled true, when that
+	 * drag was released or taken back, or when a click added a bend. The page
+	 * around the drawing sets it to follow the moves and to save the layout.
+	 */
+	arrangeListener: (settled: boolean) => void = () => {};
+	/**
+	 * spentPointers holds the pointers of the last press that was dragged or
+	 * cancelled, two at most: its own, and the one whose press cancelled it.
+	 * The click one of them still causes activates nothing. A pointer leaves
+	 * the list with that click or when it presses again. The list stays with
+	 * the drawing when its handlers are attached again.
+	 */
+	spentPointers: number[] = [];
+	/**
 	 * svg is the element this graph draws into. Each graph has its own element,
 	 * so several graphs on one page never change each other's drawing, zoom, or
 	 * export. It carries no document-wide id; exportSVG adds id "graph" to the copy.
@@ -425,6 +450,56 @@ export class GraphData {
 		if (!skipUndo) {
 			this._undo.change()
 		}
+	}
+
+	/**
+	 * holdArrangement begins a drag of nodes or bends, which is one change to
+	 * undo however long it takes. It records how the drawing is arranged:
+	 * where its nodes and bends are, which bends the automatic layout placed,
+	 * and the routes, labels and group boxes that layout resolved, which
+	 * moving a node clears. One of the two functions it returns ends the
+	 * drag: keep leaves the drawing as it is by then, and putBack arranges and
+	 * draws it as recorded, which leaves nothing to undo.
+	 */
+	holdArrangement(): {keep: () => void; putBack: () => void} {
+		this._undo.begin()
+		const validated = this.validatedLayout
+		const nodes = this.nodes().map(node => ({node, x: node.x, y: node.y}))
+		const vertices = [...this.edgeVertices.values()].map(vertex => ({vertex, x: vertex.x, y: vertex.y, auto: vertex.auto}))
+		const edges = this.edges.map(edge => ({edge, sections: edge.layoutSections, labelBounds: edge.layoutLabelBounds}))
+		const groups = [...this.groupsMap.values()].map(group => ({
+			group,
+			bounds: group.layoutBounds,
+			titleBounds: group.layoutTitleBounds,
+			box: {x: group.x, y: group.y, width: group.width, height: group.height},
+		}))
+		const putBack = () => {
+			this.validatedLayout = validated
+			for (const {node, x, y} of nodes) {
+				node.x = x
+				node.y = y
+				setPosition(node.ref, x, y)
+			}
+			for (const {vertex, x, y, auto} of vertices) {
+				vertex.x = x
+				vertex.y = y
+				vertex.auto = auto
+			}
+			for (const {edge, sections, labelBounds} of edges) {
+				edge.layoutSections = sections
+				edge.layoutLabelBounds = labelBounds
+				this.redrawEdge(edge)
+			}
+			this.updateEdgesSel()
+			for (const {group, bounds, titleBounds, box} of groups) {
+				group.layoutBounds = bounds
+				group.layoutTitleBounds = titleBounds
+				Object.assign(group, box)
+			}
+			this.redrawGroups(null)
+			this._undo.drop()
+		}
+		return {keep: () => this._undo.end(), putBack}
 	}
 
 	moveSelected(dx: number, dy: number, disableSnap: boolean = false) {
@@ -1574,19 +1649,28 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 	getZoom(): number;
 	moveNode(h: Handle, x: number, y: number): void;
 	boxSelection(box: DOMRect, add: boolean): void;
+	addBend(e: MouseEvent): boolean;
 	updatePanning(): void;
 }, dragMode: 'pan' | 'select') {
 	const svg = data.svg
+	// ini holds what the drag in progress moves, where it was before the drag.
 	let ini: { x: number; y: number; n: Handle }[] = []
 	let elastic: any = null
 	let isPanning = false
-	let panStartX = 0
-	let panStartY = 0
 	let initialTransform = { x: 0, y: 0 }
-	let pendingSelectionChange: { node: Handle; shiftKey: boolean } | null = null
-	let pendingNavigation: string | null = null
 	let hasDragged = false
-	let suppressLinkClick = false
+	// press is the press in progress, the only one: its pointer, where it
+	// pressed, and the node or bend under it. keep and putBack end what its
+	// drag has changed so far, for good or by taking it back; a press that
+	// changed nothing has neither.
+	let press: {
+		pointerId: number
+		x: number
+		y: number
+		node: Handle | null
+		keep?: () => void
+		putBack?: () => void
+	} | null = null
 	
 	// Store event listeners for cleanup
 	const eventListeners: Array<{ element: Element | Window, event: string, handler: EventListener }> = []
@@ -1686,105 +1770,56 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 		zoomGroup.setAttribute('transform', `translate(${x}, ${y}) scale(${zoom})`)
 	}
 
-	function onMouseDown(e: MouseEvent) {
+	/**
+	 * onPress begins a press, which becomes a drag once it moves: of the
+	 * selection from a node or a bend, and from empty space of the view or of
+	 * the selection box. A press selects nothing: the click it causes does.
+	 */
+	function onPress(e: PointerEvent) {
 		e.preventDefault();
-		hasDragged = false
-		pendingSelectionChange = null
-		const target = e.target
-		const link = target instanceof Element ? target.closest('a.nodeLink') : null
-		pendingNavigation = e.shiftKey ? null : link?.getAttribute('href') || null
+		press = {pointerId: e.pointerId, x: e.clientX, y: e.clientY, node: conn.nodeFromEvent(e)}
+		if (press.node) return
 
-		const node = conn.nodeFromEvent(e)
-		
-		// Determine effective mode: invert if shift is held
-		const effectiveMode = e.shiftKey ? (dragMode === 'pan' ? 'select' : 'pan') : dragMode
-		
-		if (!node) { // Clicked on empty space
-			if (effectiveMode === 'pan') {
-				// Pan mode: pan and deselect
-				isPanning = true;
-				elastic = null;
-				panStartX = e.clientX;
-				panStartY = e.clientY;
-				initialTransform = getCurrentTransformLocal();
-				ini = [];
-				// Deselect all elements when clicking empty space in pan mode
-				conn.setSelection([]);
-			} else {
-				// Select mode: ONLY select, no panning
-				isPanning = false;
-				elastic = createElastic();
-				if (elastic) elastic.ini(e);
-				ini = [];
-			}
-			return;
-		}
-
-		// Clicked on a node/vertex - behavior depends on effective mode
-		if (effectiveMode === 'pan') {
-			// Pan mode: select the element, don't pan
-			isPanning = false;
-			elastic = null;
-			
-			const nodes = conn.getSelection()
-			if (conn.isSelected(node)) {
-				// Clicking on a selected node - prepare to drag all selected elements
-				ini = nodes.map(n => ({ x: n.x, y: n.y, n }))
-				// No selection change needed since we're clicking on already selected element
-			} else {
-				// Clicking on an unselected node - select only this element
-				conn.setSelection([node]);
-				ini = [{ x: node.x, y: node.y, n: node }];
+		// Shift inverts the drag mode.
+		if ((dragMode === 'pan') !== e.shiftKey) {
+			isPanning = true
+			initialTransform = getCurrentTransformLocal()
+			const zoomGroup = svg.querySelector('g.zoom')
+			const transform = zoomGroup.getAttribute('transform')
+			press.putBack = () => {
+				if (transform === null) {
+					zoomGroup.removeAttribute('transform')
+				} else {
+					zoomGroup.setAttribute('transform', transform)
+				}
 			}
 		} else {
-			// Select mode: selection/drag logic
-			isPanning = false; // Ensure no panning if a node is clicked
-			elastic = null; // Ensure no selection box if a node is clicked
-			const nodes = conn.getSelection()
-			
-			if (e.shiftKey && dragMode === 'select') {
-				// Shift+click in select mode: immediately change selection (no dragging expected)
-				if (conn.isSelected(node)) {
-					const index = nodes.findIndex(n => n.id === node.id)
-					if (index >= 0) nodes.splice(index, 1)
-				} else {
-					nodes.push(node)
-				}
-				conn.setSelection(nodes)
-				ini = nodes.map(n => ({ x: n.x, y: n.y, n }))
-			} else {
-				// Regular click: defer selection change until we know if it's a drag or click
-				if (conn.isSelected(node)) {
-					// Clicking on a selected node - prepare to drag all selected elements
-					ini = nodes.map(n => ({ x: n.x, y: n.y, n }))
-					// No pending selection change needed since we're clicking on already selected element
-					pendingSelectionChange = null
-				} else {
-					// Clicking on an unselected node - defer selection change until we determine if it's a click or drag
-					pendingSelectionChange = { node, shiftKey: e.shiftKey }
-					// For now, prepare to drag just the clicked node (we'll update selection when drag starts)
-					ini = [{ x: node.x, y: node.y, n: node }]
-				}
-			}
+			elastic = createElastic()
+			elastic.ini(e)
 		}
 	}
 
-	function onMouseMove(e: MouseEvent, dx: number, dy: number) {
+	function onMove(e: PointerEvent) {
+		const dx = e.clientX - press.x
+		const dy = e.clientY - press.y
 		// Check if we've moved enough to consider this a drag
 		const dragThreshold = 3 // pixels
 		if (!hasDragged && (Math.abs(dx) > dragThreshold || Math.abs(dy) > dragThreshold)) {
 			hasDragged = true
-			pendingNavigation = null
-			
-			// If we have a pending selection change and we're now dragging, apply it
-			if (pendingSelectionChange) {
-				const nodes = conn.getSelection()
-				nodes.length = 0
-				nodes.push(pendingSelectionChange.node)
-				conn.setSelection(nodes)
-				// Update ini to drag only the newly selected node
-				ini = [{ x: pendingSelectionChange.node.x, y: pendingSelectionChange.node.y, n: pendingSelectionChange.node }]
-				pendingSelectionChange = null
+
+			// A drag moves the whole selection. One that starts outside it
+			// makes what was pressed the selection first.
+			const {node} = press
+			if (node) {
+				const selection = conn.getSelection()
+				const {keep, putBack} = data.holdArrangement()
+				press.keep = keep
+				press.putBack = () => {
+					putBack()
+					conn.setSelection(selection)
+				}
+				if (!conn.isSelected(node)) conn.setSelection([node])
+				ini = conn.getSelection().map(n => ({ x: n.x, y: n.y, n }))
 			}
 		}
 		
@@ -1794,8 +1829,8 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 			const newX = initialTransform.x + dx
 			const newY = initialTransform.y + dy
 			setTransform(newX, newY)
-		} else if (ini.length > 0 && hasDragged) {
-			// Move selected nodes/vertices (only if we've actually started dragging)
+		} else if (ini.length > 0) {
+			// Move selected nodes/vertices
 			// dx, dy are screen pixel deltas, convert to drawing coordinate deltas
 			const zoom = conn.getZoom()
 			const drawingDx = dx / zoom
@@ -1805,125 +1840,165 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 				// Add the drawing coordinate delta to get new position
 				conn.moveNode(item.n, item.x + drawingDx, item.y + drawingDy)
 			})
+			data.arrangeListener(false)
 		} else if (elastic) {
 			// Update selection box
 			elastic.update(e)
 		}
 	}
 
-	function onMouseUp(e: MouseEvent) {
-		const navigation = hasDragged ? null : pendingNavigation
-		if (hasDragged) {
-			suppressLinkClick = true
-			window.setTimeout(() => {
-				suppressLinkClick = false
-			}, 0)
-		}
-		
-		// If we have a pending selection change and didn't drag, apply it now (it was just a click)
-		if (pendingSelectionChange && !hasDragged) {
-			const nodes = conn.getSelection()
-			nodes.length = 0
-			nodes.push(pendingSelectionChange.node)
-			conn.setSelection(nodes)
-		}
-		
+	function onRelease(e: PointerEvent) {
+		let dragged = hasDragged
 		if (elastic) {
 			const box = elastic.end()
-			if (box) {
-				conn.boxSelection(box, e.shiftKey)
-			} else if (!ini.length) {
-				// Deselect if no box was drawn
-				conn.setSelection([])
-			}
-			elastic = null
+			// A box too small to draw is a click on empty space.
+			dragged = box !== null
+			if (box) conn.boxSelection(box, e.shiftKey)
 		}
-		
+		if (dragged) data.spentPointers = [e.pointerId]
+		press.keep?.()
+
 		// Save view state if user was panning (user-initiated view change)
 		if (isPanning && hasDragged) {
 			saveViewState(data)
 		}
-		
-		// Reset state
-		pendingSelectionChange = null
-		pendingNavigation = null
+		resetPress()
+	}
+
+	/**
+	 * cancel ends the press in progress without its effects, when the browser
+	 * or the system takes the pointer over, when another pointer presses, or
+	 * when the handlers are removed. What its drag had moved, selected or
+	 * panned goes back to how it was, the selection box goes away, and the
+	 * clicks its pointer and the other one may still cause activate nothing.
+	 * Nothing is saved, shown as changed or offered to undo.
+	 */
+	function cancel(other?: PointerEvent) {
+		press.putBack?.()
+		elastic?.end()
+		data.spentPointers = other ? [press.pointerId, other.pointerId] : [press.pointerId]
+		resetPress()
+	}
+
+	// resetPress forgets the press that ended, and tells that what it moved,
+	// if anything, now stays where it is.
+	function resetPress() {
+		const arranged = ini.length > 0
+		press = null
+		ini = []
+		elastic = null
 		hasDragged = false
 		isPanning = false
 		conn.updatePanning()
-		if (navigation) {
-			window.location.href = navigation
+		if (arranged) data.arrangeListener(true)
+	}
+
+	// forgetSpent takes the pointer of e out of the spent ones.
+	function forgetSpent(e: PointerEvent) {
+		data.spentPointers = data.spentPointers.filter(id => id !== e.pointerId)
+	}
+
+	/**
+	 * onClick activates what was clicked, whether the mouse, a finger, a pen,
+	 * the keyboard or assistive technology clicked it, and whether or not a
+	 * press came first. A node or a bend becomes the selection, unless it is
+	 * part of it already; anything else clears the selection. A click with
+	 * Alt then adds a bend, and the browser follows the link of a node. The
+	 * click that ends a drag or a cancelled press does none of that: its
+	 * default is prevented, which also tells the page around the drawing to
+	 * ignore it. Shift and Alt are the editor's while pointing, so a click
+	 * with them opens no link; the keyboard, whose clicks have a detail of 0,
+	 * keeps what the browser does with them.
+	 */
+	function onClick(e: PointerEvent) {
+		if (data.spentPointers.includes(e.pointerId)) {
+			forgetSpent(e)
+			e.preventDefault()
+			return
+		}
+		const node = conn.nodeFromEvent(e)
+		if (!node) {
+			conn.setSelection([])
+		} else if (!conn.isSelected(node)) {
+			conn.setSelection([node])
+		}
+		// The bend it adds is selected: it comes after the selection above.
+		if (conn.addBend(e)) data.arrangeListener(true)
+		if (e.detail !== 0 && (e.shiftKey || e.altKey) && (e.target as Element).closest('a.nodeLink')) {
+			e.preventDefault()
 		}
 	}
 
-	function onClick(e: MouseEvent) {
-		const target = e.target
-		if (!(target instanceof Element) || !target.closest('a.nodeLink')) return
-		e.preventDefault()
-		if (!suppressLinkClick) return
-		e.stopPropagation()
-		suppressLinkClick = false
-	}
-
-	// Add drag and drop functionality
+	/**
+	 * addDnd makes a press on element drag: one of the mouse, of a pen, or of
+	 * one finger while data.touchDrags() allows it. The press is followed
+	 * over the whole document until it is released, so that a node can be
+	 * dropped outside the drawing. The pointer taken over by the browser or
+	 * the system, or a second pointer pressing anywhere, such as a second
+	 * finger zooming the page, cancels the press; the other fingers are then
+	 * ignored until they are all lifted. The returned function cancels a
+	 * press in progress, for the cleanup of the interaction.
+	 */
 	function addDnd(element: SVGSVGElement) {
-		let md: { ex: number; ey: number } | null = null
-
-		function convertEvent(e: MouseEvent | TouchEvent): MouseEvent {
-			if ('changedTouches' in e && e.changedTouches) {
-				return e.changedTouches[0] as any
-			}
-			return e as MouseEvent
+		function onPointerDown(e: PointerEvent) {
+			// A pointer that is not primary presses while another finger is down.
+			if (!e.isPrimary) return
+			// The click of this press is its own, whatever its pointer did before.
+			forgetSpent(e)
+			if (e.pointerType === 'touch' && !data.touchDrags()) return
+			onPress(e)
+			document.addEventListener('pointerdown', onOtherPointerDown, true)
+			document.addEventListener('pointermove', onPointerMove)
+			document.addEventListener('pointerup', onPointerUp)
+			document.addEventListener('pointercancel', onPointerCancel)
 		}
 
-		function onMouseMoveHandler(e: MouseEvent | TouchEvent) {
-			if (!md) return
-			e = convertEvent(e)
-			onMouseMove(e, e.clientX - md.ex, e.clientY - md.ey)
+		function onPointerMove(e: PointerEvent) {
+			if (e.pointerId !== press.pointerId) return
+			onMove(e)
 		}
 
-		function removeListeners() {
-			document.removeEventListener('touchmove', onMouseMoveHandler as any)
-			document.removeEventListener('mousemove', onMouseMoveHandler as any)
-			document.removeEventListener('mouseup', onMouseUpHandler)
-			document.removeEventListener('touchend', onMouseUpHandler)
+		function onPointerUp(e: PointerEvent) {
+			if (e.pointerId !== press.pointerId) return
+			stopFollowing()
+			onRelease(e)
 		}
 
-		function onMouseUpHandler(e: MouseEvent | TouchEvent) {
-			removeListeners()
-			onMouseUp(convertEvent(e))
-			md = null
+		function onPointerCancel(e: PointerEvent) {
+			if (e.pointerId !== press.pointerId) return
+			stopFollowing()
+			cancel()
 		}
 
-		function onMouseDownHandler(e: MouseEvent | TouchEvent) {
-			e = convertEvent(e)
-			md = { ex: e.clientX, ey: e.clientY }
-			onMouseDown(e)
-			document.addEventListener('touchmove', onMouseMoveHandler as any)
-			document.addEventListener('mousemove', onMouseMoveHandler as any)
-			document.addEventListener('mouseup', onMouseUpHandler)
-			document.addEventListener('touchend', onMouseUpHandler)
+		// Any other pointer pressing during the press cancels it.
+		function onOtherPointerDown(e: PointerEvent) {
+			stopFollowing()
+			cancel(e)
 		}
 
-		element.addEventListener('mousedown', onMouseDownHandler as any)
-		element.addEventListener('touchstart', onMouseDownHandler as any)
-		
-		// Track these listeners for cleanup
-		eventListeners.push(
-			{ element, event: 'mousedown', handler: onMouseDownHandler as any },
-			{ element, event: 'touchstart', handler: onMouseDownHandler as any }
-		)
-		// A drag in progress listens on the document until the button is
-		// released: the cleanup must end it too.
-		return removeListeners
+		function stopFollowing() {
+			document.removeEventListener('pointerdown', onOtherPointerDown, true)
+			document.removeEventListener('pointermove', onPointerMove)
+			document.removeEventListener('pointerup', onPointerUp)
+			document.removeEventListener('pointercancel', onPointerCancel)
+		}
+
+		element.addEventListener('pointerdown', onPointerDown)
+		eventListeners.push({element, event: 'pointerdown', handler: onPointerDown as EventListener})
+		return () => {
+			if (!press) return
+			stopFollowing()
+			cancel()
+		}
 	}
 
-	const endDrag = addDnd(svg)
+	const cancelPress = addDnd(svg)
 	svg.addEventListener('click', onClick)
-	eventListeners.push({ element: svg, event: 'click', handler: onClick })
+	eventListeners.push({ element: svg, event: 'click', handler: onClick as EventListener })
 	
 	// Return cleanup function
 	return () => {
-		endDrag()
+		cancelPress()
 		eventListeners.forEach(({ element, event, handler }) => {
 			element.removeEventListener(event, handler)
 		})
@@ -2004,21 +2079,6 @@ export function addCursorInteraction(
 		const el = svg.querySelector(`g.edges #${data.idPrefix}prj`)
 		el && el.parentElement.removeChild(el)
 	}
-
-	const clickHandler = (e: MouseEvent) => {
-		if (data.sequence) return;
-		const key = findShortcut(e, true)
-		if (key != ADD_LABEL_VERTEX && key != ADD_VERTEX) return
-		const fnd = findClosestSegment(data, mouseToDrawing(data, e))
-		if (fnd) {
-			const {edge, pos, prj} = fnd
-			// depending on keyboard modifier, make it label position
-			data.insertEdgeVertex(edge, prj, pos, key == ADD_LABEL_VERTEX)
-			removePrjDot()
-		}
-	}
-	svg.addEventListener('click', clickHandler)
-	eventListeners.push({ element: svg, event: 'click', handler: clickHandler })
 
 	const wheelHandler = (e: WheelEvent) => {
 		// Handle wheel zoom directly without relying on shortcuts
@@ -2101,7 +2161,6 @@ export function addCursorInteraction(
 	// Custom cursor interaction with pan-first behavior
 	const customInteractionCleanup = addCustomCursorInteraction(data, {
 		nodeFromEvent(e: MouseEvent): Handle {
-			e.preventDefault()
 			if (data.sequence) return null;
 			// node clicked
 			let el = (e.target as SVGElement).closest('g.nodes g.node') as SVGElement
@@ -2164,6 +2223,20 @@ export function addCursorInteraction(
 			})
 
 			data.selectListener(data.nodes().find(n => n.selected))
+		},
+		// addBend adds a bend where a click with Alt meets a relationship, and
+		// returns whether it did.
+		addBend(e: MouseEvent) {
+			if (data.sequence) return false;
+			const key = findShortcut(e, true)
+			if (key != ADD_LABEL_VERTEX && key != ADD_VERTEX) return false
+			const fnd = findClosestSegment(data, mouseToDrawing(data, e))
+			if (!fnd) return false
+			const {edge, pos, prj} = fnd
+			// depending on keyboard modifier, make it label position
+			data.insertEdgeVertex(edge, prj, pos, key == ADD_LABEL_VERTEX)
+			removePrjDot()
+			return true
 		},
 		updatePanning: () => updatePanning(data),
 	}, dragMode)
