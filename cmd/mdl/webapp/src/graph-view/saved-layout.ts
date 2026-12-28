@@ -1,6 +1,6 @@
 // A saved spatial view keeps its positions and routes in the editor and SVG.
-import type {GraphData, Group, LayoutDirection} from "./graph";
-import {boxesOverlap, uncenterBox} from "./intersect";
+import {type GraphData, type Group, groupOutline, type LayoutDirection, type Node} from "./graph";
+import {boxesOverlap, centerBox, uncenterBox} from "./intersect";
 import {
 	Box, loadSavedLayout, parallelBends, placeNewNodes, Position, SavedLayout, UnplacedNode,
 } from "../viewer/identity";
@@ -24,8 +24,9 @@ export interface ProposedLayout {
 
 /**
  * applySavedLayout imports saved positions and bends. It places new nodes
- * around the saved ones and returns the relationships it routed automatically.
- * An undefined result leaves placement to the caller's automatic layout, and
+ * around the saved ones, and returns the relationships it routed automatically.
+ * boundaries names the boundary a proposed node belongs to: a new one is never
+ * drawn on the outline of another boundary. An undefined result leaves placement to the caller's automatic layout, and
  * proposed unused.
  */
 export function applySavedLayout(
@@ -33,6 +34,7 @@ export function applySavedLayout(
 	saved: SavedLayout | undefined,
 	direction: LayoutDirection = graph.layoutOptions.direction ?? "DOWN",
 	proposed?: ProposedLayout,
+	boundaries?: ReadonlyMap<Node, Group>,
 ): Set<string> | undefined {
 	if (graph.sequence || saved === undefined) {
 		return undefined;
@@ -78,6 +80,24 @@ export function applySavedLayout(
 	for (const [id, position] of placeNewNodes(placed, unplaced, direction, nodeGap)) {
 		layout[id] = position;
 	}
+	// A new proposed node that is on the outline of a boundary it does not
+	// belong to goes past every outline instead.
+	for (const node of graph.nodes()) {
+		const {x, y} = layout[node.id] as Position;
+		Object.assign(node, {x, y});
+	}
+	const outlines = [...graph.groupsMap.values()].filter(group => group.nodes.length > 0)
+		.map(group => ({group, box: {id: group.id, ...centerBox(groupOutline(group))}}));
+	const modelIDs = new Set(graph.identities.nodes.map(node => node.id));
+	const misplaced = unplaced.filter(({id}) => {
+		const node = graph.nodesMap.get(id);
+		return !modelIDs.has(id) && outlines.some(({group, box}) =>
+			!encloses(group, boundaries?.get(node)) && boxesOverlap(uncenterBox(box), uncenterBox(node)));
+	});
+	const others = [...graph.nodes().filter(node => !misplaced.some(({id}) => id === node.id)), ...outlines.map(({box}) => box)];
+	for (const [id, position] of placeNewNodes(others, misplaced, direction, nodeGap)) {
+		layout[id] = position;
+	}
 	const bent = new Set<string>();
 	const centers = new Map(graph.nodes().map(node => [node.id, layout[node.id] as Position]));
 	for (const [id, bend] of bendsApart(graph, centers)) {
@@ -88,6 +108,11 @@ export function applySavedLayout(
 	}
 	graph.importLayout(layout as Parameters<GraphData["importLayout"]>[0]);
 	return bent;
+}
+
+/** encloses tells whether a boundary is inner or has it inside. */
+function encloses(group: Group, inner: Group | undefined): boolean {
+	return group === inner || group.nodes.some(member => "nodes" in member && encloses(member, inner));
 }
 
 /** bendsApart proposes distinct routes for relationships between the same nodes. */

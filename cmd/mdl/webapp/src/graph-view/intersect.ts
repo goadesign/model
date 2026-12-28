@@ -23,6 +23,11 @@ export function uncenterBox(b: BBox): BBox {
 	return {x: b.x - b.width / 2, y: b.y - b.height / 2, width: b.width, height: b.height}
 }
 
+/** centerBox gives a box by its center, as nodes are placed, from its top left corner. */
+export function centerBox(b: BBox): BBox {
+	return {x: b.x + b.width / 2, y: b.y + b.height / 2, width: b.width, height: b.height}
+}
+
 export function scaleBox(b: BBox, sc: number): BBox {
 	return {x: b.x * sc, y: b.y * sc, width: b.width * sc, height: b.height * sc}
 }

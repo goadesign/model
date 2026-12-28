@@ -608,6 +608,15 @@ describe("a proposed element whose parent is drawn as a boundary", () => {
 		expect(onSaveLayout).toHaveBeenCalledTimes(1);
 	});
 
+	it("stays beside a new element of its boundary over a saved layout", async () => {
+		// The new element stretches the outline of the boundary around both.
+		await mount({layoutJson: saved, proposed: proposing("shop"), modelJson: edited((shop, view) => {
+			shop.containers.push({id: "new", key: "new", name: "New", tags: "Element,Container", relationships: []});
+			view.elements.push({id: "new"});
+		})});
+		expect(position("proposed:notifier")[1]).toBe(position("new")[1]);
+	});
+
 	describe("with a call", () => {
 		const proposed = {...proposing("shop"), relationships: [
 			// The caller is named by its ID, which another element can have in the next model.

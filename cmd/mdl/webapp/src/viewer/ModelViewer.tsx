@@ -1111,6 +1111,7 @@ async function draw(
 	const text = proposalText(proposal);
 	const restored = applySavedLayout(
 		graph, saved, undefined, drawn?.proposal === text ? proposedLayout(drawn, {graph, ids, tokens, proposedIDs, boundaries}) : undefined,
+		boundaries,
 	);
 	const bent = restored ?? new Set<string>();
 
