@@ -58,6 +58,31 @@ describe("component view boundaries", () => {
 	});
 });
 
+describe("system landscape enterprise boundary", () => {
+	it("draws no boundary when the design declares no enterprise", () => {
+		const graph = parseView(landscapeModel(), {}, "landscape");
+		expect(graph.groupsMap.size).toBe(0);
+		expect([...graph.nodesMap.keys()]).toEqual(["technician", "dispatch", "supplier"]);
+	});
+
+	it("encloses the internal people and systems in the declared enterprise", () => {
+		const graph = parseView(landscapeModel("Field Services"), {}, "landscape");
+		expect([...graph.groupsMap.values()].map(group => [group.id, group.name, group.nodes.map(node => node.id)]))
+			.toEqual([["__enterprise__", "Field Services", ["technician", "dispatch"]]]);
+		expect([...graph.nodesMap.keys()]).toEqual(["technician", "dispatch", "supplier"]);
+	});
+
+	// The editor parses every view it opens from the same model object.
+	it("leaves the model unchanged for the views parsed after it", () => {
+		const model = landscapeModel("Field Services");
+		parseView(model, {}, "landscape");
+		const graph = parseView(model, {}, "containers");
+		expect([...graph.groupsMap.keys()]).toEqual(["dispatch"]);
+		expect(graph.groupsMap.get("dispatch").nodes.map(node => node.id)).toEqual(["api"]);
+		expect([...graph.nodesMap.keys()]).toEqual(["technician", "api", "supplier"]);
+	});
+});
+
 describe("authored visual styles", () => {
 	it("keeps tag colors separate when the authored values are equal", () => {
 		const model = componentModel();
@@ -270,6 +295,39 @@ function componentModel(): Parameters<typeof parseView>[0] {
 			}],
 		},
 	};
+}
+
+// landscapeModel holds a person and a software system that belong to the
+// enterprise, when the design names one, and an external supplier. Its
+// container view shows the person and the supplier beside the system's API.
+function landscapeModel(enterprise?: string): Parameters<typeof parseView>[0] {
+	const model: Parameters<typeof parseView>[0] = {
+		name: "Dispatch", description: "", version: "1",
+		model: {
+			people: [{id: "technician", name: "Technician", tags: "Element,Person"}],
+			softwareSystems: [
+				{id: "dispatch", name: "Dispatch", tags: "Element,Software System", containers: [
+					{id: "api", name: "API", tags: "Element,Container"},
+				]},
+				{id: "supplier", name: "Parts Supplier", tags: "Element,Software System", location: "External"},
+			],
+			deploymentNodes: [],
+		},
+		views: {
+			systemLandscapeViews: [{
+				key: "landscape", title: "Landscape", description: "",
+				elements: ["technician", "dispatch", "supplier"].map(id => ({id})), relationships: [],
+			}],
+			containerViews: [{
+				key: "containers", title: "Containers", description: "", softwareSystemId: "dispatch",
+				elements: ["technician", "api", "supplier"].map(id => ({id})), relationships: [],
+			}],
+			componentViews: [], dynamicViews: [], deploymentViews: [],
+			styles: {elements: [], relationships: []},
+		},
+	};
+	if (enterprise) model.model.enterprise = {name: enterprise};
+	return model;
 }
 
 function relation(id: string, sourceId: string, destinationId: string) {
