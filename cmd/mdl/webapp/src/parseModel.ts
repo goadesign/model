@@ -10,7 +10,8 @@ interface Model {
 	version: string
 	layoutSpacingOverrides?: Record<string, {rank?: boolean; node?: boolean; edge?: boolean}>
 	model: {
-		enterprise: {
+		/** enterprise is present only when the design declares one. */
+		enterprise?: {
 			name: string
 		}
 		people: Element[]
@@ -298,6 +299,11 @@ export const parseView = (
 
 	//grouping rules - elements that are groups will not be nodes
 	const groupingIDs: { [key: string]: boolean } = {}
+	// enterprise is the boundary a system landscape view draws around its
+	// internal people and software systems when the design names an
+	// enterprise. Its members belong to this drawing only: the editor parses
+	// every view it opens from the same model.
+	let enterprise: {name: string; members: string[]} | undefined
 	if (section == 'deploymentViews' || section == 'containerViews') {
 		view.elements.forEach(ref => {
 			const el = elements.get(ref.id)
@@ -322,13 +328,13 @@ export const parseView = (
 		//don't show grouping if the element is listed in the view
 		if (!view.elements.find(ref => ref.id == view.softwareSystemId))
 			groupingIDs[view.softwareSystemId] = true
-	} else if (section == 'systemLandscapeViews') {
-		// create a virtual parent element from enterprise
-		const p: Element = {id: '__enterprise__', ...model.model.enterprise}
-		elements.set(p.id, p)
-		if (model.model.people) model.model.people.filter(el => el.location != 'External').forEach(el => el.parent = p)
-		if (model.model.softwareSystems) model.model.softwareSystems.filter(el => el.location != 'External').forEach(el => el.parent = p)
-		groupingIDs[p.id] = true
+	} else if (section == 'systemLandscapeViews' && model.model.enterprise) {
+		// A landscape view shows only people and software systems.
+		const members = view.elements.filter(ref => {
+			const el = elements.get(ref.id)
+			return el !== undefined && el.location !== 'External'
+		})
+		enterprise = {name: model.model.enterprise.name, members: members.map(ref => ref.id)}
 	}
 
 	//nodes
@@ -458,21 +464,9 @@ export const parseView = (
 			style = elementStyle(model, el.tags.split(','), {background: "none", color: SVG_STYLES.groupText.fill})
 		}
 		
-		// Filter group members more carefully to respect boundaries
 		const groupMembers = view.elements
 			.map(ref => elements.get(ref.id))
-			.filter(el => {
-				if (!el || el.parent !== parent) return false;
-				
-				// For system landscape views, respect the location-based grouping
-				if (section === 'systemLandscapeViews' && parent.id === '__enterprise__') {
-					// Only include elements that are explicitly non-external
-					return el.location !== 'External';
-				}
-				
-				// For other view types, include if parent matches
-				return true;
-			})
+			.filter(el => el && el.parent === parent)
 			.map(el => el.id);
 		
 		// Only create group if it has members
@@ -485,6 +479,9 @@ export const parseView = (
 			)
 		}
 	})
+	if (enterprise && enterprise.members.length > 0) {
+		graph.addGroup('__enterprise__', enterprise.name, enterprise.members, {})
+	}
 
 	// Positions are saved under the key of an element when it has one, and
 	// may have been saved under an ID it no longer has: find each entry and

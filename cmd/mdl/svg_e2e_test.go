@@ -420,6 +420,51 @@ func TestSVGFromModelJSON(t *testing.T) {
 	}
 }
 
+// TestSVGLandscapeWithoutEnterprise exports a system landscape view of a
+// design that declares no enterprise: its people and systems are drawn as
+// elements, with no enterprise boundary around them.
+func TestSVGLandscapeWithoutEnterprise(t *testing.T) {
+	if !hasChrome() {
+		t.Skip("skipping: Chrome/Chromium not available in PATH")
+	}
+	design := &mdl.Design{
+		Name: "Dispatch",
+		Model: &mdl.Model{
+			People: []*mdl.Person{{ID: "technician", Name: "Technician", Tags: "Element,Person"}},
+			Systems: []*mdl.SoftwareSystem{
+				{ID: "dispatch", Name: "Dispatch", Tags: "Element,Software System"},
+				{ID: "supplier", Name: "Parts Supplier", Tags: "Element,Software System", Location: mdl.LocationExternal},
+			},
+		},
+		Views: &mdl.Views{LandscapeViews: []*mdl.LandscapeView{{ViewProps: &mdl.ViewProps{
+			Key:          "landscape",
+			ElementViews: []*mdl.ElementView{{ID: "technician"}, {ID: "dispatch"}, {ID: "supplier"}},
+		}}}},
+	}
+	modelBytes, err := json.Marshal(design)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	source := filepath.Join(dir, "design.json")
+	if err := os.WriteFile(source, modelBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config{dir: dir, modelJSON: source, views: SliceFlag{"landscape"}, timeout: 30 * time.Second}
+	if err := runSVG("", cfg); err != nil {
+		t.Fatalf("export the landscape view: %v", err)
+	}
+	svg, err := os.ReadFile(filepath.Join(dir, "landscape.svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := bytes.Count(svg, []byte(`class="node"`))
+	groups := bytes.Count(svg, []byte(`class="group"`))
+	if nodes != 3 || groups != 0 {
+		t.Fatalf("expected 3 elements and no boundary, got %d elements and %d boundaries", nodes, groups)
+	}
+}
+
 // TestSVGUsesSavedLayout reads a moved node, a bent route, and a newly placed
 // node back from the SVG produced by the CLI.
 func TestSVGUsesSavedLayout(t *testing.T) {
