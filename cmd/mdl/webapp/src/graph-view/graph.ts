@@ -60,6 +60,8 @@ import {Identities, isPosition, tokenLayout} from "../viewer/identity";
 
 export interface Group extends BBox {
 	id: string;
+	/** key is the stable identifier the design gives the element drawn as this boundary, if any. */
+	key?: string;
 	name: string;
 	nodes: (Node | Group)[];
 	ref?: SVGGElement;
@@ -347,13 +349,13 @@ export class GraphData {
 		return edge
 	}
 
-	addGroup(id: string, name: string, nodesOrGroups: string[], style: NodeStyle) {
+	addGroup(id: string, name: string, nodesOrGroups: string[], style: NodeStyle, key?: string) {
 		if (this.groupsMap.has(id)) {
 			console.error(`Group exists: ${id} ${name}`)
 			return
 		}
 		const group: Group = {
-			id, name, x: null, y: null, width: null, height: null,
+			id, key, name, x: null, y: null, width: null, height: null,
 			nodes: nodesOrGroups.map(k => {
 				const n = this.nodesMap.get(k) || this.groupsMap.get(k)
 				if (!n) console.error(`Node or group ${k} not found for group ${id} "${name}"`)

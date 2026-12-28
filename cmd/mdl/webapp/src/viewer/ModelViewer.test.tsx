@@ -494,6 +494,80 @@ describe("proposals", () => {
 	});
 });
 
+describe("a proposed element whose parent is drawn as a boundary", () => {
+	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
+	const proposing = (parentKey: string | undefined) => ({
+		elements: [{key: "notifier", name: "Notifier", kind: "Container", parentKey}], relationships: [] as never[],
+	});
+	/** members watches the automatic layouts and returns what the Shop boundary held in each. */
+	const members = () => {
+		const laidOut: string[][] = [];
+		const autoLayout = graphLayout.autoLayout;
+		vi.spyOn(graphLayout, "autoLayout").mockImplementation((graph, options) => {
+			laidOut.push(graph.groupsMap.get("s1").nodes.map(member => member.id));
+			return autoLayout(graph, options);
+		});
+		return laidOut;
+	};
+	/** height returns the height of the Shop outline. A proposal added to a saved view goes below it. */
+	const height = () => container.querySelector("g.group rect").getAttribute("height");
+	const drawn = ["gw2", "or2", "db"];
+
+	afterEach(() => { vi.restoreAllMocks(); });
+
+	it.each([
+		{parent: "key", parentKey: "shop", inside: ["proposed:notifier"]},
+		{parent: "ID", parentKey: "s1", inside: ["proposed:notifier"]},
+		{parent: "key of an element drawn as a node", parentKey: "orders", inside: []},
+		{parent: "key that is unknown", parentKey: "billing", inside: []},
+		{parent: "key left out", parentKey: undefined, inside: []},
+	])("is laid out inside it only when named by its $parent", async ({parentKey, inside}) => {
+		const laidOut = members();
+		await mount({proposed: proposing(parentKey)});
+		expect(laidOut).toEqual([[...drawn, ...inside]]);
+	});
+
+	it("is laid out inside it when no saved position matches the view", async () => {
+		const laidOut = members();
+		await mount({layoutJson: layout("containers", {retired: [0, 0]}), proposed: proposing("shop")});
+		expect(laidOut).toEqual([[...drawn, "proposed:notifier"]]);
+	});
+
+	it("leaves a saved arrangement and its outline as they are, until the view is laid out again", async () => {
+		const laidOut = members();
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: saved}, ref);
+		const before = height();
+		await mount({layoutJson: saved, proposed: proposing("shop")}, ref);
+		expect(height()).toBe(before);
+		expect(laidOut).toEqual([]);
+		// Resetting twice still counts the proposal once.
+		await act(async () => { await ref.current.resetLayout(); });
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(laidOut).toEqual(Array(2).fill([...drawn, "proposed:notifier"]));
+	});
+
+	it("keeps the outline when laying the view out again fails", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: saved, proposed: proposing("shop")}, ref);
+		const before = height();
+		vi.spyOn(graphLayout, "autoLayout").mockRejectedValue(new Error("no room"));
+		await act(async () => { await expect(ref.current.resetLayout()).rejects.toThrow("no room"); });
+		// Moving a node draws the outline again from its members.
+		act(() => {
+			for (const [target, type, clientX] of [
+				[node("db"), "pointerdown", 0], [document, "pointermove", 60], [document, "pointerup", 60],
+			] as const) {
+				target.dispatchEvent(new PointerEvent(type, {
+					bubbles: true, cancelable: true, clientX, pointerId: 1, pointerType: "mouse", isPrimary: true,
+				}));
+			}
+		});
+		expect(position("db")[0]).not.toBe(500);
+		expect(height()).toBe(before);
+	});
+});
+
 describe("the icons of element styles", () => {
 	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
 	const images = () => [...container.querySelectorAll("g.node image")].map(image => image.getAttribute("href"));

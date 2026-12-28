@@ -18,7 +18,9 @@ import React, {
 } from "react";
 
 import graphStyles from "../graph-view/graph.css?inline";
-import {buildGraph, buildGraphView, getZoom, GraphData, limitViewerZoom, setZoomCentered} from "../graph-view/graph";
+import {
+	buildGraph, buildGraphView, getZoom, GraphData, Group, limitViewerZoom, Node as GraphNode, setZoomCentered,
+} from "../graph-view/graph";
 import {
 	markedOutline, markedStrokeAttribute, markedStrokeSource, watchViewportPresentation,
 } from "../graph-view/viewport-presentation";
@@ -307,6 +309,8 @@ interface Drawing {
 	tokens: Map<string, string>;
 	/** proposedIDs lists the graph IDs of the proposed nodes and edges. */
 	proposedIDs: Set<string>;
+	/** boundaries holds the boundary each proposed node belongs to, for those whose parent is drawn as one. */
+	boundaries: ReadonlyMap<GraphNode, Group>;
 	/**
 	 * bent lists the graph IDs of the relationships the viewer gave a bend
 	 * point so that they do not hide a relationship between the same two
@@ -816,7 +820,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				fit(current, "whole");
 				return;
 			}
-			await current.graph.autoLayout();
+			await layOut(current.graph, current.boundaries);
 			// The view may have been drawn again while the layout ran.
 			if (drawing.current !== current) {
 				return;
@@ -1072,7 +1076,7 @@ async function draw(
 		ids.set(step.id, step.id);
 		tokens.set(step.id, step.id);
 	}
-	const proposedIDs = addProposed(graph, model, proposal, ids, tokens);
+	const {proposedIDs, boundaries} = addProposed(graph, model, proposal, ids, tokens);
 	const restored = applySavedLayout(graph, saved);
 	const bent = restored ?? new Set<string>();
 
@@ -1088,11 +1092,11 @@ async function draw(
 		container.prepend(view.svg);
 		markProposed(graph, proposedIDs);
 		if (!graph.sequence && restored === undefined && graph.nodes().length > 0) {
-			await graph.autoLayout();
+			await layOut(graph, boundaries);
 			signal.throwIfAborted();
 		}
 
-		const drawing: Drawing = {viewKey, graph, identities, ids, relationshipUses, tokens, proposedIDs, bent, saved: ""};
+		const drawing: Drawing = {viewKey, graph, identities, ids, relationshipUses, tokens, proposedIDs, boundaries, bent, saved: ""};
 		if (!graph.nameOnly) {
 			drawing.saved = JSON.stringify(savedLayout(drawing));
 		}
@@ -1104,6 +1108,27 @@ async function draw(
 		throw failure;
 	} finally {
 		signal.removeEventListener("abort", dispose);
+	}
+}
+
+/**
+ * layOut positions every node automatically, with each proposed node inside
+ * the boundary it belongs to. Nodes restored from a saved layout keep the
+ * outlines they were saved with, so proposals join a boundary only here. When
+ * the layout fails the drawing stays as it was, without them.
+ */
+async function layOut(graph: GraphData, boundaries: ReadonlyMap<GraphNode, Group>): Promise<void> {
+	const joining = [...boundaries].filter(([node, boundary]) => !boundary.nodes.includes(node));
+	for (const [node, boundary] of joining) {
+		boundary.nodes.push(node);
+	}
+	try {
+		await graph.autoLayout();
+	} catch (failure) {
+		for (const [node, boundary] of joining) {
+			boundary.nodes = boundary.nodes.filter(member => member !== node);
+		}
+		throw failure;
 	}
 }
 
@@ -1165,10 +1190,10 @@ function exportDiagram(
 }
 
 /**
- * addProposed adds the proposed elements and relationships to the graph and
- * returns their graph IDs. A proposed element whose parent is drawn as a
- * boundary is drawn inside it. A proposed relationship whose source or
- * destination is unknown is left out.
+ * addProposed adds the proposed elements and relationships to the graph. It
+ * returns their graph IDs, and the boundary of each proposed element whose
+ * parent is drawn as one. A proposed relationship whose source or destination
+ * is unknown is left out.
  */
 function addProposed(
 	graph: GraphData,
@@ -1176,8 +1201,10 @@ function addProposed(
 	overlay: ModelViewerProps["proposed"],
 	ids: Map<string, string>,
 	tokens: Map<string, string>,
-): Set<string> {
+): {proposedIDs: Set<string>; boundaries: Map<GraphNode, Group>} {
 	const added = new Set<string>();
+	const boundaries = new Map<GraphNode, Group>();
+	const groups = [...graph.groupsMap.values()];
 	// Proposals get IDs no node or edge of the model has.
 	const taken = [...graph.nodesMap.keys(), ...graph.edges.map(edge => edge.id)];
 	let prefix = proposedPrefix;
@@ -1195,8 +1222,13 @@ function addProposed(
 		const tags = ["Element", ...(element.kind ? [element.kind] : []), ...roleTags];
 		const style = elementStyle(model, tags);
 		graph.addNode(id, element.name, subtitle, element.description ?? "", style);
-		const boundary = element.parentKey === undefined ? undefined : graph.groupsMap.get(ids.get(element.parentKey));
-		boundary?.nodes.push(graph.nodesMap.get(id));
+		// A key wins over an ID, as it does for the nodes and relationships in ids.
+		const {parentKey} = element;
+		const boundary = !parentKey ? undefined : groups.find(group => group.key === parentKey) ??
+			(ids.has(parentKey) ? undefined : graph.groupsMap.get(parentKey));
+		if (boundary) {
+			boundaries.set(graph.nodesMap.get(id), boundary);
+		}
 		ids.set(element.key, id);
 		tokens.set(id, element.key);
 		added.add(id);
@@ -1215,7 +1247,7 @@ function addProposed(
 		tokens.set(id, relationship.key);
 		added.add(id);
 	}
-	return added;
+	return {proposedIDs: added, boundaries};
 }
 
 /** placement lists the nodes of the graph with their positions, as text to compare. */
