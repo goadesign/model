@@ -247,8 +247,10 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   this proposal was given, it is placed past the other elements instead,
   usually outside its boundary, and never on the outline of another one at
   that moment. Switching the view or its presentation and back has the same
-  effect once the page has saved the layout. `resetLayout` draws it inside
-  again.
+  effect once the page has saved the layout. A relationship with it can then
+  run behind another element, and its description can be hidden there:
+  dragging that element aside shows it. `resetLayout` replaces the saved
+  arrangement and draws the proposal inside again.
   Proposed elements use the model's `Element` style, the style for their
   `kind`, and any additional `tags` in order; proposed relationships use the
   model's `Relationship` style. A proposal with

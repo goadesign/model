@@ -25,8 +25,9 @@ import {
 	markedOutline, markedStrokeAttribute, markedStrokeSource, watchViewportPresentation,
 } from "../graph-view/viewport-presentation";
 import {sequenceStepID} from "../graph-view/sequence";
-import {boxesOverlap, uncenterBox} from "../graph-view/intersect";
+import {boxesOverlap} from "../graph-view/intersect";
 import {applySavedLayout, bendsApart, ProposedLayout} from "../graph-view/saved-layout";
+import {drawnBox} from "../graph-view/shapes";
 import {elementStyle, parseView, relationshipStyle} from "../parseModel";
 import {
 	Identities,
@@ -1197,7 +1198,7 @@ function drawnProposals(drawing: Drawing): DrawnProposals {
 		nodes.set(tokens.get(node.id), {
 			x: node.x, y: node.y,
 			inside: boundary?.nodes.includes(node) ? boundaryName(boundary) : undefined,
-			covers: graph.nodes().filter(other => other !== node && boxesOverlap(uncenterBox(other), uncenterBox(node)))
+			covers: graph.nodes().filter(other => other !== node && boxesOverlap(drawnBox(other, other), drawnBox(node, node)))
 				.map(other => tokens.get(other.id)),
 		});
 	}

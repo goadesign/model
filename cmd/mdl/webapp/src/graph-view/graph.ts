@@ -1,6 +1,6 @@
 import {arrowMarkerID, defs} from "./defs";
 import {create, setPosition} from "./svg-create";
-import {shapeLabelOffsetY, shapes} from "./shapes";
+import {drawnBox, shapeLabelOffsetY, shapes} from "./shapes";
 import {
 	boxesOverlap,
 	cabDistance,
@@ -105,6 +105,13 @@ const minimumManualZoom = 0.1;
 const maximumManualZoom = 5;
 /** groupPadding separates the outline of a boundary from its members. */
 const groupPadding = 25;
+/**
+ * containedShapes lists the shapes an outline makes room for past the width and
+ * height of their node. Other shapes, such as a circle, can be drawn over the
+ * outline: making room for them would stretch it over its neighbors in diagrams
+ * that are already arranged.
+ */
+const containedShapes = new Set(["hexagon", "robot"]);
 
 // Edge and EdgeVertex interfaces are now defined in edge-utils.ts
 // Using local interfaces for compatibility with existing code
@@ -1567,32 +1574,7 @@ function buildGroup(group: Group) {
 export function groupOutline(group: Group): BBox {
 	let p0: Point = {x: 1e100, y: 1e100}, p1: Point = {x: 0, y: 0}
 	group.nodes.map(member => "nodes" in member ? {...member, ...centerBox(groupOutline(member))} : member).forEach(n => {
-		// Calculate visual bounds accounting for shapes that extend beyond center
-		const shape = (n as Node).style?.shape?.toLowerCase() || 'box'
-		
-		let topExtension = n.height / 2
-		let bottomExtension = n.height / 2
-		
-		if (shape === 'robot') {
-			// Robot shape extends above with antenna
-			// Account for antenna height (h * 0.08) plus some margin
-			const antennaH = n.height * 0.12
-			topExtension = n.height / 2 + antennaH
-			bottomExtension = n.height / 2
-		} else if (shape === 'hexagon') {
-			// Hexagon extends to ±0.866 * (width/2) vertically
-			// For width=280, that's ±121.24px from center
-			const hexHeight = n.width / 2 * 0.866
-			topExtension = hexHeight
-			bottomExtension = hexHeight
-		}
-		
-		const b = {
-			x: n.x - n.width / 2,
-			y: n.y - topExtension,
-			width: n.width,
-			height: topExtension + bottomExtension
-		}
+		const b = containedShapes.has((n as Node).style?.shape?.toLowerCase()) ? drawnBox(n, n) : uncenterBox(n)
 		p0.x = Math.min(p0.x, b.x)
 		p0.y = Math.min(p0.y, b.y)
 		p1.x = Math.max(p1.x, b.x + b.width)

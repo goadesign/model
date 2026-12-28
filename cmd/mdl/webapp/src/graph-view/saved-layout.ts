@@ -1,6 +1,7 @@
 // A saved spatial view keeps its positions and routes in the editor and SVG.
 import {type GraphData, type Group, groupOutline, type LayoutDirection, type Node} from "./graph";
 import {boxesOverlap, centerBox, uncenterBox} from "./intersect";
+import {drawnBox} from "./shapes";
 import {
 	Box, loadSavedLayout, parallelBends, placeNewNodes, Position, SavedLayout, UnplacedNode,
 } from "../viewer/identity";
@@ -26,8 +27,8 @@ export interface ProposedLayout {
  * applySavedLayout imports saved positions and bends. It places new nodes
  * around the saved ones, and returns the relationships it routed automatically.
  * boundaries names the boundary a proposed node belongs to: a new one is never
- * drawn on the outline of another boundary. An undefined result leaves placement to the caller's automatic layout, and
- * proposed unused.
+ * drawn on the outline of another boundary. An undefined result leaves
+ * placement to the caller's automatic layout, and proposed unused.
  */
 export function applySavedLayout(
 	graph: GraphData,
@@ -46,6 +47,7 @@ export function applySavedLayout(
 	}
 
 	const layout: SavedLayout = {...loaded.layout};
+	const drawn = ({id, x, y}: Box) => drawnBox(graph.nodesMap.get(id), {x, y});
 	const placed: Box[] = Array.from(placedIDs, id => {
 		const node = graph.nodesMap.get(id);
 		const position = loaded.layout[id] as Position;
@@ -54,7 +56,7 @@ export function applySavedLayout(
 	for (const [id, {x, y, boundary, covers}] of proposed?.nodes ?? []) {
 		const node = graph.nodesMap.get(id);
 		const box: Box = {id, x, y, width: node.width, height: node.height};
-		if (placed.some(other => !covers.has(other.id) && boxesOverlap(uncenterBox(other), uncenterBox(box)))) {
+		if (placed.some(other => !covers.has(other.id) && boxesOverlap(drawn(other), drawn(box)))) {
 			continue;
 		}
 		layout[id] = {x, y};
@@ -92,11 +94,15 @@ export function applySavedLayout(
 	const misplaced = unplaced.filter(({id}) => {
 		const node = graph.nodesMap.get(id);
 		return !modelIDs.has(id) && outlines.some(({group, box}) =>
-			!encloses(group, boundaries?.get(node)) && boxesOverlap(uncenterBox(box), uncenterBox(node)));
+			!encloses(group, boundaries?.get(node)) && boxesOverlap(uncenterBox(box), drawnBox(node, node)));
 	});
-	const others = [...graph.nodes().filter(node => !misplaced.some(({id}) => id === node.id)), ...outlines.map(({box}) => box)];
-	for (const [id, position] of placeNewNodes(others, misplaced, direction, nodeGap)) {
-		layout[id] = position;
+	const others = graph.nodes().filter(node => !misplaced.some(({id}) => id === node.id))
+		.map(node => ({id: node.id, ...centerBox(drawnBox(node, node))}));
+	// Each one is placed by the box it is drawn in, whose center can differ from its own.
+	const boxes = new Map(misplaced.map(({id}) => [id, centerBox(drawnBox(graph.nodesMap.get(id), {x: 0, y: 0}))]));
+	const moved = misplaced.map(node => ({...node, width: boxes.get(node.id).width, height: boxes.get(node.id).height}));
+	for (const [id, {x, y}] of placeNewNodes([...others, ...outlines.map(({box}) => box)], moved, direction, nodeGap)) {
+		layout[id] = {x: x - boxes.get(id).x, y: y - boxes.get(id).y};
 	}
 	const bent = new Set<string>();
 	const centers = new Map(graph.nodes().map(node => [node.id, layout[node.id] as Position]));
