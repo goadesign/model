@@ -1258,7 +1258,9 @@ describe("moving nodes with the pointer", () => {
 					labelBounds: {x: 180, y: -90, width: 40, height: 16},
 				}],
 			}));
-			await mount({onSaveLayout, highlightedKeys: new Set(["place"])});
+			await mount({
+				onSaveLayout, highlightedKeys: new Set(["place"]), badges: {gateway: {label: "Checked", tone: "success"}},
+			});
 			placing.mockRestore();
 			const drawn = container.querySelector("svg").innerHTML;
 			const start = position("gw2");
@@ -1267,11 +1269,13 @@ describe("moving nodes with the pointer", () => {
 				finger(document, "pointermove", 60, 40);
 				finger(document, "pointermove", 110, 70);
 			});
+			// The badge of the gateway followed it.
+			await settle();
 			expect(position("gw2")).not.toEqual(start);
 			act(interrupt);
-			await settle();
 			expect(container.querySelector("svg").innerHTML).toBe(drawn);
 			expect(classes("r1")).toEqual(["mdl-highlighted"]);
+			await settle();
 			expect(onSaveLayout).not.toHaveBeenCalled();
 			// Once every finger is lifted, the next one drags again.
 			act(() => {
@@ -1285,6 +1289,104 @@ describe("moving nodes with the pointer", () => {
 			expect(onSaveLayout.mock.calls[0][1].gateway).toEqual({x, y});
 		});
 	}
+
+	// A sequence and a view of names only have no layout to save.
+	const unsaved: Record<string, Partial<ModelViewerProps>> = {
+		"a sequence": {viewKey: "flow", presentation: "sequence"},
+		"a view of names only": {nameOnly: true},
+	};
+	for (const [what, options] of Object.entries(unsaved)) {
+		it(`leaves a finger to the page over ${what}, which stays as drawn when a pan of the mouse is taken back`, async () => {
+			const sample = model();
+			// Both containers of the flow belong to the shop, which groups them.
+			sample.views.dynamicViews.push({
+				...sample.views.containerViews[0], key: "flow",
+				relationships: [{id: "r1", order: "1", description: "Starts work"}, {id: "r3", order: "2"}],
+			});
+			const failures: string[] = [];
+			const failed = (event: ErrorEvent) => { failures.push(event.message); };
+			window.addEventListener("error", failed);
+			await mount({modelJson: JSON.stringify(sample), onSaveLayout: vi.fn(), ...options});
+			expect(viewer().classList.contains("mdl-arranging")).toBe(false);
+			const svg = container.querySelector("svg");
+			const drawn = svg.innerHTML;
+			let pressed: PointerEvent;
+			act(() => {
+				pressed = finger(svg, "pointerdown", 10, 10, 5);
+				finger(document, "pointerup", 10, 10, 5);
+				pointer(svg, "pointerdown", 10, 10);
+				pointer(document, "pointermove", 60, 40);
+				finger(document.body, "pointerdown", 300, 300, 6);
+			});
+			window.removeEventListener("error", failed);
+			expect(pressed.defaultPrevented).toBe(false);
+			expect(failures).toEqual([]);
+			expect(svg.innerHTML).toBe(drawn);
+		});
+	}
+
+	it("lets a pen move nodes as the mouse does, whether or not the page saves the layout", async () => {
+		await mount({layoutJson: layout("containers", saved)});
+		const pen = {pointerId: 4, pointerType: "pen"};
+		act(() => {
+			pointer(node("gw2"), "pointerdown", 10, 10, pen);
+			pointer(document, "pointermove", 60, 40, pen);
+			pointer(document, "pointerup", 60, 40, pen);
+		});
+		expect(position("gw2")).not.toEqual([0, 0]);
+	});
+
+	it("reports a tap once and the click that ends a drag not at all, and keeps the selection shown while it pans", async () => {
+		const onSelect = vi.fn();
+		await mount({layoutJson: layout("containers", saved), selectedKey: "orders", onSelect});
+		act(() => {
+			finger(node("gw2"), "pointerdown", 10, 10, 5);
+			finger(document, "pointerup", 10, 10, 5);
+			node("gw2").dispatchEvent(new PointerEvent("click", {bubbles: true, cancelable: true, detail: 1, pointerId: 5}));
+		});
+		expect(onSelect.mock.calls).toEqual([["gateway"]]);
+		// The keys of the viewer work from here on.
+		expect(document.activeElement).toBe(viewer());
+		await mount({layoutJson: layout("containers", saved), selectedKey: "gateway", onSelect});
+		const svg = container.querySelector("svg");
+		act(() => {
+			pointer(svg, "pointerdown", 10, 10);
+			pointer(document, "pointermove", 60, 40);
+			pointer(document, "pointerup", 60, 40);
+			svg.dispatchEvent(new PointerEvent("click", {bubbles: true, cancelable: true, detail: 1, pointerId: 1}));
+		});
+		expect(onSelect).toHaveBeenCalledTimes(1);
+		expect(node("gw2").classList.contains("selected")).toBe(true);
+	});
+
+	it("takes a drag back when the page changes the view, and tells nothing about it then or later", async () => {
+		const onSaveLayout = vi.fn();
+		const options = {layoutJson: layout("containers", saved), onSaveLayout};
+		await mount(options);
+		// The user panned the view: it is shown there again later.
+		act(() => {
+			finger(container.querySelector("svg"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 70, 45);
+			finger(document, "pointerup", 70, 45);
+		});
+		const start = shown();
+		act(() => {
+			finger(node("gw2"), "pointerdown", 10, 10, 2);
+			finger(document, "pointermove", 60, 40, 2);
+			finger(document, "pointermove", 110, 70, 2);
+		});
+		expect(position("gw2")).not.toEqual([0, 0]);
+		await mount({...options, viewKey: "context"});
+		act(() => {
+			finger(document, "pointermove", 160, 100, 2);
+			finger(document, "pointerup", 160, 100, 2);
+		});
+		await mount(options);
+		await settle();
+		expect(position("gw2")).toEqual([0, 0]);
+		expect(shown()).toEqual(start);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+	});
 
 	it("puts back a pan of one finger taken over by the browser", async () => {
 		await mount({layoutJson: layout("containers", saved), onSaveLayout: vi.fn()});
