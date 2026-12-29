@@ -11,6 +11,9 @@ export type SequenceStep = SequenceLink | SequenceNote;
 interface SequenceLink {
 	kind: "link";
 	edge: Edge;
+	/** from and to are the participants the relationship connects. */
+	from: Node;
+	to: Node;
 	order: string;
 	text: string;
 	asynchronous: boolean;
@@ -332,8 +335,8 @@ function drawBand(order: string, bands: SVGGElement, left: number, right: number
 }
 
 /** endpoints uses the opposite direction only for an explicit response. */
-function endpoints({edge, response}: SequenceLink): [Node, Node] {
-	return response ? [edge.to, edge.from] : [edge.from, edge.to];
+function endpoints({from, to, response}: SequenceLink): [Node, Node] {
+	return response ? [to, from] : [from, to];
 }
 
 /** numericOrder parses dotted decimal steps without treating them as fractions. */

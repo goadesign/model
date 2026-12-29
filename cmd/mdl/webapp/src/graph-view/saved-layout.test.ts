@@ -1,7 +1,7 @@
 import {beforeEach, describe, expect, it, vi} from "vitest";
 
 import {GraphData} from "./graph";
-import {applySavedLayout} from "./saved-layout";
+import {applySavedLayout, bendsApart} from "./saved-layout";
 
 // Placement uses the fixed box sizes; browser tests verify measured text.
 vi.mock("./svg-text", () => ({
@@ -45,5 +45,48 @@ describe("a proposed node over a saved layout", () => {
 		expect(graph.nodesMap.get("api")).toMatchObject(api);
 		expect(graph.nodesMap.get("orders")).toMatchObject(orders);
 		expect(graph.nodesMap.get("proposed")[direction === "RIGHT" ? "x" : "y"]).toBeCloseTo(at);
+	});
+});
+
+describe("a relationship with a boundary", () => {
+	/** shop returns a caller above a boundary with two members, and the given relationships. */
+	const shop = (...edges: Array<[id: string, from: string, to: string, label?: string]>) => {
+		const graph = new GraphData("view");
+		for (const [id, x, y] of [["caller", 0, 0], ["api", 0, 600], ["db", 500, 600]] as const) {
+			graph.addNode(id, id, "", "", {});
+			Object.assign(graph.nodesMap.get(id), {x, y});
+		}
+		graph.addGroup("shop", "Shop", ["api", "db"], {});
+		for (const [id, from, to, label = ""] of edges) {
+			graph.addEdge(id, from, to, label, undefined, {fontSize: 20});
+		}
+		return graph;
+	};
+	/** across returns where each relationship is bent, across the way down from the caller to the boundary. */
+	const across = (graph: GraphData) => Object.fromEntries(
+		[...bendsApart(graph)].map(([id, {x}]) => [id, Math.round(x)]));
+
+	it("is straight when others are far enough from it", () => {
+		expect(across(shop(["call", "caller", "shop"], ["read", "api", "db"], ["log", "caller", "db"]))).toEqual({});
+	});
+
+	it("is drawn beside others with the same boundary, and those that continue to a member", () => {
+		expect(across(shop(["call", "caller", "shop"], ["reply", "shop", "caller"]))).toEqual({reply: -90});
+		expect(across(shop(["call", "caller", "shop"], ["reply", "shop", "caller"], ["place", "caller", "api"])))
+			.toEqual({call: -90, reply: 90});
+	});
+
+	it("leaves room for the labels between them", () => {
+		// 25 characters of 8 each, in a box 20 wider and 12 away from each line.
+		expect(across(shop(["call", "caller", "shop"], ["place", "caller", "api", "Places orders of the week"]))).toEqual({call: -244});
+	});
+
+	it("puts a new element beside the members it is connected with", () => {
+		const graph = shop();
+		graph.addNode("new", "new", "", "", {});
+		graph.addEdge("call", "new", "shop", "", undefined, {});
+		graph.identities = {nodes: ["caller", "api", "db", "new"].map(id => ({id})), edges: []};
+		applySavedLayout(graph, {caller: {x: 0, y: 0}, api: {x: 0, y: 600}, db: {x: 500, y: 600}}, "RIGHT", undefined);
+		expect(graph.nodesMap.get("new").y).toBeCloseTo(600);
 	});
 });

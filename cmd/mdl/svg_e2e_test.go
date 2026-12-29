@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -547,6 +548,38 @@ func TestSVGUsesSavedLayout(t *testing.T) {
 	point, ok := route[0].(map[string]any)
 	if !ok || point["x"] != bend["x"] || point["y"] != bend["y"] {
 		t.Errorf("relationship %s has bend %v instead of %v", edge, point, bend)
+	}
+}
+
+// TestSVGUsesSavedBoundaryRoute reads the bend of a relationship with a
+// boundary back from the SVG produced by the CLI.
+func TestSVGUsesSavedBoundaryRoute(t *testing.T) {
+	if !hasChrome() {
+		t.Skip("skipping: Chrome/Chromium not available in PATH")
+	}
+	const (
+		pkg    = "goa.design/model/cmd/mdl/testdata/savedlayout"
+		view   = "Order Containers"
+		layout = `{"Order Containers": {
+			"api": {"x": 0, "y": 0}, "billing": {"x": 1200, "y": 0}, "e-charge": [{"x": 700, "y": 60}]
+		}}`
+	)
+	dir := t.TempDir()
+	layoutPath := filepath.Join(dir, "saved.json")
+	if err := os.WriteFile(layoutPath, []byte(layout), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config{dir: dir, views: SliceFlag{view}, layout: layoutPath, timeout: 30 * time.Second}
+	if err := runSVG(pkg, cfg); err != nil {
+		t.Fatalf("export saved arrangement: %v", err)
+	}
+	saved := make(map[string]Layout)
+	if err := (&Server{outDir: dir}).loadLayoutFromSVG(view+".svg", saved); err != nil {
+		t.Fatalf("read arrangement from exported SVG: %v", err)
+	}
+	want := []any{map[string]any{"x": 700.0, "y": 60.0}}
+	if got := saved[view]["e-charge"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("the relationship from Orders has bends %v instead of %v", got, want)
 	}
 }
 

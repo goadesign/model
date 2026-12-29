@@ -19,7 +19,7 @@ import React, {
 
 import graphStyles from "../graph-view/graph.css?inline";
 import {
-	buildGraph, buildGraphView, getZoom, GraphData, Group, limitViewerZoom, Node as GraphNode, setZoomCentered,
+	buildGraph, buildGraphView, getZoom, GraphData, Group, isGroup, limitViewerZoom, Node as GraphNode, setZoomCentered,
 } from "../graph-view/graph";
 import {
 	markedOutline, markedStrokeAttribute, markedStrokeSource, watchViewportPresentation,
@@ -301,7 +301,10 @@ interface Drawing {
 	/** viewKey is the key of the view that is drawn. */
 	viewKey: string;
 	graph: GraphData;
-	/** identities names the nodes and edges of the model; proposals are not in it. */
+	/**
+	 * identities names the nodes and edges of the model. Proposals are not in
+	 * it, except one that takes the place of a box, under the name of the box.
+	 */
 	identities: Identities;
 	/** ids gives the graph ID of a node or edge from its key (or ID). */
 	ids: Map<string, string>;
@@ -818,9 +821,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			}
 			let svg: string;
 			if (current.proposedIDs.size > 0) {
-				// The copy is drawn as the model is on screen, with the
-				// bends the viewer added.
-				const drawn = tokenLayout(modelLayout(current), current.identities);
+				// The copy is arranged as the model is on screen. The viewer
+				// adds its bends again: they made room for the proposals.
+				const drawn = savedLayout(current);
 				svg = exportDiagram(
 					latest.current.modelJson, current.viewKey, drawn, latest.current.icons !== false, current.graph.nameOnly,
 				);
@@ -1182,9 +1185,15 @@ function boundaryName(boundary: Group): string {
 	return boundary.key || boundary.id;
 }
 
-/** endName names an end of a proposed relationship. A proposed element and one of the model never have the same name. */
-function endName(id: string, {tokens, proposedIDs}: Pick<Drawing, "tokens" | "proposedIDs">): string {
-	return (proposedIDs.has(id) ? "proposed " : "drawn ") + tokens.get(id);
+/**
+ * endName names an end of a proposed relationship. A proposed element, one of
+ * the model and a boundary never have the same name.
+ */
+function endName(end: GraphNode | Group, {tokens, proposedIDs}: Pick<Drawing, "tokens" | "proposedIDs">): string {
+	if (isGroup(end)) {
+		return "boundary " + boundaryName(end);
+	}
+	return (proposedIDs.has(end.id) ? "proposed " : "drawn ") + tokens.get(end.id);
 }
 
 /** drawnProposals returns where the drawing shows its proposals, without the bends the viewer computes itself. */
@@ -1205,7 +1214,7 @@ function drawnProposals(drawing: Drawing): DrawnProposals {
 	const routes: DrawnProposals["routes"] = new Map();
 	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id) && !own.has(candidate.id))) {
 		routes.set(tokens.get(edge.id), {
-			ends: [endName(edge.from.id, drawing), endName(edge.to.id, drawing)],
+			ends: [endName(edge.from, drawing), endName(edge.to, drawing)],
 			entries: ["", "-deleted"].filter(suffix => "e-" + edge.id + suffix in layout)
 				.map(suffix => [suffix, layout["e-" + edge.id + suffix]]),
 		});
@@ -1237,7 +1246,7 @@ function proposedLayout(
 	const routes: ProposedLayout["routes"] = new Map();
 	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id))) {
 		const route = drawn.routes.get(tokens.get(edge.id));
-		if (route?.ends[0] === endName(edge.from.id, next) && route.ends[1] === endName(edge.to.id, next)) {
+		if (route?.ends[0] === endName(edge.from, next) && route.ends[1] === endName(edge.to, next)) {
 			routes.set(edge.id, Object.fromEntries(route.entries.map(([suffix, value]) => ["e-" + edge.id + suffix, value])));
 		}
 	}
@@ -1288,7 +1297,8 @@ function readModel(modelJson: string, icons: boolean): Model {
 function exportDiagram(
 	modelJson: string, viewKey: string, layout: SavedLayout, icons: boolean, nameOnly: boolean,
 ): string {
-	const graph = parseView(readModel(modelJson, icons), {[viewKey]: layout}, viewKey, nameOnly ? "name-only" : undefined);
+	const graph = parseView(readModel(modelJson, icons), {}, viewKey, nameOnly ? "name-only" : undefined);
+	applySavedLayout(graph, layout);
 	// A diagram must be in the page for its text to be measured.
 	const stage = document.createElement("div");
 	stage.style.cssText = "position:absolute;left:-100000px;top:0;width:10px;height:10px;overflow:hidden;visibility:hidden";
@@ -1306,6 +1316,11 @@ function exportDiagram(
  * returns their graph IDs, and the boundary of each proposed element whose
  * parent is drawn as one. A proposed relationship whose source or destination
  * is unknown is left out.
+ *
+ * A container view draws a software system as a box until it shows one of its
+ * containers. The first container proposed in such a system takes the place of
+ * the box, which becomes the boundary around it. The layout keeps its position
+ * under the name of the system, for when the proposal is gone.
  */
 function addProposed(
 	graph: GraphData,
@@ -1316,7 +1331,12 @@ function addProposed(
 ): {proposedIDs: Set<string>; boundaries: Map<GraphNode, Group>} {
 	const added = new Set<string>();
 	const boundaries = new Map<GraphNode, Group>();
-	const groups = [...graph.groupsMap.values()];
+	const systems = model.views.containerViews?.some(view => view.key === graph.id) ? model.model.softwareSystems ?? [] : [];
+	// A key wins over an ID, as it does for the nodes and relationships in ids.
+	const boundaryNamed = (name: string | undefined) => !name ? undefined :
+		[...graph.groupsMap.values()].find(group => group.key === name) ??
+			(ids.has(name) ? undefined : graph.groupsMap.get(name));
+	const endNamed = (name: string) => graph.nodesMap.get(ids.get(name)) ?? boundaryNamed(name);
 	// Proposals get IDs no node or edge of the model has.
 	const taken = [...graph.nodesMap.keys(), ...graph.edges.map(edge => edge.id)];
 	let prefix = proposedPrefix;
@@ -1324,7 +1344,7 @@ function addProposed(
 		prefix += "_";
 	}
 	for (const element of overlay?.elements ?? []) {
-		if (ids.has(element.key)) {
+		if (ids.has(element.key) || boundaryNamed(element.key)) {
 			continue; // already in the model
 		}
 		const id = prefix + element.key;
@@ -1334,10 +1354,19 @@ function addProposed(
 		const tags = ["Element", ...(element.kind ? [element.kind] : []), ...roleTags];
 		const style = elementStyle(model, tags);
 		graph.addNode(id, element.name, subtitle, element.description ?? "", style);
-		// A key wins over an ID, as it does for the nodes and relationships in ids.
-		const {parentKey} = element;
-		const boundary = !parentKey ? undefined : groups.find(group => group.key === parentKey) ??
-			(ids.has(parentKey) ? undefined : graph.groupsMap.get(parentKey));
+		let boundary = boundaryNamed(element.parentKey);
+		const box = graph.nodesMap.get(ids.get(element.parentKey));
+		if (!boundary && box && systems.some(system => system.id === box.id)) {
+			const identity = graph.identities.nodes.find(candidate => candidate.id === box.id);
+			boundary = graph.drawAsBoundary(box, [id], identity.key);
+			Object.assign(identity, {id, key: tokenOf(identity), legacyIds: [box.id, ...(identity.legacyIds ?? [])]});
+			for (const [name, named] of ids) {
+				if (named === box.id) {
+					ids.delete(name);
+				}
+			}
+			tokens.delete(box.id);
+		}
 		if (boundary) {
 			boundaries.set(graph.nodesMap.get(id), boundary);
 		}
@@ -1346,15 +1375,15 @@ function addProposed(
 		added.add(id);
 	}
 	for (const relationship of overlay?.relationships ?? []) {
-		const source = ids.get(relationship.sourceKey);
-		const destination = ids.get(relationship.destinationKey);
-		if (ids.has(relationship.key) || !graph.nodesMap.has(source) || !graph.nodesMap.has(destination)) {
+		const source = endNamed(relationship.sourceKey);
+		const destination = endNamed(relationship.destinationKey);
+		if (ids.has(relationship.key) || !source || !destination) {
 			continue;
 		}
 		const id = prefix + relationship.key;
 		const description = relationship.description ?? "";
 		const label = relationship.technology ? `${description}\n[${relationship.technology}]` : description;
-		graph.addEdge(id, source, destination, label, undefined, relationshipStyle(model, ["Relationship"]));
+		graph.addEdge(id, source.id, destination.id, label, undefined, relationshipStyle(model, ["Relationship"]));
 		ids.set(relationship.key, id);
 		tokens.set(id, relationship.key);
 		added.add(id);
@@ -1450,23 +1479,18 @@ function savedLayout(drawing: Drawing): SavedLayout {
  * draws.
  */
 function storedLayout(drawing: Drawing): SavedLayout {
-	const layout = modelLayout(drawing);
-	for (const id of ownBends(layout, drawing.bent)) {
-		delete layout["e-" + id];
-	}
-	return layout;
-}
-
-/**
- * modelLayout returns the layout of the model as it is drawn, by graph ID:
- * every node and relationship of the drawing except the proposals.
- */
-function modelLayout(drawing: Drawing): SavedLayout {
 	const layout = drawing.graph.exportLayout() as SavedLayout;
+	const modelIDs = new Set(drawing.identities.nodes.map(node => node.id));
 	for (const id of drawing.proposedIDs) {
-		delete layout[id];
+		// The first element proposed in a box holds the position of the box.
+		if (!modelIDs.has(id)) {
+			delete layout[id];
+		}
 		delete layout["e-" + id];
 		delete layout["e-" + id + "-deleted"];
+	}
+	for (const id of ownBends(layout, drawing.bent)) {
+		delete layout["e-" + id];
 	}
 	return layout;
 }
@@ -1483,8 +1507,7 @@ function rebend(drawing: Drawing): void {
 	if (own.length === 0) {
 		return;
 	}
-	const centers = new Map(graph.nodes().map(node => [node.id, {x: node.x, y: node.y}]));
-	const bends = bendsApart(graph, centers);
+	const bends = bendsApart(graph);
 	let moved = false;
 	for (const id of own) {
 		const bend = bends.get(id);

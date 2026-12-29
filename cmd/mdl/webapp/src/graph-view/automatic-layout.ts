@@ -40,6 +40,9 @@ const defaultOptions: AutomaticLayoutOptions = {
 	layerSpacing: 80,
 };
 
+/** groupEndSpacing separates the arrowheads of edges that end on one side of a group. */
+const groupEndSpacing = 40;
+
 /** referenceAspectRatio gives automatic layout a consistent widescreen target. */
 const referenceAspectRatio = 16 / 9;
 
@@ -98,7 +101,7 @@ function boundaryReturns(
 ): Set<string> {
 	const horizontal = direction === "LEFT" || direction === "RIGHT";
 	const sign = direction === "LEFT" || direction === "UP" ? -1 : 1;
-	const nodes = new Map(layout.nodes.map(({id, bounds, parentId}) => {
+	const nodes = new Map([...layout.nodes, ...layout.groups].map(({id, bounds, parentId}) => {
 		const center = horizontal ? bounds.x + bounds.width / 2 : bounds.y + bounds.height / 2;
 		return [id, {parentId, position: sign * center}] as const;
 	}));
@@ -107,7 +110,7 @@ function boundaryReturns(
 		const source = nodes.get(sourceId);
 		const target = nodes.get(targetId);
 		if (!source || !target) {
-			throw new Error(`ELK omitted an endpoint node for edge ${id}`);
+			throw new Error(`ELK omitted an endpoint for edge ${id}`);
 		}
 		if (source.parentId === target.parentId || source.position >= target.position) {
 			continue;
@@ -173,6 +176,7 @@ function buildLayoutTree(
 		append(groupsByParent, group.parentId, group);
 	}
 
+	const edgeEnds = new Set(diagram.edges.flatMap(edge => [edge.sourceId, edge.targetId]));
 	const elkGroups = new Map<string, ElkNode>();
 	const packingGroupIDs = new Set<string>();
 	let nextPackingGroup = 0;
@@ -217,7 +221,11 @@ function buildLayoutTree(
 				width: group.titleSize.width,
 				height: group.titleSize.height,
 			}],
-			layoutOptions: groupLayoutOptions(options, group.titleSize.height),
+			layoutOptions: {
+				...groupLayoutOptions(options, group.titleSize.height),
+				// ELK puts edges that end on a group closer than an arrowhead is wide.
+				...(edgeEnds.has(group.id) ? {"elk.spacing.portPort": String(groupEndSpacing)} : {}),
+			},
 		};
 		elkGroups.set(group.id, child);
 		return child;
@@ -329,27 +337,29 @@ function checkMeasuredLinks(
 			throw new Error(`group ${group.id} has missing parent group ${group.parentId}`);
 		}
 	}
-	for (const edge of diagram.edges) {
-		if (!nodes.has(edge.sourceId) || !nodes.has(edge.targetId)) {
-			throw new Error(
-				`edge ${edge.id} connects missing node ${edge.sourceId} or ${edge.targetId}`,
-			);
+	for (const {id, sourceId, targetId} of diagram.edges) {
+		if ([sourceId, targetId].some(end => !nodes.has(end) && !groups.has(end))) {
+			throw new Error(`edge ${id} connects missing element ${sourceId} or ${targetId}`);
 		}
 	}
 }
 
-/** lowestCommonGroup finds the nearest boundary that contains both endpoints. */
+/**
+ * lowestCommonGroup finds the nearest boundary that contains both endpoints. A
+ * boundary that is itself an endpoint contains the relationships with its members.
+ */
 function lowestCommonGroup(
 	edge: MeasuredEdge,
 	nodes: Map<string, MeasuredNode>,
 	groups: Map<string, MeasuredGroup>,
 ): string | undefined {
-	const sourceGroups = parentGroups(nodes.get(edge.sourceId)?.parentId, groups);
-	const targetGroups = new Set(parentGroups(nodes.get(edge.targetId)?.parentId, groups));
+	const groupsOf = (id: string) => parentGroups(groups.has(id) ? id : nodes.get(id)?.parentId, groups);
+	const sourceGroups = groupsOf(edge.sourceId);
+	const targetGroups = new Set(groupsOf(edge.targetId));
 	return sourceGroups.find(group => targetGroups.has(group));
 }
 
-/** parentGroups returns parent IDs from nearest to farthest. */
+/** parentGroups returns the given group and those around it, from nearest to farthest. */
 function parentGroups(
 	parentId: string | undefined,
 	groups: Map<string, MeasuredGroup>,

@@ -224,10 +224,11 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   Nodes with a saved position are drawn there and never move by themselves;
   nodes without one are placed just outside them; with no saved position the
   whole view is laid out automatically. Relationships between the same two
-  nodes are bent apart; these bend points follow the nodes and are not saved
-  until the user moves them. `onSaveLayout` receives the layout of the view
-  each time the user changes it or it is reset: store it as given and hand
-  it back under the view key. A layout from the page is drawn when it
+  elements are bent apart, and so is one that stops at a boundary from those
+  that continue to a member of it; these bend points follow the nodes and are
+  not saved until the user moves them. `onSaveLayout` receives the layout of
+  the view each time the user changes it or it is reset: store it as given and
+  hand it back under the view key. A layout from the page is drawn when it
   differs from what the viewer shows. It is the layout the `mdl` editor
   keeps in the SVG files it saves, which `mdl serve` also answers at
   `/data/layout.json`, so a layout made in the editor can be given to the
@@ -241,10 +242,15 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   brings it into focus. `proposed` draws elements and relationships that are
   not in the model as dashed proposals. A proposed element that names a
   `parentKey` belongs inside that element's boundary when the view shows it.
-  Automatic layout and `resetLayout` draw it there. Once the user has moved
-  something, it stays where it is as they move other things and as the model
-  changes. It is placed again when an element now covers it, when its boundary
-  is no longer drawn, or when the page gives another layout. **Known
+  Automatic layout and `resetLayout` draw it there. A container view draws a
+  software system as a box until it shows one of its containers. The first
+  container proposed in such a system takes the place of the box, and the
+  system becomes the boundary around it: a new Notifier in Orders is drawn
+  inside Orders, where Orders was. When the proposal is gone the box is back in
+  its place, or where the user dragged the container meanwhile. Once the user
+  has moved something, it stays where it is as they move other things and as
+  the model changes. It is placed again when an element now covers it, when
+  its boundary is no longer drawn, or when the page gives another layout. **Known
   limitation:** a proposal placed again this way, or given over a layout that
   was saved or that the user changed, goes past the other elements, usually
   outside its boundary. Its shape is then clear of the outlines of other
@@ -254,6 +260,8 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   behind another element, and its description can be hidden there: dragging
   that element aside shows it. `resetLayout` replaces the saved arrangement and
   draws the proposal inside again.
+  A proposed relationship can name an element that the view draws as a
+  boundary. It then ends on the outline.
   Proposed elements use the model's `Element` style, the style for their
   `kind`, and any additional `tags` in order; proposed relationships use the
   model's `Relationship` style. A proposal with

@@ -58,6 +58,34 @@ describe("component view boundaries", () => {
 	});
 });
 
+describe("container view boundaries", () => {
+	it("ends a relationship with a system on its outline when the view shows its containers", () => {
+		const model = landscapeModel();
+		const [technician] = model.model.people;
+		const [dispatch, supplier] = model.model.softwareSystems;
+		const [view] = model.views.containerViews;
+		technician.relationships = [relation("asks", "technician", "dispatch")];
+		dispatch.relationships = [relation("orders", "dispatch", "supplier")];
+		supplier.relationships = [relation("delivers", "supplier", "api"), relation("bills", "supplier", "hidden")];
+		view.relationships = [...technician.relationships, ...dispatch.relationships, ...supplier.relationships]
+			.map(({id}) => ({id, vertices: [] as {x: number; y: number}[], routing: ""}));
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const graph = parseView(model, {containers: {
+			technician: {x: 0, y: 0}, api: {x: 0, y: 400}, supplier: {x: 500, y: 400}, "e-asks": [{x: 200, y: 200}],
+		}} as never, "containers");
+		const outline = graph.groupsMap.get("dispatch");
+		expect([...graph.nodesMap.keys()]).toEqual(["technician", "api", "supplier"]);
+		expect(graph.edges.map(edge => [edge.id, edge.from.id, edge.to.id]))
+			.toEqual([["asks", "technician", "dispatch"], ["orders", "dispatch", "supplier"], ["delivers", "supplier", "api"]]);
+		expect([graph.edges[0].to, graph.edges[1].from]).toEqual([outline, outline]);
+		expect(graph.edges[0].vertices.some(({x, y}) => x === 200 && y === 200)).toBe(true);
+		// An end that is nowhere in the view still leaves the relationship out.
+		expect(warn.mock.calls).toEqual([["Element not found: ", "hidden"]]);
+		warn.mockRestore();
+	});
+});
+
 describe("system landscape enterprise boundary", () => {
 	it("draws no boundary when the design declares no enterprise", () => {
 		const graph = parseView(landscapeModel(), {}, "landscape");

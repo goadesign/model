@@ -27,12 +27,7 @@ export const create = {
 	},
 
 	textArea(text: string, width: number, fontSize: number, bold: boolean, x = 0, y = 0, anchor = '') {
-		const attrs: Record<string, string> = {
-			'font-family': SVG_STYLES.edgeText['font-family'],
-			'font-size': `${fontSize}px`,
-			'font-weight': bold ? 'bold' : 'normal'
-		};
-		const {lines, maxW} = svgTextWrap(text, width, attrs);
+		const {lines, attrs, dy, maxW} = wrapText(text, width, fontSize, bold);
 		const txt = this.text('', {x: 0, y, 'text-anchor': anchor || undefined});
 		
 		lines.forEach((line, i) => {
@@ -41,7 +36,7 @@ export const create = {
 			txt.append(span);
 		});
 		
-		return {txt, dy: (lines.length + 1) * (fontSize + 2), maxW};
+		return {txt, dy, maxW};
 	},
 
 	rect(width: number, height: number, x = 0, y = 0, r = 0, className?: string) {
@@ -64,4 +59,15 @@ export const create = {
 
 export function setPosition(g: SVGGElement, x: number, y: number) {
 	g.setAttribute('transform', `translate(${x},${y})`);
+}
+
+/** wrapText splits text into the lines textArea draws. dy is the height they take. */
+export function wrapText(text: string, width: number, fontSize: number, bold: boolean) {
+	const attrs: Record<string, string> = {
+		'font-family': SVG_STYLES.edgeText['font-family'],
+		'font-size': `${fontSize}px`,
+		'font-weight': bold ? 'bold' : 'normal'
+	};
+	const {lines, maxW} = svgTextWrap(text, width, attrs);
+	return {lines, attrs, dy: (lines.length + 1) * (fontSize + 2), maxW};
 }

@@ -1,5 +1,7 @@
 // Package model defines component views with a shared owner and an optional
-// external container boundary so editor and exported diagrams can be compared.
+// external container boundary, and a container view where a person uses the
+// system drawn around its containers, so editor and exported diagrams can be
+// compared.
 package model
 
 import (
@@ -28,7 +30,19 @@ var _ = Design("Component Boundaries", "Component ownership and external depende
 			})
 		})
 	})
+	Person("Support Engineer", "Helps users", func() {
+		Uses("Product", "Checks status")
+		Uses("Product/Web Client", "Reproduces problems")
+	})
 	Views(func() {
+		ContainerView("Product", "System Boundary", func() {
+			Add("Support Engineer")
+			Add("Product")
+			Add(client)
+			Add(application)
+			Add(database)
+			AutoLayout(RankLeftRight)
+		})
 		ComponentView(application, "Owner Boundary", func() {
 			Add(handler)
 			Add(store)

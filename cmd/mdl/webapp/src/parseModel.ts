@@ -374,6 +374,45 @@ export const parseView = (
 			url: el.url
 		})
 	})
+
+	//groups
+	//sort by depth to solve dependency
+	const level = (el: Element) => {
+		let i = 0
+		for (let p = el.parent; p; p = p.parent) i++;
+		return i
+	}
+	const gElements = Object.keys(groupingIDs)
+		.map(id => elements.get(id))
+		.sort((a, b) => level(a) > level(b) ? -1 : 1)
+
+	gElements.forEach(parent => {
+		let style = {}
+		if (section == 'deploymentViews') {
+			const el = elements.get(parent.id)
+			style = elementStyle(model, el.tags.split(','), {background: "none", color: SVG_STYLES.groupText.fill})
+		}
+
+		const groupMembers = view.elements
+			.map(ref => elements.get(ref.id))
+			.filter(el => el && el.parent === parent)
+			.map(el => el.id);
+
+		// Only create group if it has members
+		if (groupMembers.length > 0) {
+			graph.addGroup(
+				parent.id,
+				parent.name,
+				groupMembers,
+				style,
+				parent.key
+			)
+		}
+	})
+	if (enterprise && enterprise.members.length > 0) {
+		graph.addGroup('__enterprise__', enterprise.name, enterprise.members, {})
+	}
+
 	// A dynamic view can show several uses of one model relationship. Only
 	// repeated relationships need a view-specific drawing and layout key.
 	const edges: EdgeIdentity[] = [];
@@ -390,21 +429,14 @@ export const parseView = (
 			const rel = relations.get(ref.id)
 			if (!rel) return;
 
-			if (!graph.nodesMap.has(rel.sourceId)) {
-				if (elements.has(rel.sourceId)) {
-					const el = elements.get(rel.sourceId)
+			// Each end is drawn as a node, or as a boundary when the view shows its members.
+			const missing = [rel.sourceId, rel.destinationId].find(id => !graph.end(id))
+			if (missing !== undefined) {
+				const el = elements.get(missing)
+				if (el) {
 					console.warn('Element not found in this view: ', el.id, el.name)
 				} else {
-					console.warn('Element not found: ', rel.sourceId)
-				}
-				return;
-			}
-			if (!graph.nodesMap.has(rel.destinationId)) {
-				if (elements.has(rel.destinationId)) {
-					const el = elements.get(rel.destinationId)
-					console.warn('Element not found in this view: ', el.id, el.name)
-				} else {
-					console.warn('Element not found: ', rel.destinationId)
+					console.warn('Element not found: ', missing)
 				}
 				return;
 			}
@@ -436,6 +468,8 @@ export const parseView = (
 				steps.push({
 					kind: "link",
 					edge,
+					from: graph.nodesMap.get(rel.sourceId),
+					to: graph.nodesMap.get(rel.destinationId),
 					order: ref.order,
 					text: [ref.description || rel.description, rel.technology && `[${rel.technology}]`]
 						.filter(Boolean).join(" "),
@@ -444,44 +478,6 @@ export const parseView = (
 				});
 			}
 		})
-	}
-
-	//groups
-	//sort by depth to solve dependency
-	const level = (el: Element) => {
-		let i = 0
-		for (let p = el.parent; p; p = p.parent) i++;
-		return i
-	}
-	const gElements = Object.keys(groupingIDs)
-		.map(id => elements.get(id))
-		.sort((a, b) => level(a) > level(b) ? -1 : 1)
-
-	gElements.forEach(parent => {
-		let style = {}
-		if (section == 'deploymentViews') {
-			const el = elements.get(parent.id)
-			style = elementStyle(model, el.tags.split(','), {background: "none", color: SVG_STYLES.groupText.fill})
-		}
-		
-		const groupMembers = view.elements
-			.map(ref => elements.get(ref.id))
-			.filter(el => el && el.parent === parent)
-			.map(el => el.id);
-		
-		// Only create group if it has members
-		if (groupMembers.length > 0) {
-			graph.addGroup(
-				parent.id,
-				parent.name,
-				groupMembers,
-				style,
-				parent.key
-			)
-		}
-	})
-	if (enterprise && enterprise.members.length > 0) {
-		graph.addGroup('__enterprise__', enterprise.name, enterprise.members, {})
 	}
 
 	// Positions are saved under the key of an element when it has one, and

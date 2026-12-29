@@ -40,6 +40,8 @@ export interface ProposedElement {
 	 * parentKey is the key or ID of the element the proposed element belongs
 	 * to. When the view draws that element as a boundary the proposed
 	 * element belongs inside. Automatic layout and resetLayout draw it there.
+	 * In a container view, a software system drawn as a box becomes the
+	 * boundary around the first container proposed in it, in the same place.
 	 *
 	 * Known limitation: over a layout that was saved, or that the user changed
 	 * before this proposal was given, it is placed past the other elements
