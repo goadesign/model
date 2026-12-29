@@ -62,6 +62,13 @@ type (
 		// relationship.
 		LinkedRelationshipID string
 
+		// ImpliedBy lists the IDs of the relationships of the design that
+		// this one summarizes, sorted and each one once. It is set only on
+		// the relationships AddImpliedRelationships creates, and never names
+		// another one of them. It is empty for a relationship the design
+		// declares, also when it is the one that would have been created.
+		ImpliedBy []string
+
 		// derivedKey is the key of the relationship this one was duplicated
 		// from. It only takes part in computing ID, so that the copies of
 		// two keyed relationships with the same description stay distinct.

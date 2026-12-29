@@ -52,7 +52,7 @@ func WorkspaceFromDesign(d *expr.Design) *Workspace {
 func structurizrOnly(m *mdl.Model) {
 	relationships := func(rels []*mdl.Relationship) {
 		for _, r := range rels {
-			r.Key, r.LegacyIDs = "", nil
+			r.Key, r.LegacyIDs, r.ImpliedBy = "", nil, nil
 			r.Transport, r.Calls = "", nil
 			r.Publishes, r.Subscribes, r.Dispatches, r.Processes = nil, nil, nil, nil
 		}

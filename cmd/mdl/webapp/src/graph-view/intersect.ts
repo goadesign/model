@@ -89,6 +89,23 @@ export function intersectRect(box: BBox, p: Point): Point {
 	return intersectRectFull(box, p, box)[0] || {x: box.x, y: box.y}
 }
 
+/**
+ * nearestBorderPoint returns the point of the box's border closest to p, which
+ * can be outside or inside the box. The point stays cornerGap away from the
+ * corners, so that an arrow never ends on one.
+ */
+export function nearestBorderPoint(box: BBox, p: Point, cornerGap = 20): Point {
+	const halfWidth = box.width / 2
+	const halfHeight = box.height / 2
+	const offsetX = p.x - box.x
+	const offsetY = p.y - box.y
+	const along = (offset: number, half: number) => Math.min(half - cornerGap, Math.max(cornerGap - half, offset))
+	const side = (offset: number, half: number) => offset < 0 ? -half : half
+	return Math.abs(offsetX) - halfWidth > Math.abs(offsetY) - halfHeight
+		? {x: box.x + side(offsetX, halfWidth), y: box.y + along(offsetY, halfHeight)}
+		: {x: box.x + along(offsetX, halfWidth), y: box.y + side(offsetY, halfHeight)}
+}
+
 export function intersectEllipse(ellCenter: Point, rx: number, ry: number, nodeCenter: Point, point: Point) {
 
 	//translate all to center ellipse

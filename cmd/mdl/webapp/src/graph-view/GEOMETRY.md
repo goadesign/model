@@ -14,6 +14,20 @@ MDL uses one path from model data to SVG:
 `geometry.ts` defines the data passed between these steps. Drawing code accepts
 only `ValidatedLayout`, which can be created only by the geometry checks.
 
+## Relationships that end on a boundary
+
+A view that shows the containers of a software system draws the system as a
+boundary around them. A relationship with the system itself then ends on the
+outline of that boundary, not on a member: "Support Engineer checks the status of
+Product" stops at the edge of Product. The same holds for any element drawn as a
+boundary.
+
+In a saved or edited layout such a relationship takes the shortest way to the
+outline. A relationship with a node points at the center of the node instead.
+Boundaries change size when a member moves, so every relationship that ends on
+one is drawn again after each move. Automatic layout keeps the arrowheads on one
+side of an outline apart.
+
 ## Automatic and manual layout
 
 `automatic-layout.ts` owns automatic positions. It passes measured sizes and
@@ -49,7 +63,8 @@ Validation rejects:
 - invalid numbers or changed measured sizes;
 - node, boundary, title, label, and route collisions;
 - false boundary ownership or partial boundary overlap;
-- incomplete routes or endpoints that miss their nodes;
+- incomplete routes or endpoints that miss the border of their node or
+  boundary;
 - routes through unrelated nodes or boundaries; and
 - any geometry outside the view.
 

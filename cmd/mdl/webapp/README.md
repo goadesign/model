@@ -224,16 +224,27 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   Nodes with a saved position are drawn there and never move by themselves;
   nodes without one are placed just outside them; with no saved position the
   whole view is laid out automatically. Relationships between the same two
-  nodes are bent apart; these bend points follow the nodes and are not saved
-  until the user moves them. `onSaveLayout` receives the layout of the view
-  each time the user changes it or it is reset: store it as given and hand
-  it back under the view key. A layout from the page is drawn when it
+  elements are bent apart, and so is one that stops at a boundary from those
+  that continue to a member of it; these bend points follow the nodes and are
+  not saved until the user moves them. `onSaveLayout` receives the layout of
+  the view each time the user changes it or it is reset: store it as given and
+  hand it back under the view key. A layout from the page is drawn when it
   differs from what the viewer shows. It is the layout the `mdl` editor
   keeps in the SVG files it saves, which `mdl serve` also answers at
   `/data/layout.json`, so a layout made in the editor can be given to the
   viewer. A position saved under a key survives renames of that element;
   what was saved under IDs is found again after a rename declared with
   `PreviousNames`.
+- **Implied relationships.** A design with `AddImpliedRelationships` also
+  relates the parents of two related elements. When a view draws such a parent
+  as a boundary, the calls of its members already cross the outline, so the
+  relationship of the parent is left out if every relationship in its
+  `impliedBy` is drawn. It stays when one of them is not in the view, when the
+  parent is a box, or when the view itself gives it a route, a routing, a label
+  position or an order. The saved layout decides where relationships run, never
+  which ones are drawn: the bends of one that is left out are saved unchanged
+  for when it is drawn again, until the layout is reset. Every relationship is
+  drawn for a model written before `impliedBy` existed.
 - **Overlays.** `badges` draws a short label on an element, `diffMarks` marks
   elements and relationships as added, changed or removed, `highlightedKeys`
   emphasizes them, and `dimUnhighlighted` fades the surrounding diagram while
@@ -246,14 +257,37 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   changes. It is placed again when an element now covers it, when its boundary
   is no longer drawn, or when the page gives another layout. **Known
   limitation:** a proposal placed again this way, or given over a layout that
-  was saved or that the user changed, goes past the other elements, usually
-  outside its boundary. Its shape is then clear of the outlines of other
-  boundaries. A later change to the model or the arrangement can stretch one
-  over it. Switching the view or its presentation and back has the same effect
-  once the page has saved the layout. A relationship with it can then run
-  behind another element, and its description can be hidden there: dragging
-  that element aside shows it. `resetLayout` replaces the saved arrangement and
-  draws the proposal inside again.
+  was saved or that the user changed, goes past the other elements. That is
+  usually outside its boundary, when the boundary also shows elements of the
+  model. Its shape is then clear of the outlines of other boundaries. A later
+  change to the model or the arrangement can stretch one over it. Switching
+  the view or its presentation and back has the same effect once the page has
+  saved the layout. A relationship with it can then run behind another
+  element, and its description can be hidden there: dragging that element
+  aside shows it. `resetLayout` replaces the saved arrangement and draws the
+  proposal inside again.
+  A container view draws a software system as a box until it shows one of its
+  containers. The containers proposed in such a system are drawn together
+  inside it, one above another over a saved layout, and the system becomes the
+  boundary around them: a new Notifier in Orders is drawn inside Orders, where
+  Orders was. The outline has room for the name of Orders and for the whole
+  shape of everything proposed in it, so it is larger than the box. When it
+  would reach another element or boundary there, all of it goes past the others
+  instead. The outline of Orders keeps the badge, mark, emphasis and selection
+  of the box, and a click on its name selects Orders. Other boundaries cannot
+  be selected. Moving what is proposed in Orders does not change where the
+  saved layout has Orders: the box is back there when the proposal is gone,
+  over anything the user put there meanwhile. A bend saved for a relationship
+  of Orders also stays where it is. `resetLayout` saves the middle of what is
+  proposed in Orders as the place of Orders, so Notifier is still there when
+  the saved layout is opened again. Several elements are one above another
+  there. When the name of Orders is longer than Notifier is wide, the saved
+  place can be further to one side, so that the outline fits where it was. Once
+  the design has a container of Orders in the view, Orders is a boundary like
+  any other: over a saved layout, some shapes, such as a circle, are drawn past
+  its outline and over its name.
+  A proposed relationship can name an element that the view draws as a
+  boundary. It then ends on the outline.
   Proposed elements use the model's `Element` style, the style for their
   `kind`, and any additional `tags` in order; proposed relationships use the
   model's `Relationship` style. A proposal with

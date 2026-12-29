@@ -12,7 +12,10 @@ import React, {act, createRef} from "react";
 import {createRoot, Root} from "react-dom/client";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 
+import {buildGraph} from "../graph-view/graph";
 import * as graphLayout from "../graph-view/layout";
+import {drawnBox, shapes} from "../graph-view/shapes";
+import {parseView} from "../parseModel";
 import {ModelViewer} from "./ModelViewer";
 import {ModelViewerHandle, ModelViewerProps} from "./types";
 
@@ -777,6 +780,376 @@ describe("a proposed element whose parent is drawn as a boundary", () => {
 		drag("db");
 		expect(position("db")[0]).not.toBe(500);
 		expect(height()).toBe(before);
+	});
+});
+
+describe("a proposal for a software system of a container view", () => {
+	/** warehouse returns the test model with a second system, which the gateway calls, in the container view. */
+	const warehouse = (change: (view: {elements: {id: string}[]; relationships: {id: string}[]}) => void = () => {}) => {
+		const next = model();
+		const [shop] = next.model.softwareSystems;
+		const [gateway] = shop.containers;
+		gateway.relationships.push({...gateway.relationships[0], id: "r4", key: "reserve", destinationId: "wh1", description: "Reserves"});
+		next.model.softwareSystems.push({
+			id: "wh1", key: "warehouse", name: "Warehouse", tags: "Element,Software System",
+			containers: [{id: "st1", key: "stock", name: "Stock", tags: "Element,Container", relationships: []}],
+		});
+		const [view] = next.views.containerViews;
+		view.elements.push({id: "wh1"});
+		view.relationships.push({id: "r4"});
+		change(view);
+		return JSON.stringify(next);
+	};
+	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], warehouse: [1000, 0]});
+	const base = {modelJson: warehouse(), layoutJson: saved};
+	const call = (key: string, sourceKey: string, destinationKey: string) => ({key, sourceKey, destinationKey, description: "Calls"});
+	const picker = {elements: [{key: "picker", name: "Picker", kind: "Container", parentKey: "warehouse"}], relationships: [] as never[]};
+	/** outlines returns the drawn boundaries by name, each with its outline. */
+	const outlines = () => Object.fromEntries([...container.querySelectorAll("g.group")].map(group => {
+		const [x, y, width, height] = ["x", "y", "width", "height"].map(name => Number(group.querySelector("rect").getAttribute(name)));
+		return [group.querySelector("text").textContent, {left: x, right: x + width, top: y, bottom: y + height}];
+	}));
+	/** route returns the first and last points of a drawn relationship. */
+	const route = (id: string) => {
+		const line = [...container.querySelectorAll("g.edge")].find(edge => edge.id.endsWith(id)).querySelector("path").getAttribute("d");
+		const points = [...line.matchAll(/([-\d.]+),([-\d.]+)/g)].map(([, x, y]) => ({x: Number(x), y: Number(y)}));
+		return {from: points[0], to: points[points.length - 1]};
+	};
+	/** right drags a node 60 to the right. */
+	const right = (id: string) => act(() => {
+		for (const [target, type, clientX] of [
+			[node(id), "pointerdown", 0], [document, "pointermove", 60], [document, "pointerup", 60],
+		] as const) {
+			target.dispatchEvent(new PointerEvent(type, {
+				bubbles: true, cancelable: true, clientX, pointerId: 1, pointerType: "mouse", isPrimary: true,
+			}));
+		}
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		Reflect.deleteProperty(SVGElement.prototype, "getScreenCTM");
+	});
+
+	it("ends a proposed call on the outline of a system named by its key or ID", async () => {
+		const modelJson = warehouse(view => { view.elements.pop(); view.elements.push({id: "st1"}); });
+		await mount({
+			modelJson, layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], stock: [1500, 0]}),
+			proposed: {
+				// The system is in the view already, as an outline.
+				elements: [{key: "warehouse", name: "Warehouse", kind: "Software System"}],
+				relationships: [call("by-key", "orders", "warehouse"), call("by-id", "wh1", "gateway"), call("lost", "orders", "billing")],
+			},
+		});
+		expect(container.querySelector(".mdl-error")).toBeNull();
+		expect([...container.querySelectorAll(".mdl-proposed")].map(item => item.id.replace(/^g\d+-/, "")))
+			.toEqual(["proposed:by-key", "proposed:by-id"]);
+		const {left} = outlines().Warehouse;
+		expect(route("by-key").to.x).toBeCloseTo(left);
+		expect(route("by-id").from.x).toBeCloseTo(left);
+	});
+
+	it("draws the system around the first container proposed in it, where the system was", async () => {
+		await mount(base);
+		expect(outlines()).not.toHaveProperty("Warehouse");
+		await mount({...base, proposed: {...picker, relationships: [call("pick", "warehouse", "db")]}});
+		expect(container.querySelector(".mdl-error")).toBeNull();
+		expect([...container.querySelectorAll("g.node")].map(item => item.id.replace(/^g\d+-/, "")))
+			.toEqual(["gw2", "or2", "db", "proposed:picker"]);
+		expect(position("proposed:picker")).toEqual([1000, 0]);
+		const {left, right: end, top, bottom} = outlines().Warehouse;
+		expect([left < 1000, end > 1000, top < 0, bottom > 0]).toEqual([true, true, true, true]);
+		// The calls of the system end on its outline, in the model and proposed.
+		expect(route("r4").to.x).toBeCloseTo(left);
+		expect(route("proposed:pick").from.x).toBeCloseTo(left);
+	});
+
+	it("keeps the saved arrangement, and gives it back when the proposal is gone", async () => {
+		const onSaveLayout = vi.fn();
+		await mount({...base, onSaveLayout});
+		const places = () => ["gw2", "or2", "db", "wh1"].map(position);
+		const [before, line] = [places(), route("r4")];
+		await mount({...base, onSaveLayout, proposed: picker});
+		await mount({...base, onSaveLayout});
+		expect([places(), route("r4")]).toEqual([before, line]);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{when: "it has room there", db: [500, 400], at: [1000, 0]},
+		// Db is 40 below the box: on the outline, which is 55 lower. Below everything is the outline of Shop, at 545.
+		{when: "it has no room there", db: [1000, 220], at: [1000, 740]},
+	])("keeps the saved place of the system while its proposal is moved, when $when", async ({db, at}) => {
+		const onSaveLayout = vi.fn();
+		const places = {gateway: [0, 0], orders: [0, 400], db, warehouse: [1000, 0]};
+		const given = {...base, layoutJson: layout("containers", places), onSaveLayout};
+		await mount({...given, proposed: picker});
+		expect(position("proposed:picker")).toEqual(at);
+		right("proposed:picker");
+		const moved = position("proposed:picker");
+		expect(moved[0]).toBeGreaterThan(at[0]);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+
+		// Moving an element of the model saves the layout, without the proposal.
+		right("or2");
+		const arranged = onSaveLayout.mock.lastCall[1];
+		expect(arranged).toMatchObject({warehouse: {x: 1000, y: 0}});
+		expect(Object.keys(arranged).sort()).toEqual(["db", "gateway", "orders", "warehouse"]);
+		const reopened = {...given, layoutJson: JSON.stringify({containers: arranged})};
+		await mount({...reopened, proposed: picker, modelJson: warehouse() + " "});
+		expect(position("proposed:picker")).toEqual(moved);
+		await mount(reopened);
+		expect([position("wh1"), position("db")]).toEqual([[1000, 0], db]);
+	});
+
+	it("leaves the proposals of a system where the user puts them, over another element too", async () => {
+		const given = {
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], warehouse: [-340, 0]}),
+			onSaveLayout: vi.fn(),
+			proposed: {...picker, elements: [...picker.elements, {key: "packer", name: "Packer", kind: "Container", parentKey: "wh1"}]},
+		};
+		const places = () => ["proposed:picker", "proposed:packer"].map(position);
+		await mount({...given, modelJson: warehouse()});
+		expect(places()).toEqual([[-340, -130], [-340, 130]]);
+		right("proposed:packer");
+		const moved = places();
+		// The outline now reaches the gateway. Drawing the view again changes nothing.
+		expect(outlines().Warehouse.right).toBeGreaterThan(-140);
+		await mount({...given, modelJson: warehouse() + " "});
+		expect(places()).toEqual(moved);
+	});
+
+	it.each([
+		{proposed: ["picker"], at: [[1200, 0]]},
+		// Its name takes 392: the outline then starts where the automatic layout put it, at 1000.
+		{proposed: ["picker"], name: "Warehouse and distribution of the northern region", at: [[1221, 0]]},
+		// The automatic layout puts them beside each other, and a saved one puts them one above another.
+		{proposed: ["picker", "packer"], at: [[1400, -130], [1400, 130]]},
+	])("keeps the place of $proposed when the layout is reset and opened again, in $name", async ({proposed: keys, name = "Warehouse", at}) => {
+		const ref = createRef<ModelViewerHandle>();
+		const onSaveLayout = vi.fn();
+		const autoLayout = graphLayout.autoLayout;
+		vi.spyOn(graphLayout, "autoLayout").mockImplementation(async (graph, options) => ({
+			...await autoLayout(graph, options),
+			// The room it leaves around the elements is not the same on every side.
+			groups: [{id: "wh1", bounds: {x: 1000, y: -200, width: 900, height: 330}, titleBounds: {x: 1025, y: -190, width: 90, height: 20}}],
+		}));
+		const proposed = {...picker, elements: keys.map(key => ({key, name: key, kind: "Container", parentKey: "warehouse"}))};
+		const places = () => keys.map(key => position("proposed:" + key));
+		const modelJson = base.modelJson.replace('"name":"Warehouse"', JSON.stringify({name}).slice(1, -1));
+		await mount({...base, modelJson, onSaveLayout, proposed}, ref);
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(places()).toEqual(keys.map((_, index) => [1200 + index * 400, 0]));
+		const layoutJson = JSON.stringify({containers: onSaveLayout.mock.lastCall[1]});
+		act(() => root.render(null));
+		await mount({...base, modelJson, onSaveLayout, layoutJson, proposed});
+		expect(places()).toEqual(at);
+		expect(outlines()[name].left).toBeGreaterThanOrEqual(1000);
+		await mount({...base, modelJson, onSaveLayout, layoutJson});
+		expect(position("wh1")).toEqual([at[0][0], 0]);
+	});
+
+	it.each(Object.keys(shapes))("holds a %s and its own name in its outline", async shape => {
+		const next = JSON.parse(base.modelJson);
+		next.model.softwareSystems[1].name = "Warehouse and distribution of the northern region";
+		next.views.styles = {elements: [{tag: "Shaped", shape}]};
+		await mount({...base, modelJson: JSON.stringify(next), proposed: {
+			...picker, elements: [{...picker.elements[0], tags: ["Shaped"]}],
+		}});
+		const {left, right: end, top, bottom} = outlines()[next.model.softwareSystems[1].name];
+		const drawn = drawnBox({width: 280, height: 180, style: {shape}}, {x: 1000, y: 0});
+		const [x, y] = position("proposed:picker");
+		const box = {left: drawn.x + x - 1000, top: drawn.y + y, right: drawn.x + drawn.width + x - 1000, bottom: drawn.y + drawn.height + y};
+		expect([box.left - left, end - box.right, box.top - top].every(room => room >= 25 - 1e-6)).toBe(true);
+		const name = [...container.querySelectorAll("g.group text")].find(text => text.textContent.startsWith("Warehouse"));
+		// The name is below the shape, between the sides of the outline.
+		expect(Number(name.getAttribute("y"))).toBeGreaterThan(box.bottom);
+		expect(Number(name.getAttribute("y"))).toBeLessThan(bottom);
+		expect(Number(name.getAttribute("x"))).toBeGreaterThanOrEqual(left);
+		expect(Number(name.getAttribute("x")) + name.textContent.length * 8).toBeLessThanOrEqual(end);
+	});
+
+	it("lays out every container proposed in the system inside its outline", async () => {
+		const laidOut: string[][] = [];
+		const autoLayout = graphLayout.autoLayout;
+		vi.spyOn(graphLayout, "autoLayout").mockImplementation((graph, options) => {
+			laidOut.push(graph.groupsMap.get("wh1").nodes.map(member => member.id));
+			return autoLayout(graph, options);
+		});
+		await mount({modelJson: warehouse(), proposed: {...picker, elements: [
+			...picker.elements, {key: "packer", name: "Packer", kind: "Container", parentKey: "wh1"},
+		]}});
+		expect(laidOut).toEqual([["proposed:picker", "proposed:packer"]]);
+	});
+
+	it("keeps the system a box in a view of systems", async () => {
+		await mount({viewKey: "context", layoutJson: layout("context", {customer: [0, 0], shop: [0, 400]}), proposed: {
+			elements: [{key: "picker", name: "Picker", kind: "Container", parentKey: "shop"}], relationships: [],
+		}});
+		expect(position("s1")).toEqual([0, 400]);
+	});
+
+	it("exports the model without it", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({...base, proposed: picker}, ref);
+		const svg = ref.current.exportSVG();
+		expect(svg).toContain("Warehouse");
+		expect(svg).not.toContain("Picker");
+	});
+
+	it("exports the bends of the model, not those that make room for it", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		// Two calls between the same two boxes are drawn side by side.
+		const twice = JSON.parse(warehouse(view => { view.relationships.push({id: "r5"}); }));
+		const calls = twice.model.softwareSystems[0].containers[0].relationships;
+		calls.push({...calls[calls.length - 1], id: "r5", key: "release", description: "Releases"});
+		const modelJson = JSON.stringify(twice);
+		const bends = () => {
+			const doc = new DOMParser().parseFromString(ref.current.exportSVG(), "image/svg+xml");
+			const saved = JSON.parse(doc.querySelector('script[type="application/json"]').textContent).layout;
+			return {reserve: saved["e-reserve"], release: saved["e-release"]};
+		};
+		await mount({...base, modelJson}, ref);
+		const alone = bends();
+		expect(alone.reserve).toHaveLength(1);
+		await mount({...base, modelJson, proposed: {...picker, relationships: [call("pick", "gateway", "warehouse")]}}, ref);
+		expect(bends()).toEqual(alone);
+	});
+
+	/** implied is the warehouse with its stock beside it, where Model implied the call of the gateway from one to the stock. */
+	const implied = (members: string[]) => {
+		const design = JSON.parse(warehouse(view => {
+			view.elements.push(...members.map(id => ({id})));
+			view.relationships.push(...members.map(() => ({id: "r5"})));
+		}));
+		const calls = design.model.softwareSystems[0].containers[0].relationships;
+		const reserve = calls[calls.length - 1];
+		calls.push({...reserve, id: "r5", key: "reserve-stock", destinationId: "st1"});
+		Object.assign(reserve, {key: undefined, impliedBy: ["r5"]});
+		return JSON.stringify(design);
+	};
+	const drawn = (root: ParentNode = container) =>
+		[...root.querySelectorAll("g.edge")].map(edge => edge.id.replace(/^g\d+-/, "")).sort();
+
+	it("draws the same calls after a reset, a save, a reopening and an export, and saves the bend of one it leaves out", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		const onSaveLayout = vi.fn();
+		const exported = () => {
+			const svg = new DOMParser().parseFromString(ref.current.exportSVG(), "image/svg+xml");
+			return {drawn: drawn(svg), layout: JSON.parse(svg.querySelector("script").textContent).layout};
+		};
+		const stored = () => onSaveLayout.mock.lastCall[1];
+		const reopen = (extra: Partial<ModelViewerProps> = {}) =>
+			mount({modelJson: implied(["st1"]), layoutJson: JSON.stringify({containers: stored()}), onSaveLayout, ...extra}, ref);
+		const calls = ["r1", "r2", "r3", "r5"];
+
+		const bend = [{x: 700, y: -300}];
+		const positions = {gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400}, stock: {x: 1500, y: 0}};
+		await mount({modelJson: implied(["st1"]), layoutJson: JSON.stringify({containers: {...positions, "e-r4": bend}}), onSaveLayout}, ref);
+		expect(drawn()).toEqual(calls);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+		right("db");
+		expect(stored()["e-r4"]).toEqual(bend);
+		expect(exported()).toMatchObject({drawn: calls, layout: {"e-r4": bend}});
+		// The page passes back what it was given: nothing is drawn again.
+		const svg = container.querySelector("svg");
+		await reopen();
+		expect(container.querySelector("svg")).toBe(svg);
+		// An export beside a proposal draws the model again, from the layout on screen.
+		await reopen({proposed: picker});
+		expect(exported()).toMatchObject({drawn: calls, layout: {"e-r4": bend}});
+
+		await reopen();
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(stored()).not.toHaveProperty("e-r4");
+		expect([drawn(), exported().drawn]).toEqual([calls, calls]);
+		await reopen({modelJson: implied(["st1"]).replace(/$/, " ")});
+		expect([drawn(), exported().drawn]).toEqual([calls, calls]);
+		await reopen({proposed: picker});
+		expect([drawn(), exported().drawn]).toEqual([calls, calls]);
+	});
+
+	it("puts back the bend of a call the editor leaves out when an automatic layout is undone", async () => {
+		const bend = [{x: 700, y: -300}];
+		const graph = parseView(JSON.parse(implied(["st1"])), {containers: {
+			gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400}, stock: {x: 1500, y: 0}, "e-r4": bend,
+		}} as never, "containers");
+		container.append(buildGraph(graph, () => {}, "pan").svg);
+		// The editor takes a change as finished after 300 ms.
+		const finished = () => new Promise(resolve => setTimeout(resolve, 320));
+		await finished();
+		expect(graph.exportLayout()).toMatchObject({"e-r4": bend});
+		await graph.autoLayout();
+		await finished();
+		expect(graph.exportLayout()).not.toHaveProperty("e-r4");
+		graph.undo();
+		expect(graph.exportLayout()).toMatchObject({"e-r4": bend});
+		expect(drawn()).toEqual(["r1", "r2", "r3", "r5"]);
+	});
+
+	it("draws an implied call again, with its bend, when its system is a box again", async () => {
+		const onSaveLayout = vi.fn();
+		const bend = [{x: 700, y: -300}];
+		const at = (positions: object) => JSON.stringify({containers: {...JSON.parse(saved).containers, "e-r4": bend, ...positions}});
+		const box = {modelJson: implied([]), layoutJson: at({}), onSaveLayout};
+		await mount(box);
+		const bends = () => [...container.querySelectorAll("g.edge")].find(edge => edge.id.endsWith("r4"))
+			?.querySelector("path").getAttribute("d").includes("700,-300");
+		expect(bends()).toBe(true);
+		await mount({...box, modelJson: implied(["st1"]).replace('{"id":"wh1"},', ""), layoutJson: at({stock: {x: 1500, y: 0}})});
+		expect(bends()).toBeUndefined();
+		right("db");
+		await mount({...box, layoutJson: JSON.stringify({containers: onSaveLayout.mock.lastCall[1]})});
+		expect(bends()).toBe(true);
+	});
+
+	it("keeps the selection, marks, menu and clicks of the system while a proposal turns it into an outline", async () => {
+		Object.defineProperty(SVGElement.prototype, "getScreenCTM", {configurable: true, value: () => ({c: 0, d: 1})});
+		const onSelect = vi.fn();
+		const contextActions = vi.fn(() => []);
+		const laid = {
+			...base, onSelect, contextActions, diffMarks: {warehouse: "changed" as const}, badges: {warehouse: {label: "Late", tone: "warning" as const}},
+			highlightedKeys: new Set(["warehouse"]), selectedKey: "warehouse", minimumMarkedStrokeWidth: 1.5,
+		};
+		const outline = () => [...container.querySelectorAll("g.group")].find(group => group.querySelector("text").textContent === "Warehouse");
+		const styled = (element: Element) => ({
+			marks: ["mdl-highlighted", "mdl-diff-changed"].filter(name => element.classList.contains(name)),
+			selected: element.matches(".selected, .mdl-selected"),
+			calls: edgeClasses("r4").includes("selected"),
+			pills: [...container.querySelectorAll(".mdl-overlays g[data-node]")].map(pill => pill.textContent),
+			painted: element.querySelectorAll(".mdl-marked-outline").length,
+		});
+		const edgeClasses = (id: string) => [...[...container.querySelectorAll("g.edge")].find(edge => edge.id.endsWith(id)).classList];
+		const press = (target: Element, type = "click") =>
+			act(() => { target.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true})); });
+
+		await mount(laid);
+		const before = styled(node("wh1"));
+		expect(before).toMatchObject({marks: ["mdl-highlighted", "mdl-diff-changed"], selected: true, calls: true, painted: 1});
+		expect(before.pills).toHaveLength(2);
+		await mount({...laid, proposed: picker});
+		expect(styled(outline())).toEqual(before);
+		// Moving a member draws the outline again.
+		right("proposed:picker");
+		expect(styled(outline())).toEqual(before);
+
+		// The outline and its name answer for the system, a member for itself and the space between for nothing.
+		for (const [target, key] of [
+			[outline().querySelector("text"), "warehouse"], [outline().querySelector("rect"), "warehouse"],
+			[node("proposed:picker"), "picker"], [container.querySelector("svg"), null],
+		] as const) {
+			press(target);
+			expect(onSelect).toHaveBeenLastCalledWith(key);
+		}
+		expect(outline().querySelector("rect").getAttribute("fill")).toBe("none");
+		press(outline().querySelector("text"), "contextmenu");
+		expect(contextActions).toHaveBeenLastCalledWith({kind: "element", key: "warehouse"});
+
+		await mount(laid);
+		expect(styled(node("wh1"))).toEqual(before);
+		// An outline of the model was never a box here: it still stands for nothing.
+		press([...container.querySelectorAll("g.group")].find(group => group.querySelector("text").textContent === "Shop").querySelector("text"));
+		expect(onSelect).toHaveBeenLastCalledWith(null);
 	});
 });
 

@@ -36,6 +36,40 @@ describe("resolveAutomatic", () => {
 		);
 	});
 
+	it.each(["DOWN", "RIGHT"] as const)("ends relationships on the outline of a boundary in %s", async direction => {
+		const diagram = compoundDiagram();
+		diagram.nodes.push(node("visitor", undefined, 180, 100), node("worker", "jobs", 180, 100));
+		diagram.groups.push({id: "jobs", parentId: "cloud", titleSize: {width: 90, height: 24}});
+		diagram.edges.push(
+			edge("from outside", "visitor", "cloud", 90),
+			edge("back outside", "cloud", "visitor", 90),
+			edge("from a member of another", "reader", "cloud", 90),
+			edge("between two", "edge", "cloud", 90),
+			edge("to a nested one", "visitor", "jobs", 90),
+			edge("from its own member", "action", "cloud", 90),
+			edge("to its own member", "cloud", "worker", 90),
+		);
+		const layout = await resolveAutomatic(diagram, {direction});
+		expect(() => validateResolvedLayout(diagram, layout)).not.toThrow();
+	});
+
+	it("keeps the arrowheads on one side of an outline apart", async () => {
+		const diagram = compoundDiagram();
+		const calls = ["places", "changes", "cancels"];
+		diagram.nodes.push(node("visitor", undefined, 180, 100));
+		diagram.edges.push(...calls.map(id => edge(id, "visitor", "cloud", 90)));
+		const {edges} = await resolveAutomatic(diagram);
+		const heads = edges.filter(({id}) => calls.includes(id)).map(({sections}) => sections.flat().pop().x).sort((a, b) => a - b);
+		expect(heads).toHaveLength(3);
+		expect(Math.min(heads[1] - heads[0], heads[2] - heads[1])).toBeCloseTo(40);
+	});
+
+	it("fails when a relationship names a missing end", async () => {
+		const diagram = compoundDiagram();
+		diagram.edges.push(edge("lost", "source", "missing", 90));
+		await expect(resolveAutomatic(diagram)).rejects.toThrow("edge lost connects missing element source or missing");
+	});
+
 	it("lays out several labeled relationships between the same groups", async () => {
 		const diagram = compoundDiagram();
 		diagram.edges.push(

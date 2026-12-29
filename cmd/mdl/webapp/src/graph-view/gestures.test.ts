@@ -8,7 +8,8 @@
 
 import {afterEach, beforeEach, describe, expect, it, Mock, vi} from "vitest";
 
-import {addCursorInteraction, buildGraph, GraphData, Node} from "./graph";
+import {addCursorInteraction, buildGraph, GraphData, groupOutline, Node} from "./graph";
+import {centerBox} from "./intersect";
 
 vi.mock("./svg-text", () => ({
 	measureSVGText: (text: string) => ({width: text.length * 8, height: 16}),
@@ -28,8 +29,11 @@ beforeEach(() => {
 	graph.addNode("shop", "Shop", "", "", {}, {href: "?id=Containers", exportHref: "Containers.svg"});
 	graph.addNode("bank", "Bank", "", "", {});
 	graph.addNode("mail", "Mail", "", "", {});
+	graph.addNode("guest", "Guest", "", "", {});
+	graph.addGroup("office", "Office", ["bank"], {});
 	graph.addEdge("pays", "bank", "mail", "Pays", [{x: 500, y: 300}], {});
-	graph.init({shop: {x: 0, y: 0}, bank: {x: 500, y: 0}, mail: {x: 500, y: 600}} as never);
+	graph.addEdge("visits", "guest", "office", "Visits", undefined, {});
+	graph.init({shop: {x: 0, y: 0}, bank: {x: 500, y: 0}, mail: {x: 500, y: 600}, guest: {x: 1500, y: 0}} as never);
 	selected = vi.fn();
 	arranged = vi.fn();
 	graph.arrangeListener = arranged;
@@ -169,6 +173,28 @@ describe("a drag", () => {
 		expect(selection()).toEqual(["shop"]);
 	});
 
+	it.each([
+		{by: "a drag", move: () => drop(bend()), auto: false},
+		{by: "the arrow keys", move: () => graph.moveSelected(25, 0), auto: false},
+		{by: "aligning tops", beside: ["bank"], move: () => graph.alignSelectionV(), auto: false},
+		{by: "aligning left edges", beside: ["shop"], move: () => graph.alignSelectionH(), auto: false},
+		{by: "distributing across", beside: ["shop", "guest"], move: () => graph.distributeSelectionH(), auto: false},
+		{by: "distributing down", beside: ["shop", "bank", "mail"], move: () => graph.distributeSelectionV(), auto: false},
+		{by: "distributing down when it is in its place", beside: ["bank", "mail"], move: () => graph.distributeSelectionV(), stays: true, auto: true},
+		{by: "moving the whole drawing", move: () => graph.alignTopLeft(), auto: true},
+	])("leaves a bend the layout placed automatic or makes it the user's after $by", ({beside = [], move, stays = false, auto}) => {
+		const vertex = graph.edgeVertices.get("v-pays-0");
+		vertex.auto = true;
+		graph.redrawEdge(vertex.edge);
+		press(bend());
+		beside.forEach(id => graph.setNodeSelected(graph.nodesMap.get(id), true));
+		const {x, y} = vertex;
+		move();
+		expect(vertex.x === x && vertex.y === y).toBe(stays);
+		expect(graph.exportLayout()["e-pays"]).toMatchObject([{x: vertex.x, y: vertex.y, auto}]);
+		expect(bend().classList.contains("auto")).toBe(auto);
+	});
+
 	it("tells each move and then that the drawing settled, and nothing when it pans", () => {
 		drop(node("bank"));
 		expect(arranged.mock.calls).toEqual([[false], [false], [true]]);
@@ -184,6 +210,25 @@ describe("a drag", () => {
 		expect(transform()).not.toBe(before);
 		expect(click(graph.svg)).toBe(false);
 		expect(selection()).toEqual(["bank"]);
+	});
+
+	it("keeps every relationship with a boundary on its outline, also when it is undone", () => {
+		const office = graph.groupsMap.get("office");
+		const route = () => graph.edges.find(edge => edge.id === "visits").ref.querySelector("path").getAttribute("d");
+		/** gap returns how far the relationship ends from the right side of the outline, where it comes from. */
+		const gap = () => {
+			const {x, width} = centerBox(groupOutline(office));
+			return Number(/([-\d.]+),[-\d.]+\s*$/.exec(route())[1]) - (x + width / 2);
+		};
+		const before = route();
+		expect(gap()).toBeCloseTo(0);
+		// Only a member of the boundary moves: neither end of the relationship is dragged.
+		drop(node("bank"));
+		expect(gap()).toBeCloseTo(0);
+		expect(route()).not.toBe(before);
+		graph.undo();
+		expect(gap()).toBeCloseTo(0);
+		expect(route()).toBe(before);
 	});
 
 	it("ends with a click that activates nothing, and only that one", () => {

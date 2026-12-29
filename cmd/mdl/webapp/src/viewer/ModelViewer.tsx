@@ -19,15 +19,14 @@ import React, {
 
 import graphStyles from "../graph-view/graph.css?inline";
 import {
-	buildGraph, buildGraphView, getZoom, GraphData, Group, limitViewerZoom, Node as GraphNode, setZoomCentered,
+	buildGraph, buildGraphView, getZoom, GraphData, Group, isGroup, limitViewerZoom, Node as GraphNode, setZoomCentered,
 } from "../graph-view/graph";
 import {
 	markedOutline, markedStrokeAttribute, markedStrokeSource, watchViewportPresentation,
 } from "../graph-view/viewport-presentation";
 import {sequenceStepID} from "../graph-view/sequence";
 import {boxesOverlap} from "../graph-view/intersect";
-import {applySavedLayout, bendsApart, ProposedLayout} from "../graph-view/saved-layout";
-import {drawnBox} from "../graph-view/shapes";
+import {applySavedLayout, bendsApart, drawnParts, ProposedLayout} from "../graph-view/saved-layout";
 import {elementStyle, parseView, relationshipStyle} from "../parseModel";
 import {
 	Identities,
@@ -134,19 +133,24 @@ const viewerStyles = `
 	.mdl-diff-mark-changed rect { fill: ${color.warning}; }
 	.mdl-diff-mark-removed rect { fill: ${color.danger}; }
 
+	.group.mdl-diff-added > rect,
 	.node.mdl-diff-added .nodeBorder { stroke: ${color.success}; stroke-width: 4; }
+	.group.mdl-diff-changed > rect,
 	.node.mdl-diff-changed .nodeBorder { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
+	.group.mdl-diff-removed > rect,
 	.node.mdl-diff-removed .nodeBorder { stroke: ${color.danger}; stroke-width: 4; stroke-dasharray: 3 5; }
 	.edge.mdl-diff-added path.edge { stroke: ${color.success}; stroke-width: 4; }
 	.edge.mdl-diff-changed path.edge { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
 	.edge.mdl-diff-removed path.edge { stroke: ${color.danger}; stroke-width: 3; stroke-dasharray: 3 5; }
 
+	.group.mdl-highlighted > rect,
 	.node.mdl-highlighted .nodeBorder { stroke: ${color.accent}; stroke-width: 6; }
 	.edge.mdl-highlighted path.edge { stroke: ${color.accent}; stroke-width: 5; }
 
 	.node.mdl-proposed .nodeBorder { stroke-dasharray: 10 6; }
 	.edge.mdl-proposed path.edge { stroke-dasharray: 10 6; }
 
+	.group.mdl-selected > rect,
 	.node.selected .nodeBorder { stroke: ${color.selection}; stroke-width: 5; }
 	.edge.selected path, .edge.selected > rect { stroke: ${color.selection}; }
 	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
@@ -198,7 +202,7 @@ const viewerStyles = `
 			stroke-dasharray: max(10px, calc(var(--mdl-outline-floor) * 3))
 				max(6px, calc(var(--mdl-outline-floor) * 1.5));
 		}
-		.node.selected .${markedOutline}, :is(.edge, .sequence-note).mdl-selected .${markedOutline} {
+		.node.selected .${markedOutline}, :is(.edge, .sequence-note, .group).mdl-selected .${markedOutline} {
 			stroke: ${color.selection};
 			--mdl-outline-width: 5px;
 			--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 3);
@@ -301,7 +305,7 @@ interface Drawing {
 	/** viewKey is the key of the view that is drawn. */
 	viewKey: string;
 	graph: GraphData;
-	/** identities names the nodes and edges of the model; proposals are not in it. */
+	/** identities names the nodes and edges of the model. Proposals are not in it. */
 	identities: Identities;
 	/** ids gives the graph ID of a node or edge from its key (or ID). */
 	ids: Map<string, string>;
@@ -363,7 +367,7 @@ interface ShownView {
 interface DrawnProposals {
 	/** proposal is their content, as proposalText returns it. */
 	proposal: string;
-	/** nodes gives each element its position, the boundary it is inside and the nodes it covers. */
+	/** nodes gives each element its position, the boundary it is inside and what the part it is drawn with covers. */
 	nodes: Map<string, Position & {inside?: string; covers: string[]}>;
 	/** routes gives each relationship the nodes it connects, as endName returns them, and its layout entries by suffix. */
 	routes: Map<string, {ends: string[]; entries: Array<[suffix: string, value: unknown]>}>;
@@ -737,7 +741,8 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				case "ArrowUp": {
 					const {graph} = current;
 					const steps = graph.sequence?.map(sequenceStepID) ?? graph.edges.map(edge => edge.id);
-					const order = [...graph.nodes().map(node => node.id), ...steps].map(id => current.tokens.get(id));
+					const order = [...graph.nodes().map(node => node.id), ...graph.groupsMap.keys(), ...steps]
+						.map(id => current.tokens.get(id)).filter(key => key !== undefined);
 					if (order.length === 0) {
 						return;
 					}
@@ -755,7 +760,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					}
 					const key = selection.current;
 					const id = key === null ? undefined : current.ids.get(key);
-					const node = id === undefined ? undefined : current.graph.nodesMap.get(id);
+					const node = id === undefined ? undefined : current.graph.end(id);
 					const element = node?.ref ?? current.graph.edges.find(edge => edge.id === id)?.ref;
 					if (!element) {
 						return;
@@ -818,9 +823,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			}
 			let svg: string;
 			if (current.proposedIDs.size > 0) {
-				// The copy is drawn as the model is on screen, with the
-				// bends the viewer added.
-				const drawn = tokenLayout(modelLayout(current), current.identities);
+				// The copy is arranged as the model is on screen. The viewer
+				// adds its bends again: they made room for the proposals.
+				const drawn = savedLayout(current);
 				svg = exportDiagram(
 					latest.current.modelJson, current.viewKey, drawn, latest.current.icons !== false, current.graph.nameOnly,
 				);
@@ -1182,9 +1187,15 @@ function boundaryName(boundary: Group): string {
 	return boundary.key || boundary.id;
 }
 
-/** endName names an end of a proposed relationship. A proposed element and one of the model never have the same name. */
-function endName(id: string, {tokens, proposedIDs}: Pick<Drawing, "tokens" | "proposedIDs">): string {
-	return (proposedIDs.has(id) ? "proposed " : "drawn ") + tokens.get(id);
+/**
+ * endName names an end of a proposed relationship. A proposed element, one of
+ * the model and a boundary never have the same name.
+ */
+function endName(end: GraphNode | Group, {tokens, proposedIDs}: Pick<Drawing, "tokens" | "proposedIDs">): string {
+	if (isGroup(end)) {
+		return "boundary " + boundaryName(end);
+	}
+	return (proposedIDs.has(end.id) ? "proposed " : "drawn ") + tokens.get(end.id);
 }
 
 /** drawnProposals returns where the drawing shows its proposals, without the bends the viewer computes itself. */
@@ -1193,19 +1204,22 @@ function drawnProposals(drawing: Drawing): DrawnProposals {
 	const layout = graph.exportLayout() as SavedLayout;
 	const own = new Set(ownBends(layout, bent));
 	const nodes: DrawnProposals["nodes"] = new Map();
-	for (const node of graph.nodes().filter(candidate => proposedIDs.has(candidate.id))) {
-		const boundary = boundaries.get(node);
-		nodes.set(tokens.get(node.id), {
-			x: node.x, y: node.y,
-			inside: boundary?.nodes.includes(node) ? boundaryName(boundary) : undefined,
-			covers: graph.nodes().filter(other => other !== node && boxesOverlap(drawnBox(other, other), drawnBox(node, node)))
-				.map(other => tokens.get(other.id)),
-		});
+	const parts = drawnParts(graph);
+	for (const part of parts) {
+		for (const node of part.members.filter(member => proposedIDs.has(member.id))) {
+			const boundary = boundaries.get(node);
+			nodes.set(tokens.get(node.id), {
+				x: node.x, y: node.y,
+				inside: boundary?.nodes.includes(node) ? boundaryName(boundary) : undefined,
+				covers: parts.filter(other => other !== part && boxesOverlap(other.area, part.area))
+					.map(other => tokens.get(other.id)),
+			});
+		}
 	}
 	const routes: DrawnProposals["routes"] = new Map();
 	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id) && !own.has(candidate.id))) {
 		routes.set(tokens.get(edge.id), {
-			ends: [endName(edge.from.id, drawing), endName(edge.to.id, drawing)],
+			ends: [endName(edge.from, drawing), endName(edge.to, drawing)],
 			entries: ["", "-deleted"].filter(suffix => "e-" + edge.id + suffix in layout)
 				.map(suffix => [suffix, layout["e-" + edge.id + suffix]]),
 		});
@@ -1237,7 +1251,7 @@ function proposedLayout(
 	const routes: ProposedLayout["routes"] = new Map();
 	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id))) {
 		const route = drawn.routes.get(tokens.get(edge.id));
-		if (route?.ends[0] === endName(edge.from.id, next) && route.ends[1] === endName(edge.to.id, next)) {
+		if (route?.ends[0] === endName(edge.from, next) && route.ends[1] === endName(edge.to, next)) {
 			routes.set(edge.id, Object.fromEntries(route.entries.map(([suffix, value]) => ["e-" + edge.id + suffix, value])));
 		}
 	}
@@ -1288,7 +1302,8 @@ function readModel(modelJson: string, icons: boolean): Model {
 function exportDiagram(
 	modelJson: string, viewKey: string, layout: SavedLayout, icons: boolean, nameOnly: boolean,
 ): string {
-	const graph = parseView(readModel(modelJson, icons), {[viewKey]: layout}, viewKey, nameOnly ? "name-only" : undefined);
+	const graph = parseView(readModel(modelJson, icons), {}, viewKey, nameOnly ? "name-only" : undefined);
+	applySavedLayout(graph, layout);
 	// A diagram must be in the page for its text to be measured.
 	const stage = document.createElement("div");
 	stage.style.cssText = "position:absolute;left:-100000px;top:0;width:10px;height:10px;overflow:hidden;visibility:hidden";
@@ -1306,6 +1321,10 @@ function exportDiagram(
  * returns their graph IDs, and the boundary of each proposed element whose
  * parent is drawn as one. A proposed relationship whose source or destination
  * is unknown is left out.
+ *
+ * A container view draws a software system as a box until it shows one of its
+ * containers. The containers proposed in such a system are drawn inside a
+ * boundary that replaces the box.
  */
 function addProposed(
 	graph: GraphData,
@@ -1316,7 +1335,12 @@ function addProposed(
 ): {proposedIDs: Set<string>; boundaries: Map<GraphNode, Group>} {
 	const added = new Set<string>();
 	const boundaries = new Map<GraphNode, Group>();
-	const groups = [...graph.groupsMap.values()];
+	const systems = model.views.containerViews?.some(view => view.key === graph.id) ? model.model.softwareSystems ?? [] : [];
+	// A key wins over an ID, as it does for the nodes and relationships in ids.
+	const boundaryNamed = (name: string | undefined) => !name ? undefined :
+		[...graph.groupsMap.values()].find(group => group.key === name) ??
+			graph.groupsMap.get(ids.get(name) ?? name);
+	const endNamed = (name: string) => graph.nodesMap.get(ids.get(name)) ?? boundaryNamed(name);
 	// Proposals get IDs no node or edge of the model has.
 	const taken = [...graph.nodesMap.keys(), ...graph.edges.map(edge => edge.id)];
 	let prefix = proposedPrefix;
@@ -1324,7 +1348,7 @@ function addProposed(
 		prefix += "_";
 	}
 	for (const element of overlay?.elements ?? []) {
-		if (ids.has(element.key)) {
+		if (ids.has(element.key) || boundaryNamed(element.key)) {
 			continue; // already in the model
 		}
 		const id = prefix + element.key;
@@ -1334,27 +1358,32 @@ function addProposed(
 		const tags = ["Element", ...(element.kind ? [element.kind] : []), ...roleTags];
 		const style = elementStyle(model, tags);
 		graph.addNode(id, element.name, subtitle, element.description ?? "", style);
-		// A key wins over an ID, as it does for the nodes and relationships in ids.
-		const {parentKey} = element;
-		const boundary = !parentKey ? undefined : groups.find(group => group.key === parentKey) ??
-			(ids.has(parentKey) ? undefined : graph.groupsMap.get(parentKey));
+		let boundary = boundaryNamed(element.parentKey);
+		const box = graph.nodesMap.get(ids.get(element.parentKey));
+		if (!boundary && box && systems.some(system => system.id === box.id)) {
+			boundary = graph.drawAsBoundary(box, tokens.get(box.id));
+		}
 		if (boundary) {
-			boundaries.set(graph.nodesMap.get(id), boundary);
+			const node = graph.nodesMap.get(id);
+			boundaries.set(node, boundary);
+			if (boundary.box) {
+				boundary.nodes.push(node);
+			}
 		}
 		ids.set(element.key, id);
 		tokens.set(id, element.key);
 		added.add(id);
 	}
 	for (const relationship of overlay?.relationships ?? []) {
-		const source = ids.get(relationship.sourceKey);
-		const destination = ids.get(relationship.destinationKey);
-		if (ids.has(relationship.key) || !graph.nodesMap.has(source) || !graph.nodesMap.has(destination)) {
+		const source = endNamed(relationship.sourceKey);
+		const destination = endNamed(relationship.destinationKey);
+		if (ids.has(relationship.key) || !source || !destination) {
 			continue;
 		}
 		const id = prefix + relationship.key;
 		const description = relationship.description ?? "";
 		const label = relationship.technology ? `${description}\n[${relationship.technology}]` : description;
-		graph.addEdge(id, source, destination, label, undefined, relationshipStyle(model, ["Relationship"]));
+		graph.addEdge(id, source.id, destination.id, label, undefined, relationshipStyle(model, ["Relationship"]));
 		ids.set(relationship.key, id);
 		tokens.set(id, relationship.key);
 		added.add(id);
@@ -1450,23 +1479,14 @@ function savedLayout(drawing: Drawing): SavedLayout {
  * draws.
  */
 function storedLayout(drawing: Drawing): SavedLayout {
-	const layout = modelLayout(drawing);
-	for (const id of ownBends(layout, drawing.bent)) {
-		delete layout["e-" + id];
-	}
-	return layout;
-}
-
-/**
- * modelLayout returns the layout of the model as it is drawn, by graph ID:
- * every node and relationship of the drawing except the proposals.
- */
-function modelLayout(drawing: Drawing): SavedLayout {
 	const layout = drawing.graph.exportLayout() as SavedLayout;
 	for (const id of drawing.proposedIDs) {
 		delete layout[id];
 		delete layout["e-" + id];
 		delete layout["e-" + id + "-deleted"];
+	}
+	for (const id of ownBends(layout, drawing.bent)) {
+		delete layout["e-" + id];
 	}
 	return layout;
 }
@@ -1483,8 +1503,7 @@ function rebend(drawing: Drawing): void {
 	if (own.length === 0) {
 		return;
 	}
-	const centers = new Map(graph.nodes().map(node => [node.id, {x: node.x, y: node.y}]));
-	const bends = bendsApart(graph, centers);
+	const bends = bendsApart(graph);
 	let moved = false;
 	for (const id of own) {
 		const bend = bends.get(id);
@@ -1501,20 +1520,22 @@ function rebend(drawing: Drawing): void {
 
 /**
  * targetOf returns the element, relationship, or note under the event.
- * A badge or mark stands for the element it is drawn on.
+ * A badge or mark stands for the element it is drawn on. The outline of a
+ * system that was a box until an element was proposed in it still stands for
+ * the system; the other outlines stand for nothing.
  */
 function targetOf(drawing: Drawing | null, target: EventTarget | null): SelectionTarget | undefined {
 	if (!drawing || !(target instanceof Element)) {
 		return undefined;
 	}
 	const pill = target.closest<SVGGElement>("g[data-node]");
-	const group = pill ? null : target.closest("g.node, g.edge, g.sequence-note");
+	const group = pill ? null : target.closest("g.node, g.group, g.edge, g.sequence-note");
 	const id = pill ? pill.dataset.node : group?.id.slice(drawing.graph.idPrefix.length);
 	const key = id === undefined ? undefined : drawing.tokens.get(id);
 	if (key === undefined) {
 		return undefined;
 	}
-	if (pill || group.classList.contains("node")) {
+	if (pill || group.matches(".node, .group")) {
 		return {kind: "element", key};
 	}
 	return {kind: group.classList.contains("sequence-note") ? "note" : "relationship", key};

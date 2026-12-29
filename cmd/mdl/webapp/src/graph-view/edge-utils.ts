@@ -24,6 +24,13 @@ interface Node extends Point {
 	style: NodeStyle;
 }
 
+/** Boundary is an element drawn as an outline around its members. */
+interface Boundary extends Point {
+	id: string;
+	nodes: unknown[];
+	intersect: (p: Point) => Point;
+}
+
 interface EdgeVertex extends Point {
 	id: string;
 	selected?: boolean;
@@ -43,8 +50,8 @@ interface EdgeStyle {
 interface Edge {
 	id: string;
 	label: string;
-	from: Node;
-	to: Node;
+	from: Node | Boundary;
+	to: Node | Boundary;
 	vertices?: EdgeVertex[];
 	ref?: SVGGElement;
 	style: EdgeStyle;
@@ -59,7 +66,10 @@ export interface EdgeLabelPlacement extends Point {
 }
 
 /**
- * Calculate edge vertices, handling multi-edge scenarios and auto-vertices
+ * calculateEdgeVertices returns the points an edge is drawn through: a point
+ * on the border of each end, and its bends between them. The line points at the
+ * center of a node. The center of a boundary is among its members, so the line
+ * goes to the closest point of its outline instead.
  */
 export function calculateEdgeVertices(edge: Edge): Point[] {
 	const n1 = edge.from, n2 = edge.to;
@@ -73,20 +83,15 @@ export function calculateEdgeVertices(edge: Edge): Point[] {
 	vertices.unshift(n1)
 	vertices.push(n2)
 
-	const interior = vertices.slice(1, -1) as EdgeVertex[];
-	const firstRoutingVertex = interior.find(vertex => !vertex.label) ?? n2;
-	let lastRoutingVertex: Point = n1;
-	for (let index = interior.length - 1; index >= 0; index--) {
-		if (!interior[index].label) {
-			lastRoutingVertex = interior[index];
-			break;
-		}
-	}
+	const bends = (vertices.slice(1, -1) as EdgeVertex[]).filter(vertex => !vertex.label);
 	if (!n1.intersect || !n2.intersect) {
 		throw new Error(`edge ${edge.id} nodes must be drawn before routing`);
 	}
-	vertices[0] = n1.intersect(firstRoutingVertex);
-	vertices[vertices.length - 1] = n2.intersect(lastRoutingVertex);
+	const target = (end: Node | Boundary, from: Point): Point => "nodes" in end ? end.intersect(from) : end;
+	const last = bends[bends.length - 1] ?? target(n1, n2);
+	const first = bends[0] ?? target(n2, last);
+	vertices[0] = n1.intersect(first);
+	vertices[vertices.length - 1] = n2.intersect(last);
 	
 	return vertices;
 }

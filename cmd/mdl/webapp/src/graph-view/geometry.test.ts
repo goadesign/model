@@ -141,6 +141,32 @@ describe("validateResolvedLayout", () => {
 		expectIssue(measured, resolved, "edge_through_group");
 	});
 
+	describe("a relationship that ends on a boundary", () => {
+		/** calling returns a system beside the platform that calls it, along the given route. */
+		const calling = (...route: Array<[number, number]>): [MeasuredDiagram, ResolvedLayout] => {
+			const measured = measuredDiagram();
+			const resolved = resolvedLayout();
+			measured.nodes.push({...measured.nodes[0], id: "caller", parentId: undefined});
+			resolved.bounds.width = 500;
+			resolved.nodes.push({id: "caller", bounds: {x: 440, y: 60, width: 40, height: 30}});
+			measured.edges.push({id: "call", sourceId: "caller", targetId: "platform"});
+			resolved.edges.push({id: "call", sourceId: "caller", targetId: "platform", sections: [route.map(([x, y]) => ({x, y}))]});
+			return [measured, resolved];
+		};
+
+		it("is accepted when it stops at the outline", () => {
+			expect(() => validateResolvedLayout(...calling([440, 75], [300, 75]))).not.toThrow();
+		});
+
+		it.each<{when: string; route: Array<[number, number]>; code: GeometryIssueCode}>([
+			{when: "stops before the outline", route: [[440, 75], [320, 75]], code: "disconnected_edge"},
+			{when: "goes on to a member", route: [[440, 75], [240, 75]], code: "disconnected_edge"},
+			{when: "crosses the boundary to its other side", route: [[440, 150], [0, 150]], code: "edge_through_group"},
+		])("is rejected when it $when", ({route, code}) => {
+			expectIssue(...calling(...route), code);
+		});
+	});
+
 	it("rejects partially overlapping system boundaries", () => {
 		const measured = measuredDiagram();
 		const resolved = resolvedLayout();

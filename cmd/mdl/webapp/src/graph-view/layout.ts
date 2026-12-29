@@ -13,7 +13,7 @@ import {
 	ValidatedLayout,
 	validateResolvedLayout,
 } from "./geometry";
-import {Edge, GraphData, Group, Node} from "./graph";
+import {Edge, GraphData, Group, isGroup, Node} from "./graph";
 import {calculateEdgeVertices} from "./edge-utils";
 import {resolveManual} from "./manual-layout";
 
@@ -288,9 +288,4 @@ function contentBounds(
 /** copyBox copies the browser's read-only SVG box into the layout contract. */
 function copyBox(box: DOMRect): Rect {
 	return {x: box.x, y: box.y, width: box.width, height: box.height};
-}
-
-/** isGroup tells group boundaries from nodes without using display names. */
-function isGroup(member: Node | Group): member is Group {
-	return "nodes" in member;
 }

@@ -1,4 +1,4 @@
-import {GraphData, LayoutDirection, NodeLink} from "./graph-view/graph";
+import {encloses, GraphData, LayoutDirection, NodeLink} from "./graph-view/graph";
 import {DEFAULT_NODE_STYLE, EdgeStyle, NodeStyle, SVG_STYLES} from "./graph-view/constants";
 import {orderedSequence, sequenceParticipants, SequenceStep} from "./graph-view/sequence";
 import {EdgeIdentity, Identity, layoutForView, loadSavedLayout, relationshipUse, SavedLayout} from "./viewer/identity";
@@ -72,6 +72,12 @@ interface Relation {
 	destinationId: string;
 	technology: string;
 	interactionStyle: string;
+	/**
+	 * impliedBy lists the IDs of the declared relationships that Model
+	 * created this one from. A declared relationship has none, and a design
+	 * saved before Model recorded them has none anywhere.
+	 */
+	impliedBy?: string[];
 }
 
 type RankDirection = 'TopBottom' | 'BottomTop' | 'LeftRight' | 'RightLeft';
@@ -96,6 +102,7 @@ interface View {
 		response?: boolean;
 		vertices: { x: number; y: number }[];
 		routing: string; // takes priority over style
+		position?: number; // of the label, from 0 at the start to 100 at the end
 	}[];
 	notes?: {elementId: string; order: string; text: string}[];
 	softwareSystemId?: string;
@@ -374,10 +381,50 @@ export const parseView = (
 			url: el.url
 		})
 	})
+
+	//groups
+	//sort by depth to solve dependency
+	const level = (el: Element) => {
+		let i = 0
+		for (let p = el.parent; p; p = p.parent) i++;
+		return i
+	}
+	const gElements = Object.keys(groupingIDs)
+		.map(id => elements.get(id))
+		.sort((a, b) => level(a) > level(b) ? -1 : 1)
+
+	gElements.forEach(parent => {
+		let style = {}
+		if (section == 'deploymentViews') {
+			const el = elements.get(parent.id)
+			style = elementStyle(model, el.tags.split(','), {background: "none", color: SVG_STYLES.groupText.fill})
+		}
+
+		const groupMembers = view.elements
+			.map(ref => elements.get(ref.id))
+			.filter(el => el && el.parent === parent)
+			.map(el => el.id);
+
+		// Only create group if it has members
+		if (groupMembers.length > 0) {
+			graph.addGroup(
+				parent.id,
+				parent.name,
+				groupMembers,
+				style,
+				parent.key
+			)
+		}
+	})
+	if (enterprise && enterprise.members.length > 0) {
+		graph.addGroup('__enterprise__', enterprise.name, enterprise.members, {})
+	}
+
 	// A dynamic view can show several uses of one model relationship. Only
 	// repeated relationships need a view-specific drawing and layout key.
 	const edges: EdgeIdentity[] = [];
 	if (Array.isArray(view.relationships)) {
+		const redundant = redundantSummaries(graph, view.relationships, relations);
 		const totals = new Map<string, number>();
 		const ties = new Map<string, number>();
 		if (section === "dynamicViews") {
@@ -389,22 +436,20 @@ export const parseView = (
 			if (sequence && !ref.order) return;
 			const rel = relations.get(ref.id)
 			if (!rel) return;
-
-			if (!graph.nodesMap.has(rel.sourceId)) {
-				if (elements.has(rel.sourceId)) {
-					const el = elements.get(rel.sourceId)
-					console.warn('Element not found in this view: ', el.id, el.name)
-				} else {
-					console.warn('Element not found: ', rel.sourceId)
-				}
+			if (redundant.has(ref)) {
+				// Its saved route is still found, and kept for when it is drawn again.
+				edges.push(identityOf(rel.id, rel));
 				return;
 			}
-			if (!graph.nodesMap.has(rel.destinationId)) {
-				if (elements.has(rel.destinationId)) {
-					const el = elements.get(rel.destinationId)
+
+			// Each end is drawn as a node, or as a boundary when the view shows its members.
+			const missing = [rel.sourceId, rel.destinationId].find(id => !graph.end(id))
+			if (missing !== undefined) {
+				const el = elements.get(missing)
+				if (el) {
 					console.warn('Element not found in this view: ', el.id, el.name)
 				} else {
-					console.warn('Element not found: ', rel.destinationId)
+					console.warn('Element not found: ', missing)
 				}
 				return;
 			}
@@ -436,6 +481,8 @@ export const parseView = (
 				steps.push({
 					kind: "link",
 					edge,
+					from: graph.nodesMap.get(rel.sourceId),
+					to: graph.nodesMap.get(rel.destinationId),
 					order: ref.order,
 					text: [ref.description || rel.description, rel.technology && `[${rel.technology}]`]
 						.filter(Boolean).join(" "),
@@ -444,44 +491,6 @@ export const parseView = (
 				});
 			}
 		})
-	}
-
-	//groups
-	//sort by depth to solve dependency
-	const level = (el: Element) => {
-		let i = 0
-		for (let p = el.parent; p; p = p.parent) i++;
-		return i
-	}
-	const gElements = Object.keys(groupingIDs)
-		.map(id => elements.get(id))
-		.sort((a, b) => level(a) > level(b) ? -1 : 1)
-
-	gElements.forEach(parent => {
-		let style = {}
-		if (section == 'deploymentViews') {
-			const el = elements.get(parent.id)
-			style = elementStyle(model, el.tags.split(','), {background: "none", color: SVG_STYLES.groupText.fill})
-		}
-		
-		const groupMembers = view.elements
-			.map(ref => elements.get(ref.id))
-			.filter(el => el && el.parent === parent)
-			.map(el => el.id);
-		
-		// Only create group if it has members
-		if (groupMembers.length > 0) {
-			graph.addGroup(
-				parent.id,
-				parent.name,
-				groupMembers,
-				style,
-				parent.key
-			)
-		}
-	})
-	if (enterprise && enterprise.members.length > 0) {
-		graph.addGroup('__enterprise__', enterprise.name, enterprise.members, {})
 	}
 
 	// Positions are saved under the key of an element when it has one, and
@@ -516,6 +525,32 @@ export const parseView = (
 		graph.init()
 	}
 	return graph
+}
+
+/**
+ * redundantSummaries returns the entries of a view that would draw a call
+ * twice. A relationship that Model created for the parent of an element
+ * summarizes the calls of what is inside. When the parent is drawn as an
+ * outline, those calls already cross it, and the summary beside them adds
+ * nothing. A summary is drawn when one of its calls is not, when the parent is
+ * a box of its own, and when the view says how to draw it. A saved layout has
+ * no say: it places what is drawn, so resetting it changes no relationship.
+ */
+function redundantSummaries(
+	graph: GraphData, listed: View["relationships"], relations: ReadonlyMap<string, Relation>,
+): Set<View["relationships"][number]> {
+	const drawn = new Map(listed.map(ref => relations.get(ref.id))
+		.filter(rel => rel && graph.end(rel.sourceId) && graph.end(rel.destinationId))
+		.map(rel => [rel.id, rel]));
+	return new Set(listed.filter(ref => {
+		const {sourceId, destinationId, impliedBy} = drawn.get(ref.id) ?? {};
+		const arranged = ref.order || ref.vertices?.length > 0 || ref.routing || ref.position !== undefined;
+		return impliedBy?.length > 0 && !arranged && impliedBy.every(origin => {
+			const call = drawn.get(origin);
+			return call !== undefined && encloses(graph.end(sourceId), graph.end(call.sourceId)) &&
+				encloses(graph.end(destinationId), graph.end(call.destinationId));
+		});
+	}));
 }
 
 /** identityOf returns the names the node or edge with the given ID answers to. */
