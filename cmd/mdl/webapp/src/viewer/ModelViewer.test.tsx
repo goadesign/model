@@ -1884,6 +1884,23 @@ describe("moving nodes with the pointer", () => {
 			expect(Object.keys(layout).filter(name => JSON.stringify(layout[name]) !== JSON.stringify(moved[name])).sort()).toEqual(changed);
 		});
 
+		it("keeps the drag and the move before it when another view changes before the page stores that move", async () => {
+			hold(node("db"));
+			await give({context: {...context, shop: {x: 900, y: 800}}});
+			await release();
+			expect(drawingNumber()).toBe(first);
+			expect(onSaveLayout).toHaveBeenCalledTimes(2);
+			const layout = onSaveLayout.mock.calls[1][1];
+			expect(layout.gateway).toEqual(moved.gateway);
+			expect(layout.db).not.toEqual(moved.db);
+			// Stored, then taken back by the page: its first layout is drawn again.
+			await give({containers: layout});
+			expect(drawingNumber()).toBe(first);
+			await give({});
+			expect(drawingNumber()).toBe(first + 1);
+			expect([position("gw2"), position("db")]).toEqual([[0, 0], [500, 400]]);
+		});
+
 		it.each<{end: string; given: () => object; props?: Partial<ModelViewerProps>; shown: () => unknown; at: unknown}>([
 			{
 				end: "another place for an element of the view",
