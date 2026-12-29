@@ -551,35 +551,86 @@ func TestSVGUsesSavedLayout(t *testing.T) {
 	}
 }
 
-// TestSVGUsesSavedBoundaryRoute reads the bend of a relationship with a
-// boundary back from the SVG produced by the CLI.
-func TestSVGUsesSavedBoundaryRoute(t *testing.T) {
+// TestSVGImpliedRelationshipRoutes exports a view that shows two calls of a
+// container and the relationships Model implied from them for its system, which
+// the view draws as an outline. The one the design routes is drawn that way
+// beside the saved positions. The other repeats a call: it is not drawn, and
+// the bend it was saved with stays in the exported layout.
+func TestSVGImpliedRelationshipRoutes(t *testing.T) {
 	if !hasChrome() {
 		t.Skip("skipping: Chrome/Chromium not available in PATH")
 	}
 	const (
-		pkg    = "goa.design/model/cmd/mdl/testdata/savedlayout"
 		view   = "Order Containers"
 		layout = `{"Order Containers": {
-			"api": {"x": 0, "y": 0}, "billing": {"x": 1200, "y": 0}, "e-charge": [{"x": 700, "y": 60}]
+			"api": {"x": 0, "y": 0}, "billing": {"x": 1200, "y": 0},
+			"e-charge-api": [{"x": 600, "y": -400}], "e-refund": [{"x": 700, "y": -150}]
 		}}`
 	)
-	dir := t.TempDir()
-	layoutPath := filepath.Join(dir, "saved.json")
-	if err := os.WriteFile(layoutPath, []byte(layout), 0600); err != nil {
+	call := func(id, source string, impliedBy ...string) *mdl.Relationship {
+		return &mdl.Relationship{
+			ID: id, SourceID: source, DestinationID: "billing", Description: "Sends orders",
+			Tags: "Relationship", ImpliedBy: impliedBy,
+		}
+	}
+	design, err := json.Marshal(&mdl.Design{
+		Name: "Store",
+		Model: &mdl.Model{Systems: []*mdl.SoftwareSystem{
+			{ID: "billing", Name: "Billing", Tags: "Software System"},
+			{
+				ID: "orders", Name: "Orders", Tags: "Software System",
+				Relationships: []*mdl.Relationship{
+					call("charge", "orders", "charge-api"), call("refund", "orders", "refund-api"),
+				},
+				Containers: []*mdl.Container{{
+					ID: "api", Name: "API", Tags: "Container",
+					Relationships: []*mdl.Relationship{call("charge-api", "api"), call("refund-api", "api")},
+				}},
+			},
+		}},
+		Views: &mdl.Views{Styles: &mdl.Styles{}, ContainerViews: []*mdl.ContainerView{{SoftwareSystemID: "orders", ViewProps: &mdl.ViewProps{
+			Key: view, ElementViews: []*mdl.ElementView{{ID: "orders"}, {ID: "api"}, {ID: "billing"}},
+			RelationshipViews: []*mdl.RelationshipView{
+				{ID: "charge", Vertices: []*mdl.Vertex{{X: 700, Y: 140}}}, {ID: "charge-api"}, {ID: "refund"}, {ID: "refund-api"},
+			},
+		}}}},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config{dir: dir, views: SliceFlag{view}, layout: layoutPath, timeout: 30 * time.Second}
-	if err := runSVG(pkg, cfg); err != nil {
+	dir := t.TempDir()
+	designPath, layoutPath := filepath.Join(dir, "design.json"), filepath.Join(dir, "saved.json")
+	for path, content := range map[string][]byte{designPath: design, layoutPath: []byte(layout)} {
+		if err := os.WriteFile(path, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config{
+		dir: dir, modelJSON: designPath, views: SliceFlag{view}, layout: layoutPath, timeout: 30 * time.Second,
+	}
+	if err := runSVG("", cfg); err != nil {
 		t.Fatalf("export saved arrangement: %v", err)
 	}
 	saved := make(map[string]Layout)
 	if err := (&Server{outDir: dir}).loadLayoutFromSVG(view+".svg", saved); err != nil {
 		t.Fatalf("read arrangement from exported SVG: %v", err)
 	}
-	want := []any{map[string]any{"x": 700.0, "y": 60.0}}
-	if got := saved[view]["e-charge"]; !reflect.DeepEqual(got, want) {
-		t.Errorf("the relationship from Orders has bends %v instead of %v", got, want)
+	for entry, want := range map[string]any{
+		"e-charge": []any{map[string]any{"x": 700.0, "y": 140.0}},
+		"e-refund": []any{map[string]any{"x": 700.0, "y": -150.0}},
+	} {
+		if got := saved[view][entry]; !reflect.DeepEqual(got, want) {
+			t.Errorf("the layout entry %s is %v instead of %v", entry, got, want)
+		}
+	}
+	svg, err := os.ReadFile(filepath.Join(dir, view+".svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, drawn := range map[string]bool{"charge": true, "charge-api": true, "refund": false, "refund-api": true} {
+		if got := bytes.Contains(svg, []byte(`id="`+id+`"`)); got != drawn {
+			t.Errorf("the relationship %s is drawn: %t instead of %t", id, got, drawn)
+		}
 	}
 }
 

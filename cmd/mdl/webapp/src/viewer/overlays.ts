@@ -5,7 +5,8 @@
 //
 // Nodes and relationships are styled by different functions because the
 // editor draws a relationship again, as a new element, each time one of its
-// nodes moves: styleRelationshipsAndNotes runs again then, and leaves nodes alone.
+// nodes moves: styleRelationshipsAndNotes runs again then, and leaves nodes
+// alone. It styles the outlines too, which are drawn again in the same way.
 //
 // Badges and difference marks are drawn in a layer of their own, above the
 // nodes, and never inside a node: the size of a node is measured from what
@@ -13,7 +14,7 @@
 // how the diagram is laid out.
 
 import {create} from "../graph-view/svg-create";
-import {GraphData} from "../graph-view/graph";
+import {GraphData, Group, Node} from "../graph-view/graph";
 import {markedOutline, markedStrokeAttribute, markedStrokeSource} from "../graph-view/viewport-presentation";
 import {Badge, DiffMark} from "./types";
 
@@ -43,11 +44,16 @@ const layerClass = "mdl-overlays";
 const pillHeight = 26;
 const pillInset = 8;
 
+/** elementsOf returns the nodes and the outlines of the drawing, which a page may both name. */
+function elementsOf(graph: GraphData): (Node | Group)[] {
+	return [...graph.nodes(), ...graph.groupsMap.values()].filter(element => element.ref);
+}
+
 /** applyBadges draws the badge of each node at its top right corner. */
 export function applyBadges(graph: GraphData, badges: Map<string, Badge>): void {
 	const layer = overlayLayer(graph);
 	removeAll(layer, "g.mdl-badge");
-	for (const node of graph.nodes()) {
+	for (const node of elementsOf(graph)) {
 		const badge = badges.get(node.id);
 		if (!badge) {
 			continue;
@@ -70,7 +76,7 @@ export function applyBadges(graph: GraphData, badges: Map<string, Badge>): void 
 export function applyDiffMarks(graph: GraphData, marks: ReadonlyMap<string, DiffMark>): void {
 	const layer = overlayLayer(graph);
 	removeAll(layer, "g.mdl-diff-mark");
-	for (const node of graph.nodes()) {
+	for (const node of elementsOf(graph)) {
 		node.ref.classList.remove(...diffClasses);
 		const mark = marks.get(node.id);
 		if (!mark) {
@@ -92,7 +98,7 @@ export function positionOverlays(graph: GraphData): void {
 		return;
 	}
 	for (const pill of layer.querySelectorAll<SVGGElement>("g[data-node]")) {
-		const node = graph.nodesMap.get(pill.dataset.node);
+		const node = graph.end(pill.dataset.node);
 		if (!node) {
 			pill.remove();
 			continue;
@@ -119,13 +125,18 @@ export function applyHighlights(graph: GraphData, ids: ReadonlySet<string>, dimU
 	}
 }
 
-/** applySelection shows the selected node and refreshes the paint of marked node borders. */
+/**
+ * applySelection shows the selected node, and the relationships of the
+ * selected node or outline. It refreshes the paint of marked node borders.
+ */
 export function applySelection(graph: GraphData, id: string | undefined): void {
+	for (const element of elementsOf(graph)) {
+		if (Boolean(element.selected) !== (element.id === id)) {
+			graph.setNodeSelected(element, element.id === id);
+		}
+	}
 	const paintMarkedStrokes = graph.svg.hasAttribute(markedStrokeAttribute);
 	for (const node of graph.nodes()) {
-		if (Boolean(node.selected) !== (node.id === id)) {
-			graph.setNodeSelected(node, node.id === id);
-		}
 		if (paintMarkedStrokes) {
 			const marked = Boolean(node.selected) || node.ref.classList.contains("mdl-highlighted") ||
 				diffClasses.some(mark => node.ref.classList.contains(mark));
@@ -143,8 +154,8 @@ export function markProposed(graph: GraphData, ids: ReadonlySet<string>): void {
 
 /**
  * styleRelationshipsAndNotes draws differences, emphasis and selection for
- * relationship lines and sequence notes. Spatial relationships are restyled
- * after their lines are redrawn when a node moves or layout changes.
+ * relationship lines, sequence notes and outlines. Lines and outlines are
+ * restyled after they are redrawn when a node moves or layout changes.
  */
 export function styleRelationshipsAndNotes(graph: GraphData, styles: RelationshipStyles): void {
 	const paintMarkedStrokes = graph.svg.hasAttribute(markedStrokeAttribute);
@@ -170,6 +181,11 @@ export function styleRelationshipsAndNotes(graph: GraphData, styles: Relationshi
 	};
 	for (const edge of graph.edges) {
 		style(edge.ref, edge.id, "path.edge");
+	}
+	for (const group of graph.groupsMap.values()) {
+		if (group.ref) {
+			style(group.ref, group.id, "rect");
+		}
 	}
 	for (const step of graph.sequence ?? []) {
 		if (step.kind === "note") {

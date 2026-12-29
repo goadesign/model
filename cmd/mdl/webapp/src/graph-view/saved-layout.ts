@@ -1,6 +1,7 @@
 // A saved spatial view keeps its positions and routes in the editor and SVG.
 import {
-	type Edge, edgeLabelGap, edgeLabelSize, type GraphData, type Group, groupOutline, isGroup, type LayoutDirection, type Node,
+	type Edge, edgeLabelGap, edgeLabelSize, encloses, type GraphData, type Group, groupOutline, isGroup, type LayoutDirection,
+	type Node,
 } from "./graph";
 import {boxesOverlap, centerBox, nearestBorderPoint, uncenterBox} from "./intersect";
 import {drawnBox} from "./shapes";
@@ -112,19 +113,16 @@ export function applySavedLayout(
 		Object.assign(graph.nodesMap.get(id), position);
 	}
 	const bent = new Set<string>();
+	const routed = new Set(graph.edges.filter(edge => edge.vertices?.length > 0).map(edge => edge.id));
 	for (const [id, bend] of bendsApart(graph)) {
-		if (!("e-" + id in layout) && !("e-" + id + "-deleted" in layout)) {
+		// A route the view gives a relationship holds until the user saves another.
+		if (!routed.has(id) && !("e-" + id in layout) && !("e-" + id + "-deleted" in layout)) {
 			layout["e-" + id] = [{...bend, auto: true}];
 			bent.add(id);
 		}
 	}
 	graph.importLayout(layout as Parameters<GraphData["importLayout"]>[0]);
 	return bent;
-}
-
-/** encloses tells whether end is inner or has it inside. */
-function encloses(end: Node | Group, inner: Node | Group | undefined): boolean {
-	return end === inner || isGroup(end) && end.nodes.some(member => encloses(member, inner));
 }
 
 /** nodesOf returns end itself, or every node inside it when it is a boundary. */

@@ -66,6 +66,7 @@ export interface Group extends BBox {
 	key?: string;
 	name: string;
 	nodes: (Node | Group)[];
+	selected?: boolean;
 	ref?: SVGGElement;
 	/** intersect returns where a line from p meets the outline as it is drawn. */
 	intersect: (p: Point) => Point;
@@ -180,6 +181,13 @@ export class GraphData {
 	 * its position.
 	 */
 	identities: Identities = {nodes: [], edges: []};
+	/**
+	 * heldRoutes holds the layout entries of the relationships that are in
+	 * identities but not in edges, because the drawing already shows the calls
+	 * they summarize. Saving returns them as they came, for when one is drawn
+	 * again. An automatic layout discards them with every other route.
+	 */
+	private heldRoutes: Layout = {};
 	/**
 	 * confirmLeave makes the editor ask for confirmation before the page is
 	 * left with changes that were not saved. A page that saves each change
@@ -410,7 +418,7 @@ export class GraphData {
 	// 	this.redrawGroups(node)
 	// }
 
-	setNodeSelected(node: Node, selected: boolean) {
+	setNodeSelected(node: Node | Group, selected: boolean) {
 		node.selected = selected
 		selected ?
 			node.ref.classList.add('selected') :
@@ -420,7 +428,7 @@ export class GraphData {
 
 	private updateEdgesSel() {
 		this.edges.forEach(e => {
-			if ([e.from, e.to].some(end => !isGroup(end) && end.selected)) {
+			if (e.from.selected || e.to.selected) {
 				e.ref.classList.add('selected')
 			} else {
 				e.ref.classList.remove('selected')
@@ -886,7 +894,7 @@ export class GraphData {
 				ret[`e-${e.id}-deleted`] = true
 			}
 		})
-		return ret
+		return Object.assign(ret, this.heldRoutes)
 	}
 
 	setSaved() {
@@ -895,12 +903,20 @@ export class GraphData {
 
 	importLayout(layout: Layout, rerender = false) {
 		this.clearResolvedLayout()
+		this.heldRoutes = {}
+		const drawn = new Set(this.edges.map(edge => edge.id))
+		const held = new Set(this.identities.edges.filter(({id}) => !drawn.has(id))
+			.flatMap(({id}) => [`e-${id}`, `e-${id}-deleted`]))
 		for (const [k, v] of Object.entries(layout)) {
 			const n = this.nodesMap.get(k)
 			if (n) {
 				const point = requiredSavedPoint(k, v)
 				n.x = point.x
 				n.y = point.y
+				continue
+			}
+			if (held.has(k)) {
+				this.heldRoutes[k] = v
 				continue
 			}
 			// A position is the entry of a node, whatever its name looks
@@ -992,6 +1008,7 @@ export class GraphData {
 			edge.userDeletedVertices = false
 		}
 
+		this.heldRoutes = {}
 		this.validatedLayout = auto.validated
 		this.redrawGroups()
 		this.edges.forEach(edge => this.redrawEdge(edge))
@@ -1594,6 +1611,11 @@ function buildGroup(group: Group, data: GraphData) {
 /** isGroup tells a boundary from a node. */
 export function isGroup(member: Node | Group): member is Group {
 	return "nodes" in member
+}
+
+/** encloses tells whether end is inner or has it inside. */
+export function encloses(end: Node | Group, inner: Node | Group | undefined): boolean {
+	return end === inner || isGroup(end) && end.nodes.some(member => encloses(member, inner))
 }
 
 /**

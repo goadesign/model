@@ -84,6 +84,46 @@ describe("container view boundaries", () => {
 		expect(warn.mock.calls).toEqual([["Element not found: ", "hidden"]]);
 		warn.mockRestore();
 	});
+
+	// Model creates "asks" and "checks" for the system from the calls to its API.
+	const calls = ["asks API", "checks API"];
+	it.each([
+		{when: "every call they come from is drawn", drawn: calls},
+		{when: "one of the calls is not in the view", listed: ["asks API", "asks", "checks"], drawn: ["asks API", "checks"]},
+		{when: "the design does not record their calls", older: true, drawn: [...calls, "asks", "checks"]},
+		{when: "their system is a box beside its API", section: "componentViews" as const, drawn: [...calls, "asks", "checks"]},
+		{when: "the view routes one", asks: {vertices: [{x: 200, y: 200}]}, drawn: [...calls, "asks"]},
+		{when: "the view sets the routing of one", asks: {routing: "Direct"}, drawn: [...calls, "asks"]},
+		{when: "the view puts the label of one at its start", asks: {position: 0}, drawn: [...calls, "asks"]},
+		{when: "one is a step of the view", section: "dynamicViews" as const, asks: {order: "1"}, drawn: [...calls, "asks"]},
+	])("draws the implied relationships of a system or leaves them out when $when", ({listed, older, section, asks, drawn}) => {
+		const model = landscapeModel();
+		const [technician] = model.model.people;
+		const [view] = model.views.containerViews;
+		technician.relationships = [
+			relation("asks API", "technician", "api"), relation("checks API", "technician", "api"),
+			{...relation("asks", "technician", "dispatch"), impliedBy: older ? undefined : ["asks API"]},
+			{...relation("checks", "technician", "dispatch"), impliedBy: older ? undefined : calls},
+		];
+		view.relationships = (listed ?? [...calls, "asks", "checks"])
+			.map(id => ({id, vertices: [] as {x: number; y: number}[], routing: "", ...(id === "asks" ? asks : {})}));
+		if (section) {
+			if (section === "componentViews") {
+				view.elements.push({id: "dispatch"});
+			}
+			model.views[section] = model.views.containerViews.splice(0);
+		}
+		const edges = (saved?: object) => parseView(model, saved ? {containers: saved} as never : {}, "containers").edges;
+		expect(edges().map(edge => edge.id)).toEqual(drawn);
+		// A saved layout, and resetting it, change where a relationship runs, never whether it is drawn.
+		const placed = {technician: {x: 0, y: 0}, api: {x: 0, y: 400}, supplier: {x: 500, y: 400}, dispatch: {x: 900, y: 0}};
+		const {dispatch: _, ...members} = placed;
+		const bent = edges({...(section === "componentViews" ? placed : members), "e-asks": [{x: 300, y: 200}]});
+		expect(bent.map(edge => edge.id)).toEqual(drawn);
+		if (asks?.vertices) {
+			expect(edges().find(edge => edge.id === "asks").vertices.map(({x, y}) => [x, y])).toEqual([[200, 200]]);
+		}
+	});
 });
 
 describe("system landscape enterprise boundary", () => {

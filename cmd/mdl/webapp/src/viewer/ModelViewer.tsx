@@ -134,19 +134,24 @@ const viewerStyles = `
 	.mdl-diff-mark-changed rect { fill: ${color.warning}; }
 	.mdl-diff-mark-removed rect { fill: ${color.danger}; }
 
+	.group.mdl-diff-added > rect,
 	.node.mdl-diff-added .nodeBorder { stroke: ${color.success}; stroke-width: 4; }
+	.group.mdl-diff-changed > rect,
 	.node.mdl-diff-changed .nodeBorder { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
+	.group.mdl-diff-removed > rect,
 	.node.mdl-diff-removed .nodeBorder { stroke: ${color.danger}; stroke-width: 4; stroke-dasharray: 3 5; }
 	.edge.mdl-diff-added path.edge { stroke: ${color.success}; stroke-width: 4; }
 	.edge.mdl-diff-changed path.edge { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
 	.edge.mdl-diff-removed path.edge { stroke: ${color.danger}; stroke-width: 3; stroke-dasharray: 3 5; }
 
+	.group.mdl-highlighted > rect,
 	.node.mdl-highlighted .nodeBorder { stroke: ${color.accent}; stroke-width: 6; }
 	.edge.mdl-highlighted path.edge { stroke: ${color.accent}; stroke-width: 5; }
 
 	.node.mdl-proposed .nodeBorder { stroke-dasharray: 10 6; }
 	.edge.mdl-proposed path.edge { stroke-dasharray: 10 6; }
 
+	.group.mdl-selected > rect,
 	.node.selected .nodeBorder { stroke: ${color.selection}; stroke-width: 5; }
 	.edge.selected path, .edge.selected > rect { stroke: ${color.selection}; }
 	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
@@ -198,7 +203,7 @@ const viewerStyles = `
 			stroke-dasharray: max(10px, calc(var(--mdl-outline-floor) * 3))
 				max(6px, calc(var(--mdl-outline-floor) * 1.5));
 		}
-		.node.selected .${markedOutline}, :is(.edge, .sequence-note).mdl-selected .${markedOutline} {
+		.node.selected .${markedOutline}, :is(.edge, .sequence-note, .group).mdl-selected .${markedOutline} {
 			stroke: ${color.selection};
 			--mdl-outline-width: 5px;
 			--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 3);
@@ -740,7 +745,8 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				case "ArrowUp": {
 					const {graph} = current;
 					const steps = graph.sequence?.map(sequenceStepID) ?? graph.edges.map(edge => edge.id);
-					const order = [...graph.nodes().map(node => node.id), ...steps].map(id => current.tokens.get(id));
+					const order = [...graph.nodes().map(node => node.id), ...graph.groupsMap.keys(), ...steps]
+						.map(id => current.tokens.get(id)).filter(key => key !== undefined);
 					if (order.length === 0) {
 						return;
 					}
@@ -758,7 +764,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					}
 					const key = selection.current;
 					const id = key === null ? undefined : current.ids.get(key);
-					const node = id === undefined ? undefined : current.graph.nodesMap.get(id);
+					const node = id === undefined ? undefined : current.graph.end(id);
 					const element = node?.ref ?? current.graph.edges.find(edge => edge.id === id)?.ref;
 					if (!element) {
 						return;
@@ -1335,7 +1341,7 @@ function addProposed(
 	// A key wins over an ID, as it does for the nodes and relationships in ids.
 	const boundaryNamed = (name: string | undefined) => !name ? undefined :
 		[...graph.groupsMap.values()].find(group => group.key === name) ??
-			(ids.has(name) ? undefined : graph.groupsMap.get(name));
+			graph.groupsMap.get(ids.get(name) ?? name);
 	const endNamed = (name: string) => graph.nodesMap.get(ids.get(name)) ?? boundaryNamed(name);
 	// Proposals get IDs no node or edge of the model has.
 	const taken = [...graph.nodesMap.keys(), ...graph.edges.map(edge => edge.id)];
@@ -1360,12 +1366,6 @@ function addProposed(
 			const identity = graph.identities.nodes.find(candidate => candidate.id === box.id);
 			boundary = graph.drawAsBoundary(box, [id], identity.key);
 			Object.assign(identity, {id, key: tokenOf(identity), legacyIds: [box.id, ...(identity.legacyIds ?? [])]});
-			for (const [name, named] of ids) {
-				if (named === box.id) {
-					ids.delete(name);
-				}
-			}
-			tokens.delete(box.id);
 		}
 		if (boundary) {
 			boundaries.set(graph.nodesMap.get(id), boundary);
@@ -1524,20 +1524,22 @@ function rebend(drawing: Drawing): void {
 
 /**
  * targetOf returns the element, relationship, or note under the event.
- * A badge or mark stands for the element it is drawn on.
+ * A badge or mark stands for the element it is drawn on. The outline of a
+ * system that was a box until an element was proposed in it still stands for
+ * the system; the other outlines stand for nothing.
  */
 function targetOf(drawing: Drawing | null, target: EventTarget | null): SelectionTarget | undefined {
 	if (!drawing || !(target instanceof Element)) {
 		return undefined;
 	}
 	const pill = target.closest<SVGGElement>("g[data-node]");
-	const group = pill ? null : target.closest("g.node, g.edge, g.sequence-note");
+	const group = pill ? null : target.closest("g.node, g.group, g.edge, g.sequence-note");
 	const id = pill ? pill.dataset.node : group?.id.slice(drawing.graph.idPrefix.length);
 	const key = id === undefined ? undefined : drawing.tokens.get(id);
 	if (key === undefined) {
 		return undefined;
 	}
-	if (pill || group.classList.contains("node")) {
+	if (pill || group.matches(".node, .group")) {
 		return {kind: "element", key};
 	}
 	return {kind: group.classList.contains("sequence-note") ? "note" : "relationship", key};

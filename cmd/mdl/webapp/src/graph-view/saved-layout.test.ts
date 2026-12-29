@@ -81,6 +81,18 @@ describe("a relationship with a boundary", () => {
 		expect(across(shop(["call", "caller", "shop"], ["place", "caller", "api", "Places orders of the week"]))).toEqual({call: -244});
 	});
 
+	it.each([
+		// The outline starts at 485, 25 above the box of api.
+		{when: "the view gives it none", bent: ["reply"], route: [[-90, 243]]},
+		{when: "the view gives it one", vertices: [{x: 300, y: 100}], bent: [], route: [[300, 100]]},
+	])("has an automatic route beside another one when $when", ({vertices, bent, route}) => {
+		const graph = shop(["call", "caller", "shop"]);
+		const reply = graph.addEdge("reply", "shop", "caller", "", vertices, {fontSize: 20});
+		graph.identities = {nodes: graph.nodes().map(({id}) => ({id})), edges: graph.edges.map(({id}) => ({id}))};
+		expect([...applySavedLayout(graph, {caller: {x: 0, y: 0}, api: {x: 0, y: 600}, db: {x: 500, y: 600}})]).toEqual(bent);
+		expect(reply.vertices.map(({x, y}) => [Math.round(x), Math.round(y)])).toEqual(route);
+	});
+
 	it("puts a new element beside the members it is connected with", () => {
 		const graph = shop();
 		graph.addNode("new", "new", "", "", {});

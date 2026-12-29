@@ -5,6 +5,7 @@
 package mdl_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -875,4 +876,74 @@ func TestImpliedRelationshipsKeepKeyedRelationshipsApart(t *testing.T) {
 	}
 	require.Len(t, toSystem, 2, "one implied relationship to the system per keyed relationship")
 	assert.NotEqual(t, toSystem[0], toSystem[1])
+}
+
+// TestImpliedRelationshipsNameTheirOrigins checks that each implied
+// relationship lists every declared relationship it summarizes, and that a
+// declared relationship lists none.
+func TestImpliedRelationshipsNameTheirOrigins(t *testing.T) {
+	d := run(t, func() {
+		AddImpliedRelationships()
+		SoftwareSystem("CRM", func() {
+			Container("API", func() {
+				Component("Customers")
+				Component("Accounts")
+			})
+		})
+		SoftwareSystem("Shop", func() {
+			Uses("CRM", "Bills")
+			Container("Orders", func() {
+				Uses("CRM/API/Customers", "Reads")
+				Uses("CRM/API/Accounts", "Reads")
+				Uses("CRM/API", "Bills")
+			})
+		})
+	})
+	names := map[string]string{}
+	relationships := map[string]*mdl.Relationship{}
+	for _, s := range d.Model.Systems {
+		names[s.ID] = s.Name
+		for _, r := range s.Relationships {
+			relationships[r.ID] = r
+		}
+		for _, c := range s.Containers {
+			names[c.ID] = c.Name
+			for _, r := range c.Relationships {
+				relationships[r.ID] = r
+			}
+			for _, cmp := range c.Components {
+				names[cmp.ID] = cmp.Name
+			}
+		}
+	}
+	call := func(r *mdl.Relationship) string {
+		return names[r.SourceID] + " " + r.Description + " " + names[r.DestinationID]
+	}
+	got := map[string][]string{}
+	for _, r := range relationships {
+		assert.True(t, slices.IsSorted(r.ImpliedBy), call(r))
+		origins := []string{}
+		for _, id := range r.ImpliedBy {
+			require.Contains(t, relationships, id)
+			origins = append(origins, call(relationships[id]))
+		}
+		slices.Sort(origins)
+		got[call(r)] = origins
+	}
+	both := []string{"Orders Reads Accounts", "Orders Reads Customers"}
+	assert.Equal(t, map[string][]string{
+		"Orders Reads Customers": {},
+		"Orders Reads Accounts":  {},
+		"Orders Bills API":       {},
+		"Orders Bills CRM":       {"Orders Bills API"},
+		"Orders Reads API":       both,
+		"Orders Reads CRM":       both,
+		"Shop Reads Customers":   {"Orders Reads Customers"},
+		"Shop Reads Accounts":    {"Orders Reads Accounts"},
+		"Shop Reads API":         both,
+		"Shop Reads CRM":         both,
+		"Shop Bills API":         {"Orders Bills API"},
+		// The design declares this one itself.
+		"Shop Bills CRM": {},
+	}, got)
 }

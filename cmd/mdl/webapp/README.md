@@ -235,6 +235,16 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   viewer. A position saved under a key survives renames of that element;
   what was saved under IDs is found again after a rename declared with
   `PreviousNames`.
+- **Implied relationships.** A design with `AddImpliedRelationships` also
+  relates the parents of two related elements. When a view draws such a parent
+  as a boundary, the calls of its members already cross the outline, so the
+  relationship of the parent is left out if every relationship in its
+  `impliedBy` is drawn. It stays when one of them is not in the view, when the
+  parent is a box, or when the view itself gives it a route, a routing, a label
+  position or an order. The saved layout decides where relationships run, never
+  which ones are drawn: the bends of one that is left out are saved unchanged
+  for when it is drawn again, until the layout is reset. Every relationship is
+  drawn for a model written before `impliedBy` existed.
 - **Overlays.** `badges` draws a short label on an element, `diffMarks` marks
   elements and relationships as added, changed or removed, `highlightedKeys`
   emphasizes them, and `dimUnhighlighted` fades the surrounding diagram while
@@ -246,20 +256,22 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   software system as a box until it shows one of its containers. The first
   container proposed in such a system takes the place of the box, and the
   system becomes the boundary around it: a new Notifier in Orders is drawn
-  inside Orders, where Orders was. When the proposal is gone the box is back in
-  its place, or where the user dragged the container meanwhile. Once the user
-  has moved something, it stays where it is as they move other things and as
-  the model changes. It is placed again when an element now covers it, when
-  its boundary is no longer drawn, or when the page gives another layout. **Known
-  limitation:** a proposal placed again this way, or given over a layout that
-  was saved or that the user changed, goes past the other elements, usually
-  outside its boundary. Its shape is then clear of the outlines of other
-  boundaries. A later change to the model or the arrangement can stretch one
-  over it. Switching the view or its presentation and back has the same effect
-  once the page has saved the layout. A relationship with it can then run
-  behind another element, and its description can be hidden there: dragging
-  that element aside shows it. `resetLayout` replaces the saved arrangement and
-  draws the proposal inside again.
+  inside Orders, where Orders was. The outline of Orders keeps the badge, mark,
+  emphasis and selection of the box, and a click on its name selects Orders.
+  Other boundaries cannot be selected. When the proposal is gone the box is back
+  in its place, or where the user dragged the container meanwhile.
+  Once the user has moved something, it stays where it is as they move other
+  things and as the model changes. It is placed again when an element now covers
+  it, when its boundary is no longer drawn, or when the page gives another
+  layout. **Known limitation:** a proposal placed again this way, or given over
+  a layout that was saved or that the user changed, goes past the other
+  elements, usually outside its boundary. Its shape is then clear of the
+  outlines of other boundaries. A later change to the model or the arrangement
+  can stretch one over it. Switching the view or its presentation and back has
+  the same effect once the page has saved the layout. A relationship with it can
+  then run behind another element, and its description can be hidden there:
+  dragging that element aside shows it. `resetLayout` replaces the saved
+  arrangement and draws the proposal inside again.
   A proposed relationship can name an element that the view draws as a
   boundary. It then ends on the outline.
   Proposed elements use the model's `Element` style, the style for their

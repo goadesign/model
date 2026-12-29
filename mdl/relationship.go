@@ -28,6 +28,10 @@ type (
 		// ID of container-container relationship upon which this container
 		// instance-container instance relationship is based.
 		LinkedRelationshipID string `json:"linkedRelationshipId,omitempty"`
+		// ImpliedBy lists the IDs of the declared relationships this one
+		// summarizes, sorted. Only the relationships AddImpliedRelationships
+		// creates have it.
+		ImpliedBy []string `json:"impliedBy,omitempty"`
 		// Key is the stable identifier of the relationship set in the
 		// design, if any. It does not change when the description or the
 		// names of the source and destination change.
