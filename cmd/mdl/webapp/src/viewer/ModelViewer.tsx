@@ -328,8 +328,10 @@ interface Drawing {
 	bent: Set<string>;
 	/** saved is the last layout reported to the page, as JSON. */
 	saved: string;
-	/** arrangement is the last layout drawn, proposals included, as JSON. */
+	/** arrangement is the last layout drawn, proposals included, as JSON. It leaves out a drag under way. */
 	arrangement: string;
+	/** proposals is where arrangement has the proposals, if the drawing has any and a layout to save. */
+	proposals?: DrawnProposals;
 	/**
 	 * fitted is how the drawing was last fitted to the viewer and the zoom
 	 * and position that gave it. While it still has them the user has not
@@ -440,21 +442,26 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	// layoutJson. Drawing again what is already on screen would restart the
 	// user's work for nothing, so a layout from the page only causes a new
 	// drawing when it differs from what is drawn, be it by one route. A
-	// layout taken away does: the view is then laid out again.
+	// layout taken away does: the view is then laid out again. The layout the
+	// page gave before, given again because another view changed, says nothing
+	// new: the page may not have stored yet what the user moved since.
 	const source = useRef<LayoutSource>({viewKey, presentation: mode, incoming, layout: incoming, revision: 0});
 	if (source.current.viewKey !== viewKey || source.current.presentation !== mode) {
 		source.current = {viewKey, presentation: mode, incoming, layout: incoming, revision: source.current.revision + 1};
 	} else if (source.current.incoming !== incoming) {
+		const given = source.current.incoming;
 		source.current.incoming = incoming;
-		// The layout from the page is the one the next drawing uses: it may
-		// place nodes the drawing does not have yet.
-		source.current.layout = incoming;
-		const current = drawing.current;
-		if (current && current.viewKey === viewKey && drawnAs(incoming, current)) {
-			source.current.proposals = drawnProposals(current);
-		} else {
-			source.current.proposals = undefined;
-			source.current.revision += 1;
+		if (canonical(incoming) !== canonical(given)) {
+			// The layout from the page is the one the next drawing uses: it
+			// may place nodes the drawing does not have yet.
+			source.current.layout = incoming;
+			const current = drawing.current;
+			if (current && current.viewKey === viewKey && drawnAs(incoming, current)) {
+				source.current.proposals = current.proposals;
+			} else {
+				source.current.proposals = undefined;
+				source.current.revision += 1;
+			}
 		}
 	}
 	const revision = source.current.revision;
@@ -489,11 +496,14 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		// The next drawing starts from what is on screen, proposals included.
 		// The page only gets the part of it that belongs to the model.
 		const arrangement = JSON.stringify(current.graph.exportLayout());
-		if (arrangement !== current.arrangement && source.current.viewKey === current.viewKey) {
-			source.current.layout = layout;
-			source.current.proposals = drawnProposals(current);
+		if (arrangement !== current.arrangement) {
+			current.arrangement = arrangement;
+			current.proposals = drawnProposals(current);
+			if (source.current.viewKey === current.viewKey) {
+				source.current.layout = layout;
+				source.current.proposals = current.proposals;
+			}
 		}
-		current.arrangement = arrangement;
 		if (serialized === current.saved) {
 			return;
 		}
@@ -1143,6 +1153,7 @@ async function draw(
 		};
 		if (!graph.nameOnly) {
 			drawing.saved = JSON.stringify(savedLayout(drawing));
+			drawing.proposals = drawnProposals(drawing);
 		}
 		return {drawing, dispose};
 	} catch (failure) {
@@ -1198,9 +1209,15 @@ function endName(end: GraphNode | Group, {tokens, proposedIDs}: Pick<Drawing, "t
 	return (proposedIDs.has(end.id) ? "proposed " : "drawn ") + tokens.get(end.id);
 }
 
-/** drawnProposals returns where the drawing shows its proposals, without the bends the viewer computes itself. */
-function drawnProposals(drawing: Drawing): DrawnProposals {
+/**
+ * drawnProposals returns where the drawing shows its proposals, if it has any,
+ * without the bends the viewer computes itself.
+ */
+function drawnProposals(drawing: Drawing): DrawnProposals | undefined {
 	const {graph, tokens, proposal, proposedIDs, boundaries, bent} = drawing;
+	if (proposedIDs.size === 0) {
+		return undefined;
+	}
 	const layout = graph.exportLayout() as SavedLayout;
 	const own = new Set(ownBends(layout, bent));
 	const nodes: DrawnProposals["nodes"] = new Map();
@@ -1399,22 +1416,25 @@ function placement(graph: GraphData): string {
 /**
  * drawnAs reports whether the saved layout says what the drawing shows: the
  * same place for every node of the model and the same route for every
- * relationship. Entries for nodes the drawing does not have do not count. A
- * drawing without nodes, or no saved layout, is never the same: there is
- * nothing to compare.
+ * relationship. Entries for nodes the drawing does not have do not count, and
+ * neither does a drag under way: the page may hand back the move before it, and
+ * drawing again would take the drag from the user. A drawing without nodes, or
+ * no saved layout, is never the same: there is nothing to compare.
  */
 function drawnAs(saved: SavedLayout | undefined, drawing: Drawing): boolean {
 	if (!saved || drawing.identities.nodes.length === 0) {
 		return false;
 	}
-	return canonical(loadSavedLayout(saved, drawing.identities).layout) === canonical(storedLayout(drawing));
+	const layout = (value: SavedLayout) => canonical(loadSavedLayout(value, drawing.identities).layout);
+	return drawing.saved !== "" && layout(saved) === layout(JSON.parse(drawing.saved));
 }
 
 /**
  * canonical returns the JSON text of value with the names of each object in
- * order, so that two values holding the same data give the same text.
+ * order, so that two values holding the same data give the same text. No
+ * value gives no text.
  */
-function canonical(value: unknown): string {
+function canonical(value: unknown): string | undefined {
 	return JSON.stringify(value, (_, item) => item && typeof item === "object" && !Array.isArray(item)
 		? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
 		: item);

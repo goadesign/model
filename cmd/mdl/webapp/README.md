@@ -229,7 +229,11 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   not saved until the user moves them. `onSaveLayout` receives the layout of
   the view each time the user changes it or it is reset: store it as given and
   hand it back under the view key. A layout from the page is drawn when it
-  differs from what the viewer shows. It is the layout the `mdl` editor
+  differs from the one the page gave before and from what the viewer shows. A
+  drag in progress does not count, so a page can take its time to store a move
+  and hand it back while the user makes the next one. Once the user has finished
+  that one, hand back the newer layout: the older one would be drawn in its
+  place. It is the layout the `mdl` editor
   keeps in the SVG files it saves, which `mdl serve` also answers at
   `/data/layout.json`, so a layout made in the editor can be given to the
   viewer. A position saved under a key survives renames of that element;
