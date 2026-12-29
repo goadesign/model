@@ -119,10 +119,11 @@ export const edgeLabelGap = 12;
 /** groupPadding separates the outline of a boundary from its members. */
 const groupPadding = 25;
 /**
- * containedShapes lists the shapes an outline makes room for past the width and
- * height of their node. Other shapes, such as a circle, can be drawn over the
- * outline: making room for them would stretch it over its neighbors in diagrams
- * that are already arranged.
+ * containedShapes lists the shapes the outline of a model's boundary makes room
+ * for past the width and height of their node. Other shapes, such as a circle,
+ * can be drawn over the outline: making room for them would stretch it over its
+ * neighbors in diagrams that are already arranged. A boundary that replaces a
+ * box is not in those diagrams, and makes room for every shape.
  */
 const containedShapes = new Set(["hexagon", "robot"]);
 
@@ -1009,7 +1010,11 @@ export class GraphData {
 			group.width = placedGroup.bounds.width
 			group.height = placedGroup.bounds.height
 			if (group.box) {
-				group.box = {x: group.x, y: group.y}
+				// A saved layout puts the middle of the members here again. A long name
+				// makes their outline wider on both sides: it stays in the room it has now.
+				const {x, y} = centerBox(groupContents(group))
+				const room = Math.max(0, group.width - groupOutline(group).width) / 2
+				group.box = {x: Math.min(group.x + room, Math.max(group.x - room, x)), y}
 			}
 		}
 
@@ -1642,50 +1647,42 @@ export function encloses(end: Node | Group, inner: Node | Group | undefined): bo
 }
 
 /**
- * groupOutline returns the outline drawn around the members of a boundary
- * where they are now, from its top left corner. The boundary has members.
+ * groupContents returns the box around the members of a boundary where they are
+ * now, from its top left corner. The boundary has members.
  */
-export function groupOutline(group: Group): BBox {
-	let p0: Point = {x: 1e100, y: 1e100}, p1: Point = {x: -1e100, y: -1e100}
-	group.nodes.map(member => isGroup(member) ? {...member, ...centerBox(groupOutline(member))} : member).forEach(n => {
-		const b = containedShapes.has((n as Node).style?.shape?.toLowerCase()) ? drawnBox(n, n) : uncenterBox(n)
-		p0.x = Math.min(p0.x, b.x)
-		p0.y = Math.min(p0.y, b.y)
-		p1.x = Math.max(p1.x, b.x + b.width)
-		p1.y = Math.max(p1.y, b.y + b.height)
-	})
-	const pad = groupPadding
-	const labelHeight = 30  // Space for the group label at bottom
-	const w = Math.max(p1.x - p0.x, 200)
-	const h = p1.y - p0.y
-	return {
-		x: p0.x - pad,
-		y: p0.y - pad,
-		width: w + pad * 2,
-		height: h + pad * 2 + labelHeight,
-	}
-}
-
-/**
- * groupExtent returns the box around everything a boundary draws: its outline,
- * its name, which can be longer than the outline is wide, and the shapes of its
- * members, some of which are drawn over the outline.
- */
-export function groupExtent(group: Group): BBox {
-	const outline = groupOutline(group)
-	const {"font-size": size, "font-weight": weight, "font-family": family} = SVG_STYLES.groupText
-	const name = measureSVGText(group.name, {"font-size": String(size), "font-weight": weight, "font-family": family})
-	const boxes = [
-		outline,
-		{...outline, width: name.width + 2 * groupPadding},
-		...group.nodes.map(member => isGroup(member) ? groupExtent(member) : drawnBox(member, member)),
-	]
+export function groupContents(group: Group): BBox {
+	const boxes = group.nodes.map(member => isGroup(member) ? {...member, ...centerBox(groupOutline(member))} : member).map(member =>
+		group.box || containedShapes.has(member.style?.shape?.toLowerCase()) ? drawnBox(member, member) : uncenterBox(member))
 	const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y))
 	return {
 		x, y,
 		width: Math.max(...boxes.map(box => box.x + box.width)) - x,
 		height: Math.max(...boxes.map(box => box.y + box.height)) - y,
 	}
+}
+
+/**
+ * groupOutline returns the outline drawn around the members of a boundary
+ * where they are now, from its top left corner. The outline of a boundary that
+ * replaces a box holds all the boundary draws, its name included, with the
+ * members in the middle.
+ */
+export function groupOutline(group: Group): BBox {
+	const contents = groupContents(group)
+	const labelHeight = 30  // Space for the group label at bottom
+	const width = Math.max(contents.width, 200, group.box ? groupNameWidth(group) : 0)
+	return {
+		x: contents.x - groupPadding - (group.box ? (width - contents.width) / 2 : 0),
+		y: contents.y - groupPadding,
+		width: width + groupPadding * 2,
+		height: contents.height + groupPadding * 2 + labelHeight,
+	}
+}
+
+/** groupNameWidth returns the width of the name drawn on an outline. */
+function groupNameWidth({name}: Group): number {
+	const {"font-size": size, "font-weight": weight, "font-family": family} = SVG_STYLES.groupText
+	return measureSVGText(name, {"font-size": String(size), "font-weight": weight, "font-family": family}).width
 }
 
 function findClosestSegment(graph: GraphData, p: Point) {

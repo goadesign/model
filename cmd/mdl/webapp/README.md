@@ -270,15 +270,22 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   containers. The containers proposed in such a system are drawn together
   inside it, one above another over a saved layout, and the system becomes the
   boundary around them: a new Notifier in Orders is drawn inside Orders, where
-  Orders was. The outline needs more room than the box. When it, its name or a
-  shape in it would reach another element or boundary there, all of it goes
-  past the others instead. The outline of Orders keeps the badge, mark,
-  emphasis and selection of the box, and a click on its name selects Orders.
-  Other boundaries cannot be selected. Moving what is proposed in Orders does
-  not change where the saved layout has Orders: the box is back there when the
-  proposal is gone, over anything the user put there meanwhile. A bend saved
-  for a relationship of Orders also stays where it is. `resetLayout` saves the
-  middle of the outline as the place of Orders.
+  Orders was. The outline has room for the name of Orders and for the whole
+  shape of everything proposed in it, so it is larger than the box. When it
+  would reach another element or boundary there, all of it goes past the others
+  instead. The outline of Orders keeps the badge, mark, emphasis and selection
+  of the box, and a click on its name selects Orders. Other boundaries cannot
+  be selected. Moving what is proposed in Orders does not change where the
+  saved layout has Orders: the box is back there when the proposal is gone,
+  over anything the user put there meanwhile. A bend saved for a relationship
+  of Orders also stays where it is. `resetLayout` saves the middle of what is
+  proposed in Orders as the place of Orders, so Notifier is still there when
+  the saved layout is opened again. Several elements are one above another
+  there. When the name of Orders is longer than Notifier is wide, the saved
+  place can be further to one side, so that the outline fits where it was. Once
+  the design has a container of Orders in the view, Orders is a boundary like
+  any other: over a saved layout, some shapes, such as a circle, are drawn past
+  its outline and over its name.
   A proposed relationship can name an element that the view draws as a
   boundary. It then ends on the outline.
   Proposed elements use the model's `Element` style, the style for their

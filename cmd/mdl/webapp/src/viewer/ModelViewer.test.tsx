@@ -14,6 +14,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 
 import {buildGraph} from "../graph-view/graph";
 import * as graphLayout from "../graph-view/layout";
+import {drawnBox, shapes} from "../graph-view/shapes";
 import {parseView} from "../parseModel";
 import {ModelViewer} from "./ModelViewer";
 import {ModelViewerHandle, ModelViewerProps} from "./types";
@@ -918,20 +919,54 @@ describe("a proposal for a software system of a container view", () => {
 		expect(places()).toEqual(moved);
 	});
 
-	it("saves the middle of its outline as the place of the system when the layout is reset", async () => {
+	it.each([
+		{proposed: ["picker"], at: [[1200, 0]]},
+		// Its name takes 392: the outline then starts where the automatic layout put it, at 1000.
+		{proposed: ["picker"], name: "Warehouse and distribution of the northern region", at: [[1221, 0]]},
+		// The automatic layout puts them beside each other, and a saved one puts them one above another.
+		{proposed: ["picker", "packer"], at: [[1400, -130], [1400, 130]]},
+	])("keeps the place of $proposed when the layout is reset and opened again, in $name", async ({proposed: keys, name = "Warehouse", at}) => {
 		const ref = createRef<ModelViewerHandle>();
 		const onSaveLayout = vi.fn();
 		const autoLayout = graphLayout.autoLayout;
 		vi.spyOn(graphLayout, "autoLayout").mockImplementation(async (graph, options) => ({
 			...await autoLayout(graph, options),
-			groups: [{id: "wh1", bounds: {x: 1000, y: -200, width: 400, height: 300}, titleBounds: {x: 1025, y: 60, width: 90, height: 20}}],
+			// The room it leaves around the elements is not the same on every side.
+			groups: [{id: "wh1", bounds: {x: 1000, y: -200, width: 900, height: 330}, titleBounds: {x: 1025, y: -190, width: 90, height: 20}}],
 		}));
-		await mount({...base, onSaveLayout, proposed: picker}, ref);
+		const proposed = {...picker, elements: keys.map(key => ({key, name: key, kind: "Container", parentKey: "warehouse"}))};
+		const places = () => keys.map(key => position("proposed:" + key));
+		const modelJson = base.modelJson.replace('"name":"Warehouse"', JSON.stringify({name}).slice(1, -1));
+		await mount({...base, modelJson, onSaveLayout, proposed}, ref);
 		await act(async () => { await ref.current.resetLayout(); });
-		const arranged = onSaveLayout.mock.lastCall[1];
-		expect(arranged.warehouse).toEqual({x: 1200, y: -50});
-		await mount({...base, onSaveLayout, layoutJson: JSON.stringify({containers: arranged})});
-		expect(position("wh1")).toEqual([1200, -50]);
+		expect(places()).toEqual(keys.map((_, index) => [1200 + index * 400, 0]));
+		const layoutJson = JSON.stringify({containers: onSaveLayout.mock.lastCall[1]});
+		act(() => root.render(null));
+		await mount({...base, modelJson, onSaveLayout, layoutJson, proposed});
+		expect(places()).toEqual(at);
+		expect(outlines()[name].left).toBeGreaterThanOrEqual(1000);
+		await mount({...base, modelJson, onSaveLayout, layoutJson});
+		expect(position("wh1")).toEqual([at[0][0], 0]);
+	});
+
+	it.each(Object.keys(shapes))("holds a %s and its own name in its outline", async shape => {
+		const next = JSON.parse(base.modelJson);
+		next.model.softwareSystems[1].name = "Warehouse and distribution of the northern region";
+		next.views.styles = {elements: [{tag: "Shaped", shape}]};
+		await mount({...base, modelJson: JSON.stringify(next), proposed: {
+			...picker, elements: [{...picker.elements[0], tags: ["Shaped"]}],
+		}});
+		const {left, right: end, top, bottom} = outlines()[next.model.softwareSystems[1].name];
+		const drawn = drawnBox({width: 280, height: 180, style: {shape}}, {x: 1000, y: 0});
+		const [x, y] = position("proposed:picker");
+		const box = {left: drawn.x + x - 1000, top: drawn.y + y, right: drawn.x + drawn.width + x - 1000, bottom: drawn.y + drawn.height + y};
+		expect([box.left - left, end - box.right, box.top - top].every(room => room >= 25 - 1e-6)).toBe(true);
+		const name = [...container.querySelectorAll("g.group text")].find(text => text.textContent.startsWith("Warehouse"));
+		// The name is below the shape, between the sides of the outline.
+		expect(Number(name.getAttribute("y"))).toBeGreaterThan(box.bottom);
+		expect(Number(name.getAttribute("y"))).toBeLessThan(bottom);
+		expect(Number(name.getAttribute("x"))).toBeGreaterThanOrEqual(left);
+		expect(Number(name.getAttribute("x")) + name.textContent.length * 8).toBeLessThanOrEqual(end);
 	});
 
 	it("lays out every container proposed in the system inside its outline", async () => {

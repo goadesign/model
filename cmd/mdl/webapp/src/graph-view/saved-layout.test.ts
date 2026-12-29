@@ -1,6 +1,6 @@
 import {beforeEach, describe, expect, it, vi} from "vitest";
 
-import {GraphData} from "./graph";
+import {GraphData, groupOutline} from "./graph";
 import {applySavedLayout, bendsApart} from "./saved-layout";
 
 // Placement uses the fixed box sizes; browser tests verify measured text.
@@ -54,16 +54,19 @@ describe("a boundary around what is proposed in a box", () => {
 		{when: "an element is right below its outline", bank: {x: 900, y: 436}, at: [[900, 200]]},
 		{when: "an element below reaches its outline", bank: {x: 900, y: 434}, at: [[900, 719]]},
 		{when: "an element beside it reaches its outline", bank: {x: 1200, y: 200}, at: [[900, 540]]},
-		{when: "an element beside it reaches its name", bank: {x: 1240, y: 200}, name: "Warehouse and distribution of the region", at: [[900, 540]]},
-		{when: "an element reaches a shape drawn over its outline", bank: {x: 900, y: -20}, shape: "Circle", at: [[900, 565]]},
+		{when: "an element beside it is clear of its name", bank: {x: 1226, y: 200}, name: "Warehouse and distribution of the region", at: [[900, 200]]},
+		{when: "an element beside it reaches its name", bank: {x: 1224, y: 200}, name: "Warehouse and distribution of the region", at: [[900, 540]]},
+		{when: "an element is right above the outline of a circle", bank: {x: 900, y: -56}, shapes: ["Circle"], at: [[900, 200]]},
+		{when: "an element above reaches the outline of a circle", bank: {x: 900, y: -54}, shapes: ["Circle"], at: [[900, 640]]},
 		{when: "another outline reaches it", bank: far, vault: {x: 900, y: 450}, at: [[900, 1285]]},
 		{when: "the boundary around another box reaches it", bank: far, vault: {x: 900, y: 450}, replaced: true, at: [[900, 1285]]},
-		{when: "it holds two elements", bank: far, parts: 2, at: [[900, 70], [900, 330]]},
-		{when: "it holds two elements and an element reaches it", bank: {x: 900, y: 500}, parts: 2, at: [[900, 785], [900, 1045]]},
+		{when: "it holds two elements", bank: far, shapes: ["RoundedBox", "RoundedBox"], at: [[900, 70], [900, 330]]},
+		{when: "it holds a circle above another element", bank: far, shapes: ["Circle", "RoundedBox"], at: [[900, 70], [900, 380]]},
+		{when: "it holds two elements and an element reaches it", bank: {x: 900, y: 500}, shapes: ["RoundedBox", "RoundedBox"], at: [[900, 785], [900, 1045]]},
 		{when: "it is left of and above the origin", bank: {x: -400, y: -400}, warehouse: {x: -900, y: -900}, at: [[-900, -900]]},
 		{when: "the box has no place yet", bank: far, warehouse: undefined, at: [[25, 1285]]},
 	])("goes where the box was, or whole past the others, when $when", (
-		{bank, vault, replaced = false, name = "Warehouse", shape = "RoundedBox", parts = 1, at, ...given},
+		{bank, vault, replaced = false, name = "Warehouse", shapes = ["RoundedBox"], at, ...given},
 	) => {
 		const warehouse = "warehouse" in given ? given.warehouse : {x: 900, y: 200};
 		const graph = new GraphData("view");
@@ -75,7 +78,7 @@ describe("a boundary around what is proposed in a box", () => {
 		}
 		graph.identities = {nodes: model.map(id => ({id})), edges: []};
 		const boundary = graph.drawAsBoundary(graph.nodesMap.get("warehouse"), "warehouse");
-		const proposed = Array.from({length: parts}, (_, index) => {
+		const proposed = shapes.map((shape, index) => {
 			graph.addNode(`part${index}`, "Part", "", "", {shape});
 			return graph.nodesMap.get(`part${index}`);
 		});
@@ -91,6 +94,14 @@ describe("a boundary around what is proposed in a box", () => {
 		expect(graph.exportLayout()).toMatchObject(saved);
 		expect("warehouse" in graph.exportLayout()).toBe(warehouse !== undefined);
 	});
+});
+
+it("leaves the outline of a boundary of the model as it is in diagrams already arranged", () => {
+	const graph = new GraphData("view");
+	graph.addNode("db", "Db", "", "", {shape: "Circle"});
+	graph.addGroup("shop", "A shop with a name longer than its outline is wide", ["db"], {});
+	Object.assign(graph.nodesMap.get("db"), {x: 0, y: 0});
+	expect(groupOutline(graph.groupsMap.get("shop"))).toEqual({x: -165, y: -115, width: 330, height: 260});
 });
 
 describe("a relationship with a boundary", () => {

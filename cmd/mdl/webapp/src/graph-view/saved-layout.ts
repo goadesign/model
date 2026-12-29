@@ -1,6 +1,6 @@
 // A saved spatial view keeps its positions and routes in the editor and SVG.
 import {
-	type Edge, edgeLabelGap, edgeLabelSize, encloses, type GraphData, type Group, groupExtent, groupOutline, isGroup,
+	type Edge, edgeLabelGap, edgeLabelSize, encloses, type GraphData, type Group, groupContents, groupOutline, isGroup,
 	type LayoutDirection, type Node,
 } from "./graph";
 import {type BBox} from "./constants";
@@ -44,7 +44,7 @@ export function drawnParts(graph: GraphData): DrawnPart[] {
 	return [
 		...graph.nodes().filter(node => !replaced.some(group => group.nodes.includes(node)))
 			.map(node => ({id: node.id, members: [node], area: drawnBox(node, node)})),
-		...replaced.map(group => ({id: group.id, members: nodesOf(group), area: groupExtent(group)})),
+		...replaced.map(group => ({id: group.id, members: nodesOf(group), area: groupOutline(group)})),
 	];
 }
 
@@ -76,7 +76,7 @@ export function applySavedLayout(
 	const layout: SavedLayout = {...loaded.layout};
 	const replaced = [...graph.groupsMap.values()].filter(group => group.box);
 	const drawn = ({id, x, y}: Box) => graph.nodesMap.has(id)
-		? drawnBox(graph.nodesMap.get(id), {x, y}) : groupExtent(graph.groupsMap.get(id));
+		? drawnBox(graph.nodesMap.get(id), {x, y}) : groupOutline(graph.groupsMap.get(id));
 	const placed: Box[] = [...placedIDs].filter(id => graph.nodesMap.has(id)).map(id => {
 		const node = graph.nodesMap.get(id);
 		const position = loaded.layout[id] as Position;
@@ -104,17 +104,17 @@ export function applySavedLayout(
 		const before = boundary.nodes.map(({id}) => proposed?.nodes.get(id));
 		if (before.every(place => place?.boundary === boundary)) {
 			boundary.nodes.forEach((node, index) => Object.assign(node, {x: before[index].x, y: before[index].y}));
-			const area = groupExtent(boundary);
+			const area = groupOutline(boundary);
 			if (!placed.some(other => !before[0].covers.has(other.id) && boxesOverlap(drawn(other), area))) {
 				kept.add(boundary);
 				boundary.nodes.forEach(({id}) => placedIDs.add(id));
 			}
 		}
 		if (!kept.has(boundary)) {
-			stack(nodesOf(boundary), loaded.layout[boundary.id] as Position ?? {x: 0, y: 0});
+			stack(boundary, loaded.layout[boundary.id] as Position ?? {x: 0, y: 0});
 		}
 		if (kept.has(boundary) || placedIDs.has(boundary.id)) {
-			placed.push({id: boundary.id, ...centerBox(groupExtent(boundary))});
+			placed.push({id: boundary.id, ...centerBox(groupOutline(boundary))});
 		}
 	}
 	for (const edge of graph.edges) {
@@ -128,7 +128,7 @@ export function applySavedLayout(
 	const placedParts = new Set(placed.map(({id}) => id));
 	const unplaced: UnplacedNode[] = [
 		...graph.nodes().filter(node => !replaced.some(group => group.nodes.includes(node))),
-		...replaced.map(group => ({id: group.id, ...centerBox(groupExtent(group))})),
+		...replaced.map(group => ({id: group.id, ...centerBox(groupOutline(group))})),
 	].filter(({id}) => !placedParts.has(id)).map(({id, width, height}) => ({id, width, height, neighbors: neighborsOf(id)}));
 	const added = placeNewNodes(placed, unplaced, direction, nodeGap);
 	for (const node of graph.nodes()) {
@@ -188,8 +188,8 @@ export function applySavedLayout(
 	return bent;
 }
 
-/** moveTo moves the members of a part together, until the center of its area is at the given point. */
-function moveTo({members, area}: DrawnPart, {x, y}: Position): void {
+/** moveTo moves nodes together, until the center of the area they are in is at the given point. */
+function moveTo({members, area}: Pick<DrawnPart, "members" | "area">, {x, y}: Position): void {
 	const center = centerBox(area);
 	for (const node of members) {
 		Object.assign(node, {x: node.x + x - center.x, y: node.y + y - center.y});
@@ -197,16 +197,19 @@ function moveTo({members, area}: DrawnPart, {x, y}: Position): void {
 }
 
 /**
- * stack puts nodes one above another, centered on a point. The label of a
- * relationship between two of them then has room beside its line.
+ * stack puts the members of a boundary one above another, with their middle on
+ * a point. The label of a relationship between two of them then has room beside
+ * its line.
  */
-function stack(nodes: Node[], center: Position): void {
-	const height = nodes.reduce((sum, node) => sum + node.height, nodeGap * (nodes.length - 1));
-	let top = center.y - height / 2;
-	for (const node of nodes) {
-		Object.assign(node, {x: center.x, y: top + node.height / 2});
-		top += node.height + nodeGap;
+function stack(boundary: Group, center: Position): void {
+	const members = nodesOf(boundary);
+	let top = 0;
+	for (const node of members) {
+		const shape = drawnBox(node, {x: 0, y: 0});
+		Object.assign(node, {x: 0, y: top - shape.y});
+		top += shape.height + nodeGap;
 	}
+	moveTo({members, area: groupContents(boundary)}, center);
 }
 
 /** nodesOf returns end itself, or every node inside it when it is a boundary. */
