@@ -1,8 +1,9 @@
 // A saved spatial view keeps its positions and routes in the editor and SVG.
 import {
-	type Edge, edgeLabelGap, edgeLabelSize, encloses, type GraphData, type Group, groupOutline, isGroup, type LayoutDirection,
-	type Node,
+	type Edge, edgeLabelGap, edgeLabelSize, encloses, type GraphData, type Group, groupExtent, groupOutline, isGroup,
+	type LayoutDirection, type Node,
 } from "./graph";
+import {type BBox} from "./constants";
 import {boxesOverlap, centerBox, nearestBorderPoint, uncenterBox} from "./intersect";
 import {drawnBox} from "./shapes";
 import {
@@ -19,7 +20,7 @@ const edgeGap = 90;
 export interface ProposedLayout {
 	/**
 	 * nodes gives each node its position, the boundary it is drawn inside and
-	 * the nodes it may cover. It is placed as a new node if it would cover another.
+	 * the parts it may cover. It is placed as a new node if it would cover another.
 	 */
 	nodes: Map<string, Position & {boundary?: Group; covers: ReadonlySet<string>}>;
 	/** routes gives layout entries for each relationship, used while both its ends keep their position. */
@@ -27,11 +28,34 @@ export interface ProposedLayout {
 }
 
 /**
+ * DrawnPart is what the viewer places as one: a node, or a boundary that
+ * replaces a box together with the elements proposed in it.
+ */
+interface DrawnPart {
+	id: string;
+	members: Node[];
+	/** area is the box around all it draws, from its top left corner. */
+	area: BBox;
+}
+
+/** drawnParts returns the parts of the graph where they are now. */
+export function drawnParts(graph: GraphData): DrawnPart[] {
+	const replaced = [...graph.groupsMap.values()].filter(group => group.box);
+	return [
+		...graph.nodes().filter(node => !replaced.some(group => group.nodes.includes(node)))
+			.map(node => ({id: node.id, members: [node], area: drawnBox(node, node)})),
+		...replaced.map(group => ({id: group.id, members: nodesOf(group), area: groupExtent(group)})),
+	];
+}
+
+/**
  * applySavedLayout imports saved positions and bends. It places new nodes
  * around the saved ones, and returns the relationships it routed automatically.
  * boundaries names the boundary a proposed node belongs to: a new one is never
- * drawn on the outline of another boundary. An undefined result leaves
- * placement to the caller's automatic layout, and proposed unused.
+ * drawn on the outline of another boundary. A boundary that replaces a box
+ * takes its place, or goes past the others when it would cover one there. An
+ * undefined result leaves placement to the caller's automatic layout, and
+ * proposed unused.
  */
 export function applySavedLayout(
 	graph: GraphData,
@@ -50,13 +74,18 @@ export function applySavedLayout(
 	}
 
 	const layout: SavedLayout = {...loaded.layout};
-	const drawn = ({id, x, y}: Box) => drawnBox(graph.nodesMap.get(id), {x, y});
-	const placed: Box[] = Array.from(placedIDs, id => {
+	const replaced = [...graph.groupsMap.values()].filter(group => group.box);
+	const drawn = ({id, x, y}: Box) => graph.nodesMap.has(id)
+		? drawnBox(graph.nodesMap.get(id), {x, y}) : groupExtent(graph.groupsMap.get(id));
+	const placed: Box[] = [...placedIDs].filter(id => graph.nodesMap.has(id)).map(id => {
 		const node = graph.nodesMap.get(id);
 		const position = loaded.layout[id] as Position;
 		return {id, x: position.x, y: position.y, width: node.width, height: node.height};
 	});
 	for (const [id, {x, y, boundary, covers}] of proposed?.nodes ?? []) {
+		if (boundary?.box) {
+			continue;
+		}
 		const node = graph.nodesMap.get(id);
 		const box: Box = {id, x, y, width: node.width, height: node.height};
 		if (placed.some(other => !covers.has(other.id) && boxesOverlap(drawn(other), drawn(box)))) {
@@ -69,48 +98,82 @@ export function applySavedLayout(
 			boundary.nodes.push(node);
 		}
 	}
+	// kept lists the boundaries drawn where they were before, over what they covered there.
+	const kept = new Set<Group>();
+	for (const boundary of replaced) {
+		const before = boundary.nodes.map(({id}) => proposed?.nodes.get(id));
+		if (before.every(place => place?.boundary === boundary)) {
+			boundary.nodes.forEach((node, index) => Object.assign(node, {x: before[index].x, y: before[index].y}));
+			const area = groupExtent(boundary);
+			if (!placed.some(other => !before[0].covers.has(other.id) && boxesOverlap(drawn(other), area))) {
+				kept.add(boundary);
+				boundary.nodes.forEach(({id}) => placedIDs.add(id));
+			}
+		}
+		if (!kept.has(boundary)) {
+			stack(nodesOf(boundary), loaded.layout[boundary.id] as Position ?? {x: 0, y: 0});
+		}
+		if (kept.has(boundary) || placedIDs.has(boundary.id)) {
+			placed.push({id: boundary.id, ...centerBox(groupExtent(boundary))});
+		}
+	}
 	for (const edge of graph.edges) {
 		if ([edge.from, edge.to].flatMap(nodesOf).every(node => placedIDs.has(node.id))) {
 			Object.assign(layout, proposed?.routes.get(edge.id));
 		}
 	}
-	const unplaced: UnplacedNode[] = graph.nodes()
-		.filter(node => !placedIDs.has(node.id))
-		.map(node => ({
-			id: node.id,
-			width: node.width,
-			height: node.height,
-			neighbors: graph.edges
-				.filter(edge => edge.from === node || edge.to === node)
-				.flatMap(edge => nodesOf(edge.from === node ? edge.to : edge.from))
-				.map(({id}) => id),
-		}));
-	for (const [id, position] of placeNewNodes(placed, unplaced, direction, nodeGap)) {
-		layout[id] = position;
-	}
-	// A new proposed node that is on the outline of a boundary it does not
-	// belong to goes past every outline instead.
+	const partID = (end: Node | Group) => replaced.find(group => encloses(group, end))?.id ?? end.id;
+	const neighborsOf = (id: string) => graph.edges.flatMap(({from, to}) =>
+		partID(from) === id ? nodesOf(to).map(partID) : partID(to) === id ? nodesOf(from).map(partID) : []);
+	const placedParts = new Set(placed.map(({id}) => id));
+	const unplaced: UnplacedNode[] = [
+		...graph.nodes().filter(node => !replaced.some(group => group.nodes.includes(node))),
+		...replaced.map(group => ({id: group.id, ...centerBox(groupExtent(group))})),
+	].filter(({id}) => !placedParts.has(id)).map(({id, width, height}) => ({id, width, height, neighbors: neighborsOf(id)}));
+	const added = placeNewNodes(placed, unplaced, direction, nodeGap);
 	for (const node of graph.nodes()) {
-		const {x, y} = layout[node.id] as Position;
+		const {x, y} = layout[node.id] as Position ?? added.get(node.id) ?? node;
 		Object.assign(node, {x, y});
 	}
+	for (const part of drawnParts(graph)) {
+		if (!graph.nodesMap.has(part.id) && added.has(part.id)) {
+			moveTo(part, added.get(part.id));
+		}
+	}
+
+	// A new proposed node on the outline of a boundary it does not belong to
+	// goes past every outline instead. So does a boundary that replaces a box:
+	// it needs more room than the box, and must not seem to hold its neighbors.
 	const outlines = [...graph.groupsMap.values()].filter(group => group.nodes.length > 0)
 		.map(group => ({group, box: {id: group.id, ...centerBox(groupOutline(group))}}));
 	const modelIDs = new Set(graph.identities.nodes.map(node => node.id));
-	const misplaced = unplaced.filter(({id}) => {
-		const node = graph.nodesMap.get(id);
-		return !modelIDs.has(id) && outlines.some(({group, box}) =>
-			!encloses(group, boundaries?.get(node)) && boxesOverlap(uncenterBox(box), drawnBox(node, node)));
-	});
-	const others = graph.nodes().filter(node => !misplaced.some(({id}) => id === node.id))
-		.map(node => ({id: node.id, ...centerBox(drawnBox(node, node))}));
-	// Each one is placed by the box it is drawn in, whose center can differ from its own.
-	const boxes = new Map(misplaced.map(({id}) => [id, centerBox(drawnBox(graph.nodesMap.get(id), {x: 0, y: 0}))]));
-	const moved = misplaced.map(node => ({...node, width: boxes.get(node.id).width, height: boxes.get(node.id).height}));
-	for (const [id, {x, y}] of placeNewNodes([...others, ...outlines.map(({box}) => box)], moved, direction, nodeGap)) {
-		const position = {x: x - boxes.get(id).x, y: y - boxes.get(id).y};
-		layout[id] = position;
-		Object.assign(graph.nodesMap.get(id), position);
+	const parts = drawnParts(graph);
+	const misplaced = new Map<string, DrawnPart>();
+	for (const part of parts) {
+		const boundary = graph.nodesMap.has(part.id) ? undefined : graph.groupsMap.get(part.id);
+		if (boundary ? kept.has(boundary) : modelIDs.has(part.id) || placedParts.has(part.id)) {
+			continue;
+		}
+		const owner = boundary ?? boundaries?.get(part.members[0]);
+		const onOutline = outlines.some(({group, box}) =>
+			!encloses(group, owner) && !misplaced.has(group.id) && boxesOverlap(uncenterBox(box), part.area));
+		const onPart = boundary && parts.some(other =>
+			other !== part && !misplaced.has(other.id) && boxesOverlap(other.area, part.area));
+		if (onOutline || onPart) {
+			misplaced.set(part.id, part);
+		}
+	}
+	// The place of a box stays free: the boundary goes level with it.
+	const others = [
+		...outlines.map(({box}) => box),
+		...parts.filter(({id}) => !misplaced.has(id) || !graph.nodesMap.has(id)).map(({id, area}) => ({id, ...centerBox(area)})),
+	];
+	const past = placeNewNodes(others, [...misplaced.values()].map(({id, area: {width, height}}) => ({
+		id, width, height, neighbors: [id, ...neighborsOf(id)],
+	})), direction, nodeGap);
+	misplaced.forEach(part => moveTo(part, past.get(part.id)));
+	for (const {id, x, y} of graph.nodes()) {
+		layout[id] = {x, y};
 	}
 	const bent = new Set<string>();
 	const routed = new Set(graph.edges.filter(edge => edge.vertices?.length > 0).map(edge => edge.id));
@@ -123,6 +186,27 @@ export function applySavedLayout(
 	}
 	graph.importLayout(layout as Parameters<GraphData["importLayout"]>[0]);
 	return bent;
+}
+
+/** moveTo moves the members of a part together, until the center of its area is at the given point. */
+function moveTo({members, area}: DrawnPart, {x, y}: Position): void {
+	const center = centerBox(area);
+	for (const node of members) {
+		Object.assign(node, {x: node.x + x - center.x, y: node.y + y - center.y});
+	}
+}
+
+/**
+ * stack puts nodes one above another, centered on a point. The label of a
+ * relationship between two of them then has room beside its line.
+ */
+function stack(nodes: Node[], center: Position): void {
+	const height = nodes.reduce((sum, node) => sum + node.height, nodeGap * (nodes.length - 1));
+	let top = center.y - height / 2;
+	for (const node of nodes) {
+		Object.assign(node, {x: center.x, y: top + node.height / 2});
+		top += node.height + nodeGap;
+	}
 }
 
 /** nodesOf returns end itself, or every node inside it when it is a boundary. */

@@ -16,6 +16,7 @@ import {
 import {autoLayout, LayoutOptions, validateCurrentLayout} from "./layout";
 import {clearViewportPresentation} from "./viewport-presentation";
 import {drawSequence, SequenceStep} from "./sequence";
+import {measureSVGText} from "./svg-text";
 import {Undo} from "./undo";
 import {
 	ADD_LABEL_VERTEX,
@@ -73,6 +74,12 @@ export interface Group extends BBox {
 	style: NodeStyle;
 	layoutBounds?: BBox;
 	layoutTitleBounds?: BBox;
+	/**
+	 * box is set while the boundary replaces a node of the model, which it does
+	 * around elements proposed inside that node. It holds the position the
+	 * layout has for the node, if any, to draw it there again without them.
+	 */
+	box?: {x?: number; y?: number};
 }
 
 export interface NodeLink {
@@ -397,11 +404,12 @@ export class GraphData {
 		this.groupsMap.set(id, group)
 	}
 
-	/** drawAsBoundary draws a node as a boundary around members instead. Its edges then end on the outline. */
-	drawAsBoundary(node: Node, members: string[], key?: string): Group {
+	/** drawAsBoundary replaces a node by a boundary, still without members. The edges of the node then end on the outline. */
+	drawAsBoundary(node: Node, key: string): Group {
 		this.nodesMap.delete(node.id)
-		this.addGroup(node.id, node.title, members, {}, key)
+		this.addGroup(node.id, node.title, [], {}, key)
 		const group = this.groupsMap.get(node.id)
+		group.box = {}
 		this.edges.forEach(edge => {
 			if (edge.from === node) edge.from = group
 			if (edge.to === node) edge.to = group
@@ -475,6 +483,11 @@ export class GraphData {
 		}
 	}
 
+	/**
+	 * moveEdgeVertex moves a bend for the user, by a drag, a key, an alignment
+	 * or a distribution. The bend is then the user's, no longer an automatic
+	 * one. A call that leaves the bend in its place changes nothing.
+	 */
 	moveEdgeVertex(v: EdgeVertex, x: number, y: number, disableSnap: boolean = false, skipUndo: boolean = false) {
 		
 		if (this._snapToGrid && !disableSnap) {
@@ -491,6 +504,7 @@ export class GraphData {
 		this.clearResolvedLayout()
 		v.x = x;
 		v.y = y;
+		v.auto = false
 		this.redrawEdge(v.edge)
 		if (!skipUndo) {
 			this._undo.change()
@@ -613,8 +627,11 @@ export class GraphData {
 			this.moveNode(node, node.x + offsetX, node.y + offsetY, true, true) // Disable snap and undo during reset
 		})
 		
+		// The bends go with the drawing: one the layout placed stays automatic.
 		this.edgeVertices.forEach(vertex => {
-			this.moveEdgeVertex(vertex, vertex.x + offsetX, vertex.y + offsetY, true, true) // Disable snap and undo during reset
+			vertex.x += offsetX
+			vertex.y += offsetY
+			this.redrawEdge(vertex.edge)
 		})
 		
 		this._undo.change()
@@ -877,6 +894,9 @@ export class GraphData {
 	exportLayout(full = false) {
 		const ret: Layout = {}
 		this.nodes().forEach(n => ret[n.id] = {x: n.x, y: n.y})
+		this.groupsMap.forEach(({id, box}) => {
+			if (box?.x !== undefined) ret[id] = {x: box.x, y: box.y}
+		})
 		this.edges.forEach(e => {
 			if (!e.vertices) return
 			// Save all vertices (both user and auto-generated), preserving their properties
@@ -908,7 +928,7 @@ export class GraphData {
 		const held = new Set(this.identities.edges.filter(({id}) => !drawn.has(id))
 			.flatMap(({id}) => [`e-${id}`, `e-${id}-deleted`]))
 		for (const [k, v] of Object.entries(layout)) {
-			const n = this.nodesMap.get(k)
+			const n = this.nodesMap.get(k) ?? this.groupsMap.get(k)?.box
 			if (n) {
 				const point = requiredSavedPoint(k, v)
 				n.x = point.x
@@ -988,6 +1008,9 @@ export class GraphData {
 			group.y = placedGroup.bounds.y + placedGroup.bounds.height / 2
 			group.width = placedGroup.bounds.width
 			group.height = placedGroup.bounds.height
+			if (group.box) {
+				group.box = {x: group.x, y: group.y}
+			}
 		}
 
 		for (const placedEdge of auto.edges) {
@@ -1623,7 +1646,7 @@ export function encloses(end: Node | Group, inner: Node | Group | undefined): bo
  * where they are now, from its top left corner. The boundary has members.
  */
 export function groupOutline(group: Group): BBox {
-	let p0: Point = {x: 1e100, y: 1e100}, p1: Point = {x: 0, y: 0}
+	let p0: Point = {x: 1e100, y: 1e100}, p1: Point = {x: -1e100, y: -1e100}
 	group.nodes.map(member => isGroup(member) ? {...member, ...centerBox(groupOutline(member))} : member).forEach(n => {
 		const b = containedShapes.has((n as Node).style?.shape?.toLowerCase()) ? drawnBox(n, n) : uncenterBox(n)
 		p0.x = Math.min(p0.x, b.x)
@@ -1640,6 +1663,28 @@ export function groupOutline(group: Group): BBox {
 		y: p0.y - pad,
 		width: w + pad * 2,
 		height: h + pad * 2 + labelHeight,
+	}
+}
+
+/**
+ * groupExtent returns the box around everything a boundary draws: its outline,
+ * its name, which can be longer than the outline is wide, and the shapes of its
+ * members, some of which are drawn over the outline.
+ */
+export function groupExtent(group: Group): BBox {
+	const outline = groupOutline(group)
+	const {"font-size": size, "font-weight": weight, "font-family": family} = SVG_STYLES.groupText
+	const name = measureSVGText(group.name, {"font-size": String(size), "font-weight": weight, "font-family": family})
+	const boxes = [
+		outline,
+		{...outline, width: name.width + 2 * groupPadding},
+		...group.nodes.map(member => isGroup(member) ? groupExtent(member) : drawnBox(member, member)),
+	]
+	const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y))
+	return {
+		x, y,
+		width: Math.max(...boxes.map(box => box.x + box.width)) - x,
+		height: Math.max(...boxes.map(box => box.y + box.height)) - y,
 	}
 }
 
@@ -2234,10 +2279,8 @@ export function addCursorInteraction(
 		moveNode(h: Handle, x: number, y: number) {
 			if (data.nodesMap.has(h.id))
 				data.moveNode(h as Node, x, y)
-			else {
-				(h as EdgeVertex).auto = false
+			else
 				data.moveEdgeVertex(h as EdgeVertex, x, y)
-			}
 		},
 		boxSelection(box: DOMRect, add) {
 			if (data.sequence) return;

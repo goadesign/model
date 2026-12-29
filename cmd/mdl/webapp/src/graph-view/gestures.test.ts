@@ -173,6 +173,28 @@ describe("a drag", () => {
 		expect(selection()).toEqual(["shop"]);
 	});
 
+	it.each([
+		{by: "a drag", move: () => drop(bend()), auto: false},
+		{by: "the arrow keys", move: () => graph.moveSelected(25, 0), auto: false},
+		{by: "aligning tops", beside: ["bank"], move: () => graph.alignSelectionV(), auto: false},
+		{by: "aligning left edges", beside: ["shop"], move: () => graph.alignSelectionH(), auto: false},
+		{by: "distributing across", beside: ["shop", "guest"], move: () => graph.distributeSelectionH(), auto: false},
+		{by: "distributing down", beside: ["shop", "bank", "mail"], move: () => graph.distributeSelectionV(), auto: false},
+		{by: "distributing down when it is in its place", beside: ["bank", "mail"], move: () => graph.distributeSelectionV(), stays: true, auto: true},
+		{by: "moving the whole drawing", move: () => graph.alignTopLeft(), auto: true},
+	])("leaves a bend the layout placed automatic or makes it the user's after $by", ({beside = [], move, stays = false, auto}) => {
+		const vertex = graph.edgeVertices.get("v-pays-0");
+		vertex.auto = true;
+		graph.redrawEdge(vertex.edge);
+		press(bend());
+		beside.forEach(id => graph.setNodeSelected(graph.nodesMap.get(id), true));
+		const {x, y} = vertex;
+		move();
+		expect(vertex.x === x && vertex.y === y).toBe(stays);
+		expect(graph.exportLayout()["e-pays"]).toMatchObject([{x: vertex.x, y: vertex.y, auto}]);
+		expect(bend().classList.contains("auto")).toBe(auto);
+	});
+
 	it("tells each move and then that the drawing settled, and nothing when it pans", () => {
 		drop(node("bank"));
 		expect(arranged.mock.calls).toEqual([[false], [false], [true]]);

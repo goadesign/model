@@ -20,7 +20,7 @@ describe("a proposed node over a saved layout", () => {
 	it.each([
 		{when: "a shape of the model is drawn past its box", orders: {x: 0, y: 400}, shape: "Hexagon", at: 746.24},
 		{when: "boundaries are nested", orders: {x: 0, y: 400}, outer: true, at: 770},
-		{when: "the layout is left of and above the origin", api: {x: -5000, y: -5000}, orders: {x: -5000, y: -4600}, at: 225},
+		{when: "the layout is left of and above the origin", api: {x: -5000, y: -5000}, orders: {x: -5000, y: -4600}, at: -4340},
 		{when: "a new node of the model stretches a boundary", orders: {x: 800, y: 0}, added: true, at: 575},
 		{when: "only its own boundaries reach it, and stays", orders: {x: 800, y: 0}, added: true, outer: true, owned: true, at: 260},
 		{when: "it is drawn above and below its box", orders: {x: 0, y: 400}, style: {shape: "Hexagon"}, at: 746.24},
@@ -45,6 +45,51 @@ describe("a proposed node over a saved layout", () => {
 		expect(graph.nodesMap.get("api")).toMatchObject(api);
 		expect(graph.nodesMap.get("orders")).toMatchObject(orders);
 		expect(graph.nodesMap.get("proposed")[direction === "RIGHT" ? "x" : "y"]).toBeCloseTo(at);
+	});
+});
+
+describe("a boundary around what is proposed in a box", () => {
+	const far = {x: 0, y: 1000};
+	it.each([
+		{when: "an element is right below its outline", bank: {x: 900, y: 436}, at: [[900, 200]]},
+		{when: "an element below reaches its outline", bank: {x: 900, y: 434}, at: [[900, 719]]},
+		{when: "an element beside it reaches its outline", bank: {x: 1200, y: 200}, at: [[900, 540]]},
+		{when: "an element beside it reaches its name", bank: {x: 1240, y: 200}, name: "Warehouse and distribution of the region", at: [[900, 540]]},
+		{when: "an element reaches a shape drawn over its outline", bank: {x: 900, y: -20}, shape: "Circle", at: [[900, 565]]},
+		{when: "another outline reaches it", bank: far, vault: {x: 900, y: 450}, at: [[900, 1285]]},
+		{when: "the boundary around another box reaches it", bank: far, vault: {x: 900, y: 450}, replaced: true, at: [[900, 1285]]},
+		{when: "it holds two elements", bank: far, parts: 2, at: [[900, 70], [900, 330]]},
+		{when: "it holds two elements and an element reaches it", bank: {x: 900, y: 500}, parts: 2, at: [[900, 785], [900, 1045]]},
+		{when: "it is left of and above the origin", bank: {x: -400, y: -400}, warehouse: {x: -900, y: -900}, at: [[-900, -900]]},
+		{when: "the box has no place yet", bank: far, warehouse: undefined, at: [[25, 1285]]},
+	])("goes where the box was, or whole past the others, when $when", (
+		{bank, vault, replaced = false, name = "Warehouse", shape = "RoundedBox", parts = 1, at, ...given},
+	) => {
+		const warehouse = "warehouse" in given ? given.warehouse : {x: 900, y: 200};
+		const graph = new GraphData("view");
+		const saved = {api: {x: 0, y: -300}, bank, ...vault && {vault}, ...warehouse && {warehouse}};
+		const model = ["api", "bank", ...vault ? ["vault"] : [], "warehouse"];
+		model.forEach(id => graph.addNode(id, id === "warehouse" ? name : id, "", "", {}));
+		if (vault && !replaced) {
+			graph.addGroup("treasury", "Treasury", ["vault"], {});
+		}
+		graph.identities = {nodes: model.map(id => ({id})), edges: []};
+		const boundary = graph.drawAsBoundary(graph.nodesMap.get("warehouse"), "warehouse");
+		const proposed = Array.from({length: parts}, (_, index) => {
+			graph.addNode(`part${index}`, "Part", "", "", {shape});
+			return graph.nodesMap.get(`part${index}`);
+		});
+		boundary.nodes.push(...proposed);
+		if (replaced) {
+			graph.addNode("safe", "Safe", "", "", {});
+			graph.drawAsBoundary(graph.nodesMap.get("vault"), "vault").nodes.push(graph.nodesMap.get("safe"));
+		}
+		applySavedLayout(graph, saved, "DOWN", undefined, new Map(proposed.map(node => [node, boundary])));
+		expect(proposed.map(({x, y}) => [x, y])).toEqual(at);
+		expect(graph.nodesMap.get("safe") ?? {}).toMatchObject(replaced ? vault : {});
+		// Everything saved keeps its place, the box that is not drawn included.
+		expect(graph.exportLayout()).toMatchObject(saved);
+		expect("warehouse" in graph.exportLayout()).toBe(warehouse !== undefined);
 	});
 });
 

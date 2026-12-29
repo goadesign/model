@@ -874,18 +874,64 @@ describe("a proposal for a software system of a container view", () => {
 		expect(onSaveLayout).not.toHaveBeenCalled();
 	});
 
-	it("saves where the user puts the first container as the place of the system", async () => {
+	it.each([
+		{when: "it has room there", db: [500, 400], at: [1000, 0]},
+		// Db is 40 below the box: on the outline, which is 55 lower. Below everything is the outline of Shop, at 545.
+		{when: "it has no room there", db: [1000, 220], at: [1000, 740]},
+	])("keeps the saved place of the system while its proposal is moved, when $when", async ({db, at}) => {
 		const onSaveLayout = vi.fn();
-		await mount({...base, onSaveLayout, proposed: picker});
-		right("proposed:picker");
-		const at = position("proposed:picker");
-		expect(at[0]).toBeGreaterThan(1000);
-		const [arranged] = onSaveLayout.mock.lastCall.slice(1);
-		expect(Object.keys(arranged).sort()).toEqual(["db", "gateway", "orders", "warehouse"]);
-		await mount({...base, onSaveLayout, proposed: picker, layoutJson: JSON.stringify({containers: arranged}), modelJson: warehouse()});
+		const places = {gateway: [0, 0], orders: [0, 400], db, warehouse: [1000, 0]};
+		const given = {...base, layoutJson: layout("containers", places), onSaveLayout};
+		await mount({...given, proposed: picker});
 		expect(position("proposed:picker")).toEqual(at);
+		right("proposed:picker");
+		const moved = position("proposed:picker");
+		expect(moved[0]).toBeGreaterThan(at[0]);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+
+		// Moving an element of the model saves the layout, without the proposal.
+		right("or2");
+		const arranged = onSaveLayout.mock.lastCall[1];
+		expect(arranged).toMatchObject({warehouse: {x: 1000, y: 0}});
+		expect(Object.keys(arranged).sort()).toEqual(["db", "gateway", "orders", "warehouse"]);
+		const reopened = {...given, layoutJson: JSON.stringify({containers: arranged})};
+		await mount({...reopened, proposed: picker, modelJson: warehouse() + " "});
+		expect(position("proposed:picker")).toEqual(moved);
+		await mount(reopened);
+		expect([position("wh1"), position("db")]).toEqual([[1000, 0], db]);
+	});
+
+	it("leaves the proposals of a system where the user puts them, over another element too", async () => {
+		const given = {
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], warehouse: [-340, 0]}),
+			onSaveLayout: vi.fn(),
+			proposed: {...picker, elements: [...picker.elements, {key: "packer", name: "Packer", kind: "Container", parentKey: "wh1"}]},
+		};
+		const places = () => ["proposed:picker", "proposed:packer"].map(position);
+		await mount({...given, modelJson: warehouse()});
+		expect(places()).toEqual([[-340, -130], [-340, 130]]);
+		right("proposed:packer");
+		const moved = places();
+		// The outline now reaches the gateway. Drawing the view again changes nothing.
+		expect(outlines().Warehouse.right).toBeGreaterThan(-140);
+		await mount({...given, modelJson: warehouse() + " "});
+		expect(places()).toEqual(moved);
+	});
+
+	it("saves the middle of its outline as the place of the system when the layout is reset", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		const onSaveLayout = vi.fn();
+		const autoLayout = graphLayout.autoLayout;
+		vi.spyOn(graphLayout, "autoLayout").mockImplementation(async (graph, options) => ({
+			...await autoLayout(graph, options),
+			groups: [{id: "wh1", bounds: {x: 1000, y: -200, width: 400, height: 300}, titleBounds: {x: 1025, y: 60, width: 90, height: 20}}],
+		}));
+		await mount({...base, onSaveLayout, proposed: picker}, ref);
+		await act(async () => { await ref.current.resetLayout(); });
+		const arranged = onSaveLayout.mock.lastCall[1];
+		expect(arranged.warehouse).toEqual({x: 1200, y: -50});
 		await mount({...base, onSaveLayout, layoutJson: JSON.stringify({containers: arranged})});
-		expect(position("wh1")).toEqual(at);
+		expect(position("wh1")).toEqual([1200, -50]);
 	});
 
 	it("lays out every container proposed in the system inside its outline", async () => {

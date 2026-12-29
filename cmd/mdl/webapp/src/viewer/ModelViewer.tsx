@@ -26,8 +26,7 @@ import {
 } from "../graph-view/viewport-presentation";
 import {sequenceStepID} from "../graph-view/sequence";
 import {boxesOverlap} from "../graph-view/intersect";
-import {applySavedLayout, bendsApart, ProposedLayout} from "../graph-view/saved-layout";
-import {drawnBox} from "../graph-view/shapes";
+import {applySavedLayout, bendsApart, drawnParts, ProposedLayout} from "../graph-view/saved-layout";
 import {elementStyle, parseView, relationshipStyle} from "../parseModel";
 import {
 	Identities,
@@ -306,10 +305,7 @@ interface Drawing {
 	/** viewKey is the key of the view that is drawn. */
 	viewKey: string;
 	graph: GraphData;
-	/**
-	 * identities names the nodes and edges of the model. Proposals are not in
-	 * it, except one that takes the place of a box, under the name of the box.
-	 */
+	/** identities names the nodes and edges of the model. Proposals are not in it. */
 	identities: Identities;
 	/** ids gives the graph ID of a node or edge from its key (or ID). */
 	ids: Map<string, string>;
@@ -371,7 +367,7 @@ interface ShownView {
 interface DrawnProposals {
 	/** proposal is their content, as proposalText returns it. */
 	proposal: string;
-	/** nodes gives each element its position, the boundary it is inside and the nodes it covers. */
+	/** nodes gives each element its position, the boundary it is inside and what the part it is drawn with covers. */
 	nodes: Map<string, Position & {inside?: string; covers: string[]}>;
 	/** routes gives each relationship the nodes it connects, as endName returns them, and its layout entries by suffix. */
 	routes: Map<string, {ends: string[]; entries: Array<[suffix: string, value: unknown]>}>;
@@ -1208,14 +1204,17 @@ function drawnProposals(drawing: Drawing): DrawnProposals {
 	const layout = graph.exportLayout() as SavedLayout;
 	const own = new Set(ownBends(layout, bent));
 	const nodes: DrawnProposals["nodes"] = new Map();
-	for (const node of graph.nodes().filter(candidate => proposedIDs.has(candidate.id))) {
-		const boundary = boundaries.get(node);
-		nodes.set(tokens.get(node.id), {
-			x: node.x, y: node.y,
-			inside: boundary?.nodes.includes(node) ? boundaryName(boundary) : undefined,
-			covers: graph.nodes().filter(other => other !== node && boxesOverlap(drawnBox(other, other), drawnBox(node, node)))
-				.map(other => tokens.get(other.id)),
-		});
+	const parts = drawnParts(graph);
+	for (const part of parts) {
+		for (const node of part.members.filter(member => proposedIDs.has(member.id))) {
+			const boundary = boundaries.get(node);
+			nodes.set(tokens.get(node.id), {
+				x: node.x, y: node.y,
+				inside: boundary?.nodes.includes(node) ? boundaryName(boundary) : undefined,
+				covers: parts.filter(other => other !== part && boxesOverlap(other.area, part.area))
+					.map(other => tokens.get(other.id)),
+			});
+		}
 	}
 	const routes: DrawnProposals["routes"] = new Map();
 	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id) && !own.has(candidate.id))) {
@@ -1324,9 +1323,8 @@ function exportDiagram(
  * is unknown is left out.
  *
  * A container view draws a software system as a box until it shows one of its
- * containers. The first container proposed in such a system takes the place of
- * the box, which becomes the boundary around it. The layout keeps its position
- * under the name of the system, for when the proposal is gone.
+ * containers. The containers proposed in such a system are drawn inside a
+ * boundary that replaces the box.
  */
 function addProposed(
 	graph: GraphData,
@@ -1363,12 +1361,14 @@ function addProposed(
 		let boundary = boundaryNamed(element.parentKey);
 		const box = graph.nodesMap.get(ids.get(element.parentKey));
 		if (!boundary && box && systems.some(system => system.id === box.id)) {
-			const identity = graph.identities.nodes.find(candidate => candidate.id === box.id);
-			boundary = graph.drawAsBoundary(box, [id], identity.key);
-			Object.assign(identity, {id, key: tokenOf(identity), legacyIds: [box.id, ...(identity.legacyIds ?? [])]});
+			boundary = graph.drawAsBoundary(box, tokens.get(box.id));
 		}
 		if (boundary) {
-			boundaries.set(graph.nodesMap.get(id), boundary);
+			const node = graph.nodesMap.get(id);
+			boundaries.set(node, boundary);
+			if (boundary.box) {
+				boundary.nodes.push(node);
+			}
 		}
 		ids.set(element.key, id);
 		tokens.set(id, element.key);
@@ -1480,12 +1480,8 @@ function savedLayout(drawing: Drawing): SavedLayout {
  */
 function storedLayout(drawing: Drawing): SavedLayout {
 	const layout = drawing.graph.exportLayout() as SavedLayout;
-	const modelIDs = new Set(drawing.identities.nodes.map(node => node.id));
 	for (const id of drawing.proposedIDs) {
-		// The first element proposed in a box holds the position of the box.
-		if (!modelIDs.has(id)) {
-			delete layout[id];
-		}
+		delete layout[id];
 		delete layout["e-" + id];
 		delete layout["e-" + id + "-deleted"];
 	}
