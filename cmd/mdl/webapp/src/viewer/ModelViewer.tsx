@@ -328,8 +328,10 @@ interface Drawing {
 	bent: Set<string>;
 	/** saved is the last layout reported to the page, as JSON. */
 	saved: string;
-	/** arrangement is the last layout drawn, proposals included, as JSON. */
+	/** arrangement is the last layout drawn, proposals included, as JSON. It leaves out a drag under way. */
 	arrangement: string;
+	/** proposals is where arrangement has the proposals, in a view that has a layout. */
+	proposals?: DrawnProposals;
 	/**
 	 * fitted is how the drawing was last fitted to the viewer and the zoom
 	 * and position that gave it. While it still has them the user has not
@@ -451,7 +453,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		source.current.layout = incoming;
 		const current = drawing.current;
 		if (current && current.viewKey === viewKey && drawnAs(incoming, current)) {
-			source.current.proposals = drawnProposals(current);
+			source.current.proposals = current.proposals;
 		} else {
 			source.current.proposals = undefined;
 			source.current.revision += 1;
@@ -489,11 +491,14 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		// The next drawing starts from what is on screen, proposals included.
 		// The page only gets the part of it that belongs to the model.
 		const arrangement = JSON.stringify(current.graph.exportLayout());
-		if (arrangement !== current.arrangement && source.current.viewKey === current.viewKey) {
-			source.current.layout = layout;
-			source.current.proposals = drawnProposals(current);
+		if (arrangement !== current.arrangement) {
+			current.arrangement = arrangement;
+			current.proposals = drawnProposals(current);
+			if (source.current.viewKey === current.viewKey) {
+				source.current.layout = layout;
+				source.current.proposals = current.proposals;
+			}
 		}
-		current.arrangement = arrangement;
 		if (serialized === current.saved) {
 			return;
 		}
@@ -1143,6 +1148,7 @@ async function draw(
 		};
 		if (!graph.nameOnly) {
 			drawing.saved = JSON.stringify(savedLayout(drawing));
+			drawing.proposals = drawnProposals(drawing);
 		}
 		return {drawing, dispose};
 	} catch (failure) {
@@ -1399,15 +1405,17 @@ function placement(graph: GraphData): string {
 /**
  * drawnAs reports whether the saved layout says what the drawing shows: the
  * same place for every node of the model and the same route for every
- * relationship. Entries for nodes the drawing does not have do not count. A
- * drawing without nodes, or no saved layout, is never the same: there is
- * nothing to compare.
+ * relationship. Entries for nodes the drawing does not have do not count, and
+ * neither does a drag under way: the page may hand back the move before it, and
+ * drawing again would take the drag from the user. A drawing without nodes, or
+ * no saved layout, is never the same: there is nothing to compare.
  */
 function drawnAs(saved: SavedLayout | undefined, drawing: Drawing): boolean {
 	if (!saved || drawing.identities.nodes.length === 0) {
 		return false;
 	}
-	return canonical(loadSavedLayout(saved, drawing.identities).layout) === canonical(storedLayout(drawing));
+	const layout = (value: SavedLayout) => canonical(loadSavedLayout(value, drawing.identities).layout);
+	return drawing.saved !== "" && layout(saved) === layout(JSON.parse(drawing.saved));
 }
 
 /**

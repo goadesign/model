@@ -1823,6 +1823,105 @@ describe("moving nodes with the pointer", () => {
 		expect({place: classes("r1"), query: classes("r2")}).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"]});
 	});
 
+	describe("with a layout from the page while the user holds a drag", () => {
+		const context = {shop: {x: 700, y: 800}, customer: {x: 700, y: 1200}};
+		const layouts = {
+			containers: {gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400}, "e-query": [{x: 300, y: 650}]},
+			context,
+		};
+		const onSaveLayout = vi.fn();
+		/** moved is the layout the page got for a first move, which it stores while the user goes on. */
+		let moved: Record<string, unknown>;
+		/** first counts the drawings up to the held drag. */
+		let first: number;
+		const give = (given: object, props: Partial<ModelViewerProps> = {}) =>
+			mount({layoutJson: JSON.stringify({...layouts, ...given}), onSaveLayout, ...props});
+		const bend = () => container.querySelector('[id*="-v-r2-"]');
+		/** together selects every element with a box around them, from no selection, and returns one of them. */
+		const together = () => {
+			const svg = container.querySelector("svg");
+			act(() => {
+				svg.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true}));
+				pointer(svg, "pointerdown", -5000, -5000, {shiftKey: true});
+				pointer(document, "pointermove", 5000, 5000, {shiftKey: true});
+				pointer(document, "pointerup", 5000, 5000, {shiftKey: true});
+			});
+			return node("db");
+		};
+		const hold = (target: Element) => act(() => {
+			pointer(target, "pointerdown", 500, 400);
+			pointer(document, "pointermove", 560, 440);
+		});
+		const release = async () => {
+			act(() => {
+				pointer(document, "pointermove", 600, 480);
+				pointer(document, "pointerup", 600, 480);
+			});
+			await settle();
+		};
+
+		beforeEach(async () => {
+			onSaveLayout.mockClear();
+			await give({});
+			hold(node("gw2"));
+			await release();
+			moved = onSaveLayout.mock.calls[0][1];
+			first = drawingNumber();
+		});
+
+		it.each([
+			{held: "an element", target: () => node("db"), changed: ["db"]},
+			{held: "elements selected together", target: together, changed: ["db", "e-place", "e-query", "gateway", "orders"]},
+			{held: "a bend", target: bend, changed: ["e-query"]},
+		])("keeps the drag of $held when the page stores the move before it, or another view", async ({target, changed}) => {
+			hold(target());
+			await give({containers: moved});
+			await give({containers: moved, context: {...context, shop: {x: 900, y: 800}}});
+			await release();
+			expect(drawingNumber()).toBe(first);
+			expect(onSaveLayout).toHaveBeenCalledTimes(2);
+			const layout = onSaveLayout.mock.calls[1][1];
+			expect(Object.keys(layout).filter(name => JSON.stringify(layout[name]) !== JSON.stringify(moved[name])).sort()).toEqual(changed);
+		});
+
+		it.each<{end: string; given: () => object; props?: Partial<ModelViewerProps>; shown: () => unknown; at: unknown}>([
+			{
+				end: "another place for an element of the view",
+				given: () => ({containers: {...moved, db: {x: 900, y: 900}}}), shown: () => position("db"), at: [900, 900],
+			},
+			{end: "no layout for the view", given: () => ({containers: undefined}), shown: () => position("gw2"), at: [0, 0]},
+			{end: "another view", given: () => ({containers: moved}), props: {viewKey: "context"}, shown: () => position("s1"), at: [700, 800]},
+		])("draws $end instead of the drag", async ({given, props, shown, at}) => {
+			hold(node("db"));
+			await give(given(), props);
+			await release();
+			expect(drawingNumber()).toBe(first + 1);
+			expect(shown()).toEqual(at);
+			expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		});
+
+		it("puts everything back when the drag is taken away, also a proposal when the view is drawn again", async () => {
+			const proposed = {elements: [{key: "notifier", name: "Notifier", kind: "container" as const}], relationships: [] as never[]};
+			await give({containers: moved}, {proposed});
+			const places = () => ["db", "proposed:notifier"].map(position);
+			const before = places();
+			for (const id of ["db", "proposed:notifier"]) {
+				hold(node(id));
+				// A new text for the layout that is drawn: the same names in another order.
+				moved = Object.fromEntries(Object.entries(moved).reverse());
+				await give({containers: moved}, {proposed});
+				act(() => { pointer(document, "pointercancel", 560, 440); });
+				await settle();
+				expect(places()).toEqual(before);
+			}
+			const renamed = model();
+			renamed.model.softwareSystems[0].name = "Store";
+			await give({containers: moved}, {proposed, modelJson: JSON.stringify(renamed)});
+			expect(places()).toEqual(before);
+			expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		});
+	});
+
 	it("keeps the nodes the user selected together selected when the pointer is released", async () => {
 		await mount({layoutJson: layout("containers", saved), badges: {gateway: {label: "Checked", tone: "success"}}});
 		const svg = container.querySelector("svg");
