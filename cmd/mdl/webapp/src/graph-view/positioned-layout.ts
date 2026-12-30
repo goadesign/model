@@ -17,12 +17,13 @@ function atAnchor(
 	anchor: ReturnType<typeof calculateLabelPlacement>,
 	{width, height}: Pick<BBox, "width" | "height">,
 	side: number,
+	gap = edgeLabelGap,
 ): BBox {
 	if (anchor.orientation === "vertical") {
-		const x = side === 1 ? anchor.x + edgeLabelGap : anchor.x - width - edgeLabelGap;
+		const x = side === 1 ? anchor.x + gap : anchor.x - width - gap;
 		return {x, y: anchor.y - height / 2, width, height};
 	}
-	const y = side === 1 ? anchor.y - height - edgeLabelGap : anchor.y + edgeLabelGap;
+	const y = side === 1 ? anchor.y - height - gap : anchor.y + gap;
 	return {x: anchor.x - width / 2, y, width, height};
 }
 
@@ -103,7 +104,7 @@ function makeRoomForLabel(
 	return undefined;
 }
 
-/** nearbyLabelBoxes tries the opposite side first, then points along the route by distance. */
+/** nearbyLabelBoxes tries ordinary placements before moving farther from a diagonal. */
 function nearbyLabelBoxes(edge: Edge, points: Point[]): BBox[] {
 	const preferred = calculateLabelPlacement(points, (edge.style.position || 50) / 100, edge.from);
 	const size = edgeLabelSize(edge);
@@ -113,8 +114,23 @@ function nearbyLabelBoxes(edge: Edge, points: Point[]): BBox[] {
 	});
 	const distance = (point: Point) => Math.hypot(point.x - preferred.x, point.y - preferred.y);
 	anchors.sort((first, second) => distance(first) - distance(second));
-	return [atAnchor(preferred, size, -1), ...anchors.flatMap(anchor => [
-		atAnchor(anchor, size, 1),
-		atAnchor(anchor, size, -1),
-	])];
+	const diagonal = [preferred, ...anchors].flatMap(anchor => {
+		if (!anchor.segment) return [];
+		const {p, q} = anchor.segment;
+		const dx = Math.abs(q.x - p.x);
+		const dy = Math.abs(q.y - p.y);
+		// Across half the label, a sloping line can move past the ordinary gap.
+		// Leave the gap beyond that drift so the whole label clears its route.
+		const drift = anchor.orientation === "vertical"
+			? size.height / 2 * (dx / dy)
+			: size.width / 2 * (dy / dx);
+		if (drift < edgeLabelGap) return [];
+		const gap = drift + edgeLabelGap;
+		return [atAnchor(anchor, size, 1, gap), atAnchor(anchor, size, -1, gap)];
+	});
+	return [
+		atAnchor(preferred, size, -1),
+		...anchors.flatMap(anchor => [atAnchor(anchor, size, 1), atAnchor(anchor, size, -1)]),
+		...diagonal,
+	];
 }

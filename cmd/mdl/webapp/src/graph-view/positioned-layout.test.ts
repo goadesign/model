@@ -12,6 +12,7 @@ const textWidths = new Map([
 	["Consults Orders", 130], ["Consults Billing", 123],
 	["Lists orders", 110.328125], ["Files notes", 101.453125],
 	["Posts status", 115.984375], ["Lists bills", 86.828125],
+	["Charges the card", 138.0139],
 ]);
 
 vi.mock("./svg-text", () => ({
@@ -42,6 +43,29 @@ it("keeps labels for different targets clear after one box moves", () => {
 	expect(labels.size).toBe(2);
 	expect(boxesOverlap(labels.get(orders)!, labels.get(billing)!)).toBe(false);
 	expectLabelsClear(labels, boxes, routes);
+});
+
+it.each([
+	{direction: "shallow left", dx: -395, dy: 248.7, text: "Charges the card"},
+	{direction: "shallow right", dx: 395, dy: 248.7, text: "Charges the card"},
+	{direction: "steep left", dx: -320, dy: 500, text: "Charges the card\nWaits for bank\nRecords payment\n[HTTP]"},
+	{direction: "steep right", dx: 320, dy: 500, text: "Charges the card\nWaits for bank\nRecords payment\n[HTTP]"},
+])("clears the label of a $direction diagonal without rerouting it", ({dx, dy, text}) => {
+	const graph = new GraphData("containers", "Shop");
+	graph.addNode("orders", "Order Desk", "", "", {});
+	graph.addNode("payments", "Payments", "", "", {});
+	const charge = graph.addEdge("charge", "orders", "payments", text, undefined, {});
+	// This start and the first table entry reproduce the route after the captured drag.
+	const start = {x: 835, y: 363.15};
+	const end = {x: start.x + dx, y: start.y + dy};
+	const route = [start, end];
+	const routes = new Map([[charge, route]]);
+	expect(routeIntersectsRect([route], labelBox(charge, route))).toBe(true);
+
+	const labels = placePositionedLabels(routes, []);
+	expect(labels.size).toBe(1);
+	expectLabelsClear(labels, [], routes);
+	expect(route).toEqual([{x: 835, y: 363.15}, {x: 835 + dx, y: 363.15 + dy}]);
 });
 
 it.each(["free", "checked", "authored"] as const)("reopens repeated calls with %s labels", mode => {
