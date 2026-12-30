@@ -9,7 +9,15 @@ import {boxesOverlap} from "./intersect";
 /** labelBox places a label on either side of the segment that owns it. */
 export function labelBox(edge: Edge, points: Point[], side = 1): BBox {
 	const anchor = calculateLabelPlacement(points, (edge.style.position || 50) / 100, edge.from);
-	const {width, height} = edgeLabelSize(edge);
+	return atAnchor(anchor, edgeLabelSize(edge), side);
+}
+
+/** atAnchor places a box beside a point along the route. */
+function atAnchor(
+	anchor: ReturnType<typeof calculateLabelPlacement>,
+	{width, height}: Pick<BBox, "width" | "height">,
+	side: number,
+): BBox {
 	if (anchor.orientation === "vertical") {
 		const x = side === 1 ? anchor.x + edgeLabelGap : anchor.x - width - edgeLabelGap;
 		return {x, y: anchor.y - height / 2, width, height};
@@ -19,35 +27,63 @@ export function labelBox(edge: Edge, points: Point[], side = 1): BBox {
 }
 
 /**
- * placePositionedLabels places the labels of each set of parallel edges
- * together. An authored label anchor keeps its position. Free labels use the
- * usual side of their route when it leaves space for the other routes and
- * labels. A collision on both sides stays visible to geometry validation.
+ * placePositionedLabels keeps checked and authored placements, then reserves
+ * authored distances along the route and ordinary positions that still fit.
+ * Free labels look beside their own route for a place clear of nodes, titles,
+ * routes and other labels.
  */
-export function placePositionedLabels(routes: ReadonlyMap<Edge, Point[]>): Map<Edge, BBox> {
+export function placePositionedLabels(
+	routes: ReadonlyMap<Edge, Point[]>,
+	obstacles: readonly BBox[],
+): Map<Edge, BBox> {
 	const labels = new Map<Edge, BBox>();
-	const parallels = new Map<string, Edge[]>();
+	const sections = [...routes.values()];
+	const unplaced = new Map<Edge, BBox>();
+	const canPlace = (box: BBox) => obstacles.every(other => !boxesOverlap(box, other))
+		&& [...labels.values()].every(other => !boxesOverlap(box, other))
+		&& !routeIntersectsRect(sections, box);
 	for (const [edge, points] of routes) {
-		const ends = JSON.stringify([edge.from.id, edge.to.id].sort());
-		const group = parallels.get(ends);
-		if (group) group.push(edge);
-		else parallels.set(ends, [edge]);
-		if (edge.label.trim()) labels.set(edge, labelBox(edge, points));
-	}
-	for (const group of parallels.values()) {
-		if (group.length < 2) continue;
-		const placed = group.filter(edge => edge.vertices?.some(vertex => vertex.label) && labels.has(edge))
-			.map(edge => labels.get(edge)!);
-		const canPlace = (box: BBox) => placed.every(other => !boxesOverlap(box, other))
-			&& group.every(edge => !routeIntersectsRect([routes.get(edge)!], box));
-		for (const edge of group) {
-			const label = labels.get(edge);
-			if (!label || edge.vertices?.some(vertex => vertex.label)) continue;
-			const otherSide = labelBox(edge, routes.get(edge)!, -1);
-			const bounds = !canPlace(label) && canPlace(otherSide) ? otherSide : label;
-			labels.set(edge, bounds);
-			placed.push(bounds);
+		if (!edge.label.trim()) continue;
+		const checked = edge.layoutSections && edge.layoutLabelBounds;
+		const preferred = checked ?? labelBox(edge, points);
+		if (checked || edge.vertices?.some(vertex => vertex.label)) {
+			labels.set(edge, preferred);
+		} else {
+			unplaced.set(edge, preferred);
 		}
 	}
+	for (const [edge, preferred] of unplaced) {
+		if (edge.style.position === undefined) continue;
+		const opposite = labelBox(edge, routes.get(edge)!, -1);
+		labels.set(edge, !canPlace(preferred) && canPlace(opposite) ? opposite : preferred);
+		unplaced.delete(edge);
+	}
+	for (const [edge, preferred] of unplaced) {
+		if (!canPlace(preferred)) continue;
+		labels.set(edge, preferred);
+		unplaced.delete(edge);
+	}
+	for (const [edge, preferred] of unplaced) {
+		const alternatives = nearbyLabelBoxes(edge, routes.get(edge)!);
+		// If there is no clear place, keep the visible label so the export
+		// validator can report the conflict in the arrangement.
+		labels.set(edge, alternatives.find(canPlace) ?? preferred);
+	}
 	return labels;
+}
+
+/** nearbyLabelBoxes tries the opposite side first, then points along the route by distance. */
+function nearbyLabelBoxes(edge: Edge, points: Point[]): BBox[] {
+	const preferred = calculateLabelPlacement(points, (edge.style.position || 50) / 100, edge.from);
+	const size = edgeLabelSize(edge);
+	const anchors = points.slice(1).flatMap((point, index) => {
+		const segment = [points[index], point];
+		return [0.25, 0.5, 0.75].map(position => calculateLabelPlacement(segment, position, edge.from));
+	});
+	const distance = (point: Point) => Math.hypot(point.x - preferred.x, point.y - preferred.y);
+	anchors.sort((first, second) => distance(first) - distance(second));
+	return [atAnchor(preferred, size, -1), ...anchors.flatMap(anchor => [
+		atAnchor(anchor, size, 1),
+		atAnchor(anchor, size, -1),
+	])];
 }

@@ -1201,7 +1201,7 @@ function drawnProposals(drawing: Drawing): DrawnProposals | undefined {
 		}
 	}
 	const routes: DrawnProposals["routes"] = new Map();
-	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id) && !graph.isTemporaryBend(candidate))) {
+	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id))) {
 		routes.set(tokens.get(edge.id), {
 			ends: [endName(edge.from, drawing), endName(edge.to, drawing)],
 			entries: ["", "-deleted"].filter(suffix => "e-" + edge.id + suffix in layout)
@@ -1458,10 +1458,8 @@ function savedLayout(drawing: Drawing): SavedLayout {
 }
 
 /**
- * storedLayout returns, by graph ID, the part of the drawn layout that is
- * stored: the layout of the model without the bends the viewer itself put
- * between parallel relationships, which it computes again each time it
- * draws.
+ * storedLayout returns, by graph ID, the part of the saved layout that
+ * belongs to the current model.
  */
 function storedLayout(drawing: Drawing): SavedLayout {
 	const layout = drawing.graph.exportLayout() as SavedLayout;
@@ -1469,9 +1467,6 @@ function storedLayout(drawing: Drawing): SavedLayout {
 		delete layout[id];
 		delete layout["e-" + id];
 		delete layout["e-" + id + "-deleted"];
-	}
-	for (const edge of drawing.graph.edges) {
-		if (drawing.graph.isTemporaryBend(edge)) delete layout["e-" + edge.id];
 	}
 	return layout;
 }

@@ -204,10 +204,16 @@ describe("repeated uses of a relationship", () => {
 		act(() => { svg = ref.current.exportSVG(); });
 		const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
 		const saved = JSON.parse(doc.querySelector('script[type="application/json"]').textContent).layout;
+		const paths = () => [edges()[0], edges()[2]].map(edge => edge.querySelector("path.edge").getAttribute("d"));
+		const [start, end] = paths();
+		expect(start).not.toEqual(end);
+		expect(start.match(/ L/g)).toHaveLength(2);
 		expect(saved["e-" + retry]).toEqual([{x: 300, y: 100}]);
-		expect(saved["e-" + first][0]).toMatchObject({auto: true});
+		expect(saved).not.toHaveProperty("e-" + first);
 		expect(saved).not.toHaveProperty("e-step:place:7:1");
 		expect(saved).not.toHaveProperty("e-place");
+		await mount({modelJson: flow() + " ", viewKey: "flow", layoutJson: JSON.stringify({flow: saved})}, ref);
+		expect(paths()).toEqual([start, end]);
 	});
 });
 
@@ -997,23 +1003,68 @@ describe("a proposal for a software system of a container view", () => {
 		expect(svg).not.toContain("Picker");
 	});
 
-	it("exports the bends of the model, not those that make room for it", async () => {
-		const ref = createRef<ModelViewerHandle>();
-		// Two calls between the same two boxes are drawn side by side.
+	/** parallelWarehouse adds a second call between the same boxes. */
+	const parallelWarehouse = () => {
 		const twice = JSON.parse(warehouse(view => { view.relationships.push({id: "r5"}); }));
 		const calls = twice.model.softwareSystems[0].containers[0].relationships;
 		calls.push({...calls[calls.length - 1], id: "r5", key: "release", description: "Releases"});
-		const modelJson = JSON.stringify(twice);
-		const bends = () => {
+		return twice;
+	};
+
+	it("exports separated routes and derives their untouched bends again after reopening", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		const modelJson = JSON.stringify(parallelWarehouse());
+		const exported = () => {
 			const doc = new DOMParser().parseFromString(ref.current.exportSVG(), "image/svg+xml");
 			const saved = JSON.parse(doc.querySelector('script[type="application/json"]').textContent).layout;
-			return {reserve: saved["e-reserve"], release: saved["e-release"]};
+			const paths = ["r4", "r5"].map(id => doc.querySelector(`#${id} path.edge`).getAttribute("d"));
+			return {saved, paths};
 		};
 		await mount({...base, modelJson}, ref);
-		const alone = bends();
-		expect(alone.reserve).toHaveLength(1);
+		const alone = exported();
+		expect(new Set(alone.paths).size).toBe(2);
+		expect(alone.saved).not.toHaveProperty("e-reserve");
+		expect(alone.saved).not.toHaveProperty("e-release");
 		await mount({...base, modelJson, proposed: {...picker, relationships: [call("pick", "gateway", "warehouse")]}}, ref);
-		expect(bends()).toEqual(alone);
+		expect(exported()).toEqual(alone);
+		await mount({modelJson, layoutJson: JSON.stringify({containers: alone.saved}), onSaveLayout: vi.fn()}, ref);
+		expect(exported()).toEqual(alone);
+		right("wh1");
+		const moved = exported();
+		expect(moved.paths).not.toEqual(alone.paths);
+		expect(moved.saved).not.toHaveProperty("e-reserve");
+		expect(moved.saved).not.toHaveProperty("e-release");
+	});
+
+	it("restores derived lanes on undo and keeps a user-moved bend fixed", async () => {
+		const graph = parseView(parallelWarehouse(), JSON.parse(saved), "containers");
+		container.append(buildGraph(graph, () => {}, "pan").svg);
+		const edge = graph.edges.find(edge => edge.id === "r4");
+		const original = edge.vertices[0].x;
+		const finished = () => new Promise(resolve => setTimeout(resolve, 320));
+		await finished();
+		await graph.autoLayout();
+		await finished();
+
+		graph.undo();
+		graph.moveNode(graph.nodesMap.get("wh1"), 1100, 0);
+		const moved = edge.vertices[0];
+		expect(moved.x).not.toBe(original);
+		expect(graph.exportLayout()).not.toHaveProperty("e-r4");
+
+		graph.moveEdgeVertex(moved, moved.x, moved.y - 20);
+		const authored = {x: moved.x, y: moved.y, auto: false};
+		graph.moveNode(graph.nodesMap.get("wh1"), 1200, 0);
+		expect(graph.exportLayout()["e-r4"]).toEqual([authored]);
+		await finished();
+
+		graph.deleteEdgeVertex(moved);
+		expect(graph.exportLayout()).not.toHaveProperty("e-r4");
+		expect(graph.exportLayout()["e-r4-deleted"]).toBe(true);
+		await finished();
+		graph.undo();
+		expect(graph.exportLayout()).not.toHaveProperty("e-r4-deleted");
+		expect(graph.exportLayout()["e-r4"]).toEqual([authored]);
 	});
 
 	it("exports the retained calls inside their boundary and reopens their arrangement", async () => {
