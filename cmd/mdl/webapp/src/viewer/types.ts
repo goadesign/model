@@ -35,20 +35,6 @@ export interface DrawnItem {
 	readonly highlighted: boolean;
 }
 
-/** DrawnView describes one current drawing after the viewer has applied its overlays. */
-export interface DrawnView {
-	/** viewKey identifies the model view being drawn. */
-	readonly viewKey: string;
-	/** presentation is how the viewer drew the view. */
-	readonly presentation: "spatial" | "name-only" | "sequence";
-	/**
-	 * visitItems calls visit once per drawn item. Call it synchronously during
-	 * onDrawnView. It throws after that callback returns. The items themselves
-	 * are values the page can keep.
-	 */
-	visitItems(visit: (item: DrawnItem) => void): void;
-}
-
 /** ProposedElement is an element that is not in the model, drawn as a proposal. */
 export interface ProposedElement {
 	/** key names the proposed element in the other props, like the key of a real element. */
@@ -228,12 +214,12 @@ export interface ModelViewerProps {
 	 */
 	onSelect?: (key: string | null) => void;
 	/**
-	 * onDrawnView receives the current view after the viewer draws and applies
-	 * its overlays, and null when the viewer removes a drawing. A pending or
-	 * failed replacement does not report any items. Pan, zoom and saving the
-	 * current positions leave the reported items as they are.
+	 * onDrawnItems receives a read-only list after the viewer draws a view and
+	 * when its drawn items or their reported marks change. The page can store
+	 * the list. The viewer reports null when it removes a reported drawing.
+	 * A pending or failed replacement does not report any items.
 	 */
-	onDrawnView?: (view: DrawnView | null) => void;
+	onDrawnItems?: (items: readonly DrawnItem[] | null) => void;
 	/**
 	 * onSaveLayout receives the layout of the view each time the user moves
 	 * nodes, shapes a relationship or resets the layout. It is the value

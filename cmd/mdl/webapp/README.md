@@ -298,13 +298,14 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   `kind: "Container", tags: ["Database"]` can combine the Container colors
   with the Database shape. With tags alone, the last tag is the subtitle.
   Proposals are not part of the saved layout or of the exported SVG.
-- **Drawn items.** Use `onDrawnView` to build a diagram key or check whether a
-  proposed item made it into the drawing. Call `view.visitItems` while the
-  viewer is calling `onDrawnView`. It reports each drawn node, boundary,
-  relationship use and note, with its key, style tags and applied marks. For
-  example, a proposed call to an element drawn as a boundary is present even
-  when the model view lists only the boundary's children. You can keep the
-  reported items. The viewer passes `null` when it removes the drawing.
+- **Drawn items.** Use `onDrawnItems` to build a diagram key or check whether
+  a requested item appears. The callback gives the page a read-only list of
+  drawn nodes, boundaries, relationship uses and notes with their keys, style
+  tags and applied marks. The page can store the list as given. To check for
+  a requested call, look for a relationship with its key. A call may already
+  be drawn from the model with `proposed` set to `false`. A proposed call can
+  reach a system drawn as an outline even when the view lists only its
+  children. The viewer passes `null` when it removes a reported drawing.
 - **Menu.** `contextActions` returns the entries of the menu opened with the
   secondary button on an element or relationship, or with Enter, the Menu
   key or Shift+F10 on the selection.

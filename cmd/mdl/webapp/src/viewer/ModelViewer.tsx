@@ -50,7 +50,7 @@ import {
 	positionOverlays,
 	removeOverlayLayer,
 } from "./overlays";
-import {DrawnItem, DrawnView, MenuAction, ModelViewerHandle, ModelViewerProps, ViewerTarget} from "./types";
+import {DrawnItem, MenuAction, ModelViewerHandle, ModelViewerProps, ViewerTarget} from "./types";
 
 /** Model is the parsed JSON model a view is drawn from. */
 type Model = Parameters<typeof parseView>[0];
@@ -317,6 +317,8 @@ interface Drawing {
 	proposal: string;
 	/** proposedIDs lists the graph IDs of the proposed nodes and edges. */
 	proposedIDs: Set<string>;
+	/** reportedItems is the immutable list last given to the page for this drawing. */
+	reportedItems?: readonly DrawnItem[];
 	/** boundaries holds the boundary each proposed node belongs to, for those whose parent is drawn as one. */
 	boundaries: ReadonlyMap<GraphNode, Group>;
 	/**
@@ -410,6 +412,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	} = props;
 	const mode = presentationOf(props);
 	const icons = props.icons !== false;
+	const reportsItems = props.onDrawnItems !== undefined;
 	const host = useRef<HTMLDivElement>(null);
 	const drawing = useRef<Drawing | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -627,12 +630,12 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		);
 		return () => {
 			controller.abort();
-			const hadDrawing = drawing.current !== null;
+			const hadReport = drawing.current?.reportedItems !== undefined;
 			drawing.current = null;
 			setMenu(null);
 			dispose();
-			if (hadDrawing) {
-				latest.current.onDrawnView?.(null);
+			if (hadReport) {
+				latest.current.onDrawnItems?.(null);
 			}
 		};
 	}, [modelJson, viewKey, revision, proposedKey, layoutError, icons, mode, arranged]);
@@ -663,11 +666,18 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		applyHighlights(current.graph, styles.highlighted, dimUnhighlighted);
 		applySelection(current.graph, selection.current === null ? undefined : current.ids.get(selection.current));
 		styleRelationshipsAndNotes(current.graph, styles);
-		const report = latest.current.onDrawnView;
+		const report = latest.current.onDrawnItems;
 		if (report) {
-			reportDrawnView(report, current, styles);
+			const items = drawnItems(current, styles);
+			if (!sameDrawnItems(current.reportedItems, items)) {
+				items.forEach(item => Object.freeze(item));
+				current.reportedItems = Object.freeze(items);
+				report(current.reportedItems);
+			}
+		} else {
+			current.reportedItems = undefined;
 		}
-	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey,
+	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey, reportsItems,
 		minimumTextSize, minimumMarkedStrokeWidth]);
 
 	// The drawing follows the size of the viewer.
@@ -1461,50 +1471,42 @@ function relationshipStyles(drawing: Drawing, props: ModelViewerProps, selected:
 	};
 }
 
-/** reportDrawnView gives the page access to the committed drawing for the duration of its callback. */
-function reportDrawnView(report: (view: DrawnView) => void, drawing: Drawing, styles: RelationshipStyles): void {
-	let current: {drawing: Drawing; styles: RelationshipStyles} | undefined = {drawing, styles};
-	try {
-		report({
-			viewKey: drawing.viewKey,
-			presentation: drawing.graph.sequence ? "sequence" : drawing.graph.nameOnly ? "name-only" : "spatial",
-			visitItems(visit) {
-				if (!current) {
-					throw new Error("Drawn items can only be visited during onDrawnView.");
-				}
-				visitDrawnItems(current.drawing, current.styles, visit);
-			},
-		});
-	} finally {
-		current = undefined;
-	}
-}
-
-/** visitDrawnItems reads the rendered graph and the same resolved overlays that painted it. */
-function visitDrawnItems(drawing: Drawing, styles: RelationshipStyles, visit: (item: DrawnItem) => void): void {
+/** drawnItems reads the rendered graph and the same resolved overlays that painted it. */
+function drawnItems(drawing: Drawing, styles: RelationshipStyles): DrawnItem[] {
 	const {graph, tokens} = drawing;
-	const item = (kind: DrawnItem["kind"], id: string, tags = "", key = tokens.get(id) ?? id) => visit({
+	const items: DrawnItem[] = [];
+	const add = (kind: DrawnItem["kind"], id: string, tags = "", key = tokens.get(id) ?? id) => items.push({
 		kind, key, tags,
 		proposed: styles.proposed.has(id),
 		diffMark: styles.marks.get(id),
 		highlighted: styles.highlighted.has(id),
 	});
 	for (const node of graph.nodesMap.values()) {
-		item("node", node.id, node.tags);
+		add("node", node.id, node.tags);
 	}
 	for (const group of graph.groupsMap.values()) {
 		if (group.ref) {
-			item("boundary", group.id, group.tags, boundaryName(group));
+			add("boundary", group.id, group.tags, boundaryName(group));
 		}
 	}
 	for (const edge of graph.edges) {
-		item("relationship", edge.id, edge.tags);
+		add("relationship", edge.id, edge.tags);
 	}
 	for (const step of graph.sequence ?? []) {
 		if (step.kind === "note") {
-			item("note", step.id);
+			add("note", step.id);
 		}
 	}
+	return items;
+}
+
+/** sameDrawnItems compares what the page sees so equivalent overlay props do not send another report. */
+function sameDrawnItems(previous: readonly DrawnItem[] | undefined, items: readonly DrawnItem[]): boolean {
+	return previous?.length === items.length && items.every((item, index) => {
+		const before = previous[index];
+		return item.key === before.key && item.kind === before.kind && item.tags === before.tags &&
+			item.proposed === before.proposed && item.diffMark === before.diffMark && item.highlighted === before.highlighted;
+	});
 }
 
 /** transformOf returns the zoom and position of the drawing of the graph. */
