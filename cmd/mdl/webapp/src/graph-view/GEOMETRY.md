@@ -51,14 +51,19 @@ layouts.
 
 `manual-layout.ts` checks a complete positioned layout against the measured
 diagram. The graph derives outlines from their members and internal routes.
-`positioned-layout.ts` places unanchored labels beside parallel routes before
-validation. Saved node centers, written bends, and label anchors stay where
-the person put them.
+`positioned-layout.ts` places free labels beside their routes, clear of
+nodes, boundary titles, routes and other labels. When a label has no free
+place, it can move one free label aside if both then fit. If no placement
+fits, it leaves the label in its usual place for validation to report the
+conflict. Saved node centers, written bends, and label anchors stay where the
+person put them.
 
 An SVG export from a preview uses the same Model view without its proposed
-items. It takes the retained positions from the drawing and resolves their
-geometry before writing the SVG and its saved arrangement. Reopening that
-arrangement resolves the derived geometry again.
+items. It keeps checked automatic routes and labels when removing proposals
+leaves the Model shapes intact. When a boundary turns back into a box, the
+export derives geometry around the restored shape using the retained node
+positions and bends. Reopening a saved arrangement derives the route ends and
+free labels again, so their appearance can differ from the original SVG.
 
 ## What validation checks
 

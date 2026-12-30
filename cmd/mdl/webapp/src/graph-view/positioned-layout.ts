@@ -39,15 +39,19 @@ export function placePositionedLabels(
 	const labels = new Map<Edge, BBox>();
 	const sections = [...routes.values()];
 	const unplaced = new Map<Edge, BBox>();
-	const canPlace = (box: BBox) => obstacles.every(other => !boxesOverlap(box, other))
-		&& [...labels.values()].every(other => !boxesOverlap(box, other))
+	const fixed = new Set<Edge>();
+	const clearGeometry = (box: BBox) => obstacles.every(other => !boxesOverlap(box, other))
 		&& !routeIntersectsRect(sections, box);
+	const clearLabels = (box: BBox, moving?: Edge) => [...labels]
+		.every(([edge, other]) => edge === moving || !boxesOverlap(box, other));
+	const canPlace = (box: BBox, moving?: Edge) => clearGeometry(box) && clearLabels(box, moving);
 	for (const [edge, points] of routes) {
 		if (!edge.label.trim()) continue;
 		const checked = edge.layoutSections && edge.layoutLabelBounds;
 		const preferred = checked ?? labelBox(edge, points);
 		if (checked || edge.vertices?.some(vertex => vertex.label)) {
 			labels.set(edge, preferred);
+			fixed.add(edge);
 		} else {
 			unplaced.set(edge, preferred);
 		}
@@ -56,6 +60,7 @@ export function placePositionedLabels(
 		if (edge.style.position === undefined) continue;
 		const opposite = labelBox(edge, routes.get(edge)!, -1);
 		labels.set(edge, !canPlace(preferred) && canPlace(opposite) ? opposite : preferred);
+		fixed.add(edge);
 		unplaced.delete(edge);
 	}
 	for (const [edge, preferred] of unplaced) {
@@ -64,12 +69,38 @@ export function placePositionedLabels(
 		unplaced.delete(edge);
 	}
 	for (const [edge, preferred] of unplaced) {
-		const alternatives = nearbyLabelBoxes(edge, routes.get(edge)!);
+		const options = nearbyLabelBoxes(edge, routes.get(edge)!);
+		const placed = options.find(box => canPlace(box))
+			?? makeRoomForLabel(options.filter(clearGeometry), labels, fixed, routes, canPlace);
 		// If there is no clear place, keep the visible label so the export
 		// validator can report the conflict in the arrangement.
-		labels.set(edge, alternatives.find(canPlace) ?? preferred);
+		labels.set(edge, placed ?? preferred);
 	}
 	return labels;
+}
+
+/** makeRoomForLabel moves one flexible label when that leaves room for both labels. */
+function makeRoomForLabel(
+	options: readonly BBox[],
+	labels: Map<Edge, BBox>,
+	fixed: ReadonlySet<Edge>,
+	routes: ReadonlyMap<Edge, Point[]>,
+	canPlace: (box: BBox, moving: Edge) => boolean,
+): BBox | undefined {
+	for (const option of options) {
+		const blockers = [...labels].filter(([, box]) => boxesOverlap(option, box));
+		if (blockers.length !== 1) continue;
+		const [occupant] = blockers[0];
+		if (fixed.has(occupant)) continue;
+		const points = routes.get(occupant)!;
+		const alternatives = [labelBox(occupant, points), ...nearbyLabelBoxes(occupant, points)];
+		const alternate = alternatives.find(box => !boxesOverlap(option, box) && canPlace(box, occupant));
+		if (alternate) {
+			labels.set(occupant, alternate);
+			return option;
+		}
+	}
+	return undefined;
 }
 
 /** nearbyLabelBoxes tries the opposite side first, then points along the route by distance. */

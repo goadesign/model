@@ -3,12 +3,22 @@
 import {expect, it, vi} from "vitest";
 
 import {routeIntersectsRect} from "./geometry";
-import {GraphData} from "./graph";
+import {GraphData, type Edge} from "./graph";
 import {boxesOverlap, uncenterBox} from "./intersect";
-import {placePositionedLabels} from "./positioned-layout";
+import {labelBox, placePositionedLabels} from "./positioned-layout";
+import type {BBox, Point} from "./constants";
+
+const textWidths = new Map([
+	["Consults Orders", 130], ["Consults Billing", 123],
+	["Lists orders", 110.328125], ["Files notes", 101.453125],
+	["Posts status", 115.984375], ["Lists bills", 86.828125],
+]);
 
 vi.mock("./svg-text", () => ({
-	svgTextWrap: (text: string) => ({lines: text.split("\n"), maxW: text.startsWith("Consults Orders") ? 130 : 123}),
+	svgTextWrap: (text: string) => {
+		const lines = text.split("\n");
+		return {lines, maxW: textWidths.get(lines[0]) ?? lines[0].length * 8};
+	},
 }));
 
 it("keeps labels for different targets clear after one box moves", () => {
@@ -31,8 +41,65 @@ it("keeps labels for different targets clear after one box moves", () => {
 	const labels = placePositionedLabels(routes, boxes);
 	expect(labels.size).toBe(2);
 	expect(boxesOverlap(labels.get(orders)!, labels.get(billing)!)).toBe(false);
+	expectLabelsClear(labels, boxes, routes);
+});
+
+it.each(["free", "checked", "authored"] as const)("reopens repeated calls with %s labels", mode => {
+	// Chrome's saved automatic layout for two calls to Orders, a return
+	// call, and a call to Billing. The first call can move left if the
+	// second gives up its ordinary label position.
+	const graph = new GraphData("repeated-calls", "Repeated calls");
+	graph.addNode("api", "API", "", "", {});
+	graph.addNode("orders", "Orders", "", "", {});
+	graph.addNode("billing", "Billing", "", "", {});
+	const calls = [
+		{from: "api", to: "orders", label: "Lists orders",
+			points: [[382, 220], [392, 270], [492, 270], [492, 411], [335, 411], [317.5, 441]]},
+		{from: "api", to: "orders", label: "Files notes",
+			points: [[354.345, 220], [336, 391], [265, 391], [265, 441]]},
+		{from: "orders", to: "api", label: "Posts status",
+			points: [[220, 441], [195, 391], [190, 391], [190, 250], [280, 250], [301, 220]]},
+		{from: "api", to: "billing", label: "Lists bills",
+			points: [[427, 220], [448, 250], [625, 250], [625, 441]]},
+	];
+	const routes = new Map<Edge, Point[]>(calls.map(({from, to, label, points}, index) => {
+		const edge = graph.addEdge(String(index), from, to, label + "\n[HTTP]", undefined, {fontSize: 22});
+		return [edge, points.map(([x, y]) => ({x, y}))];
+	}));
+	graph.importLayout({api: {x: 364, y: 130}, orders: {x: 265, y: 531}, billing: {x: 625, y: 531}});
+	const occupant = graph.edges[1];
+	const route = routes.get(occupant)!;
+	if (mode === "checked") {
+		occupant.layoutSections = [route];
+		occupant.layoutLabelBounds = labelBox(occupant, route);
+	}
+	if (mode === "authored") {
+		const bend = occupant.initVertex({x: 342.007, y: 335});
+		const anchor = occupant.initVertex({x: 338.719, y: 365.655});
+		anchor.label = true;
+		occupant.vertices = [bend, anchor];
+		route.splice(1, 0, bend, anchor);
+	}
+
+	const boxes = graph.nodes().map(uncenterBox);
+	const labels = placePositionedLabels(routes, boxes);
+	expect(labels.size).toBe(4);
+	if (mode === "free") {
+		expectLabelsClear(labels, boxes, routes);
+	} else {
+		expect(labels.get(occupant)).toEqual(labelBox(occupant, route));
+		expect(routeIntersectsRect([...routes.values()], labels.get(graph.edges[0])!)).toBe(true);
+	}
+	for (const edge of graph.edges.slice(2)) {
+		expect(labels.get(edge)).toEqual(labelBox(edge, routes.get(edge)!));
+	}
+});
+
+/** expectLabelsClear checks boxes, routes and the other labels for a positioned drawing. */
+function expectLabelsClear(labels: Map<Edge, BBox>, boxes: BBox[], routes: Map<Edge, Point[]>): void {
 	for (const label of labels.values()) {
 		expect(routeIntersectsRect([...routes.values()], label)).toBe(false);
 		expect(boxes.some(box => boxesOverlap(box, label))).toBe(false);
+		expect([...labels.values()].some(other => other !== label && boxesOverlap(label, other))).toBe(false);
 	}
-});
+}
