@@ -369,7 +369,8 @@ export const parseView = (
 			sub,
 			(el && el.description) ? el.description : '',
 			style,
-			nodeLink(el, elementViewKey, spatialExportDirectory)
+			nodeLink(el, elementViewKey, spatialExportDirectory),
+			el?.tags
 		)
 		el && metadata.elements.push({
 			id: el.id,
@@ -412,7 +413,8 @@ export const parseView = (
 				parent.name,
 				groupMembers,
 				style,
-				parent.key
+				parent.key,
+				parent.tags
 			)
 		}
 	})
@@ -475,7 +477,7 @@ export const parseView = (
 			}
 			edges.push(identity);
 			const edge = graph.addEdge(
-				identity.id, rel.sourceId, rel.destinationId, label, sequence ? undefined : ref.vertices, style,
+				identity.id, rel.sourceId, rel.destinationId, label, sequence ? undefined : ref.vertices, style, rel.tags,
 			);
 			if (steps) {
 				steps.push({

@@ -65,6 +65,8 @@ export interface Group extends BBox {
 	id: string;
 	/** key is the stable identifier the design gives the element drawn as this boundary, if any. */
 	key?: string;
+	/** tags are the model style tags of the element whose boundary this is. */
+	tags?: string;
 	name: string;
 	nodes: (Node | Group)[];
 	selected?: boolean;
@@ -91,6 +93,8 @@ export type LayoutDirection = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT';
 
 export interface Node extends BBox {
 	id: string;
+	/** tags are the model style tags of the element. */
+	tags?: string;
 	title: string;
 	sub: string;
 	description: string;
@@ -131,6 +135,8 @@ const containedShapes = new Set(["hexagon", "robot"]);
 // Using local interfaces for compatibility with existing code
 export interface Edge {
 	id: string;
+	/** tags are the model style tags of the relationship. */
+	tags?: string;
 	label: string;
 	/** from and to are the elements it connects: each is drawn as a node, or as a boundary around its members. */
 	from: Node | Group;
@@ -293,7 +299,7 @@ export class GraphData {
 		this._undo.change()
 	}
 
-	addNode(id: string, label: string, sub: string, description: string, style: NodeStyle, link?: NodeLink) {
+	addNode(id: string, label: string, sub: string, description: string, style: NodeStyle, link?: NodeLink, tags?: string) {
 		if (this.nodesMap.has(id)) throw Error('duplicate node: ' + id)
 		const nodeStyle = {...defaultNodeStyle, ...style};
 		const shape = (nodeStyle.shape || 'Box').toLowerCase();
@@ -321,7 +327,7 @@ export class GraphData {
 		}
 
 		const n: Node = {
-			id, title: label, sub, description, style: nodeStyle,
+			id, title: label, sub, description, style: nodeStyle, tags,
 			x: 0, y: 0, width, height, intersect: null, link, contentLayout
 		}
 		this.nodesMap.set(n.id, n)
@@ -337,7 +343,7 @@ export class GraphData {
 	}
 
 	/** addEdge connects two nodes or boundaries, which must have been added before it. */
-	addEdge(id: string, fromNode: string, toNode: string, label: string, vertices: Point[], style: EdgeStyle) {
+	addEdge(id: string, fromNode: string, toNode: string, label: string, vertices: Point[], style: EdgeStyle, tags?: string) {
 		vertices && vertices.forEach((p, i) => {
 			const v = p as EdgeVertex
 			v.id = `v-${id}-${i}`
@@ -372,6 +378,7 @@ export class GraphData {
 		}
 		const edge = {
 			id,
+			tags,
 			from: this.end(fromNode),
 			to: this.end(toNode),
 			label: this.nameOnly ? "" : label,
@@ -387,13 +394,13 @@ export class GraphData {
 		return edge
 	}
 
-	addGroup(id: string, name: string, nodesOrGroups: string[], style: NodeStyle, key?: string) {
+	addGroup(id: string, name: string, nodesOrGroups: string[], style: NodeStyle, key?: string, tags?: string) {
 		if (this.groupsMap.has(id)) {
 			console.error(`Group exists: ${id} ${name}`)
 			return
 		}
 		const group: Group = {
-			id, key, name, x: null, y: null, width: null, height: null,
+			id, key, name, tags, x: null, y: null, width: null, height: null,
 			nodes: nodesOrGroups.map(k => {
 				const n = this.end(k)
 				if (!n) console.error(`Node or group ${k} not found for group ${id} "${name}"`)
@@ -408,7 +415,7 @@ export class GraphData {
 	/** drawAsBoundary replaces a node by a boundary, still without members. The edges of the node then end on the outline. */
 	drawAsBoundary(node: Node, key: string): Group {
 		this.nodesMap.delete(node.id)
-		this.addGroup(node.id, node.title, [], {}, key)
+		this.addGroup(node.id, node.title, [], {}, key, node.tags)
 		const group = this.groupsMap.get(node.id)
 		group.box = {}
 		this.edges.forEach(edge => {
