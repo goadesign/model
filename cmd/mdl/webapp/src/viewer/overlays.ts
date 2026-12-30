@@ -109,12 +109,13 @@ export function positionOverlays(graph: GraphData): void {
 	}
 }
 
-/**
- * removeOverlayLayer removes the layer of badges and marks from the drawing.
- * The functions that draw them create it again when needed.
- */
-export function removeOverlayLayer(graph: GraphData): void {
-	graph.svg.querySelector(`g.${layerClass}`)?.remove();
+/** clearViewerOverlays removes the page's marks from an export copy. */
+export function clearViewerOverlays(copy: SVGSVGElement): void {
+	copy.classList.remove("mdl-dim-unhighlighted");
+	removeAll(copy, `g.${layerClass}, title.mdl-diff-title`);
+	for (const item of copy.querySelectorAll(".node, .group, .edge, .sequence-note")) {
+		item.classList.remove("selected", "mdl-selected", "mdl-highlighted", ...diffClasses);
+	}
 }
 
 /** applyHighlights emphasizes the given nodes and draws the rest dimmed when requested. */

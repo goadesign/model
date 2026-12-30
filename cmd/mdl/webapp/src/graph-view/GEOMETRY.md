@@ -49,11 +49,16 @@ where needed. Model uses the second layout when the total length of all
 relationships decreases. ELK chooses all positions and label bounds in both
 layouts.
 
-`manual-layout.ts` owns saved positions. It checks one complete saved layout
-against the current measured diagram. It never fills missing manual values with
-automatic ones.
+`manual-layout.ts` checks a complete positioned layout against the measured
+diagram. The graph derives outlines from their members and internal routes.
+`positioned-layout.ts` places unanchored labels beside parallel routes before
+validation. Saved node centers, written bends, and label anchors stay where
+the person put them.
 
-The two paths meet only after validation.
+An SVG export from a preview uses the same Model view without its proposed
+items. It takes the retained positions from the drawing and resolves their
+geometry before writing the SVG and its saved arrangement. Reopening that
+arrangement resolves the derived geometry again.
 
 ## What validation checks
 
@@ -68,8 +73,8 @@ Validation rejects:
 - routes through unrelated nodes or boundaries; and
 - any geometry outside the view.
 
-All problems from one pass are reported together. There is no retry, grid
-fallback, label search, or post-layout movement.
+All problems from one pass are reported together. Validation leaves the
+drawing and its saved positions available for correction.
 
 ## Headless SVG generation
 

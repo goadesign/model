@@ -1016,6 +1016,34 @@ describe("a proposal for a software system of a container view", () => {
 		expect(bends()).toEqual(alone);
 	});
 
+	it("exports the retained calls inside their boundary and reopens their arrangement", async () => {
+		const sample = model();
+		const view = sample.views.containerViews[0];
+		view.elements = [{id: "gw2"}, {id: "or2"}];
+		view.relationships = [{id: "r1"}, {id: "r2"}];
+		const modelJson = JSON.stringify(sample);
+		const ref = createRef<ModelViewerHandle>();
+		const bend = {x: 240, y: 300, auto: true};
+		const layoutJson = JSON.stringify({containers: {
+			gateway: {x: 0, y: 0}, orders: {x: 0, y: 600}, "e-place": [bend],
+		}});
+		const proposed: ModelViewerProps["proposed"] = {elements: [], relationships: [call("notify", "gateway", "orders")]};
+		await mount({modelJson, layoutJson, proposed}, ref);
+		const drawnEdges = () => [...container.querySelectorAll("g.edge path.edge")]
+			.map(path => path.getAttribute("d"));
+		const before = drawnEdges();
+		const svg = new DOMParser().parseFromString(ref.current.exportSVG(), "image/svg+xml");
+		const boundary = svg.querySelector("#s1 > rect");
+		const right = Number(boundary.getAttribute("x")) + Number(boundary.getAttribute("width"));
+		expect(right).toBeGreaterThan(bend.x);
+		expect([...svg.querySelectorAll("g.edge")].map(edge => edge.id)).toEqual(["r1", "r2"]);
+		expect(drawnEdges()).toEqual(before);
+		const saved = JSON.parse(svg.querySelector('script[type="application/json"]').textContent).layout;
+		expect(saved).toMatchObject({gateway: {x: 0, y: 0}, orders: {x: 0, y: 600}, "e-place": [bend]});
+		await mount({modelJson, layoutJson: JSON.stringify({containers: saved})}, ref);
+		expect(drawnEdges()).toEqual([...svg.querySelectorAll("g.edge path.edge")].map(path => path.getAttribute("d")));
+	});
+
 	/** implied is the warehouse with its stock beside it, where Model implied the call of the gateway from one to the stock. */
 	const implied = (members: string[]) => {
 		const design = JSON.parse(warehouse(view => {
@@ -1762,8 +1790,10 @@ describe("highlight focus", () => {
 		click(node("db"));
 		expect(onSelect).toHaveBeenLastCalledWith("db");
 		expect(node("db").classList.contains("selected")).toBe(true);
+		const interactive = svg.outerHTML;
 		act(() => {
 			expect(ref.current.exportSVG()).not.toContain("mdl-dim-unhighlighted");
+			expect(svg.outerHTML).toBe(interactive);
 		});
 		expect(svg.classList.contains("mdl-dim-unhighlighted")).toBe(true);
 
