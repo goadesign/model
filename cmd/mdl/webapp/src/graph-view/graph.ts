@@ -141,7 +141,8 @@ export interface Edge {
 	/** from and to are the elements it connects: each is drawn as a node, or as a boundary around its members. */
 	from: Node | Group;
 	to: Node | Group;
-	vertices?: EdgeVertex[];
+	/** vertices are its bends and label anchor in drawing order; a straight relationship has none. */
+	vertices: EdgeVertex[];
 	ref?: SVGGElement;
 	style: EdgeStyle;
 	initVertex: (p: Point) => EdgeVertex;
@@ -390,7 +391,7 @@ export class GraphData {
 			from: this.end(fromNode),
 			to: this.end(toNode),
 			label: this.nameOnly ? "" : label,
-			vertices: null as EdgeVertex[],
+			vertices: [] as EdgeVertex[],
 			style: {...defaultEdgeStyle, ...style},
 			initVertex,
 			userDeletedVertices: false
@@ -450,14 +451,15 @@ export class GraphData {
 		this.updateEdgesSel()
 	}
 
+	/** setBendSelected shows a bend as selected or not. A drag of one selected item moves every selected bend too. */
+	setBendSelected(bend: EdgeVertex, selected: boolean) {
+		bend.selected = selected
+		bend.ref.classList.toggle('selected', selected)
+	}
+
+	/** updateEdgesSel shows the relationships of the selected elements as theirs. */
 	private updateEdgesSel() {
-		this.edges.forEach(e => {
-			if (e.from.selected || e.to.selected) {
-				e.ref.classList.add('selected')
-			} else {
-				e.ref.classList.remove('selected')
-			}
-		})
+		this.edges.forEach(e => e.ref.classList.toggle('selected', hasSelectedEnd(e)))
 	}
 
 	/** clearResolvedLayout returns drawing to manual mode after any user edit. */
@@ -575,7 +577,6 @@ export class GraphData {
 				edge.layoutLabelBounds = labelBounds
 				this.redrawEdge(edge)
 			}
-			this.updateEdgesSel()
 			this._undo.drop()
 		}
 		return {keep: () => {
@@ -703,7 +704,6 @@ export class GraphData {
 	 */
 	private redrawEdges(n: Node) {
 		this.edges.forEach(e => [e.from, e.to].some(end => end === n || isGroup(end)) && this.redrawEdge(e))
-		this.updateEdgesSel()
 	}
 
 	redrawEdge(e: Edge, label?: BBox) {
@@ -730,12 +730,11 @@ export class GraphData {
 		this.redrawGroups()
 		const labels = positionedLabels(this)
 		this.edges.forEach(edge => this.redrawEdge(edge, labels.get(edge)))
-		this.updateEdgesSel()
 	}
 
 	/** isTemporaryBend reports whether a bend was generated and has never been edited. */
 	private isTemporaryBend(edge: Edge): boolean {
-		return this.temporaryBends.has(edge.id) && edge.vertices?.length === 1 && edge.vertices[0].auto === true
+		return this.temporaryBends.has(edge.id) && edge.vertices.length === 1 && edge.vertices[0].auto === true
 	}
 
 	/** spaceParallelEdges separates parallel routes that have no authored bend. */
@@ -746,8 +745,8 @@ export class GraphData {
 			const point = bends.get(edge.id)
 			if (!point || edge.userDeletedVertices) continue
 			if (this.isTemporaryBend(edge)) {
-				Object.assign(edge.vertices![0], point)
-			} else if (!edge.vertices?.length && (
+				Object.assign(edge.vertices[0], point)
+			} else if (edge.vertices.length === 0 && (
 				isGroup(edge.from) || isGroup(edge.to) || edge.from.x !== edge.to.x || edge.from.y !== edge.to.y
 			)) {
 				const vertex = edge.initVertex(point)
@@ -912,14 +911,12 @@ export class GraphData {
 			maxY = Math.max(maxY, edge.from.y + 10, edge.to.y + 10)
 			
 			// Edge vertices (if any)
-			if (edge.vertices) {
-				edge.vertices.forEach(vertex => {
-					minX = Math.min(minX, vertex.x - 10)
-					maxX = Math.max(maxX, vertex.x + 10)
-					minY = Math.min(minY, vertex.y - 10)
-					maxY = Math.max(maxY, vertex.y + 10)
-				})
-			}
+			edge.vertices.forEach(vertex => {
+				minX = Math.min(minX, vertex.x - 10)
+				maxX = Math.max(maxX, vertex.x + 10)
+				minY = Math.min(minY, vertex.y - 10)
+				maxY = Math.max(maxY, vertex.y + 10)
+			})
 			
 			// Simplified label bounds (avoid expensive path calculations)
 			if (edge.label && edge.label.trim()) {
@@ -963,7 +960,7 @@ export class GraphData {
 		})
 		this.edges.forEach(e => {
 			if (e.userDeletedVertices) ret[`e-${e.id}-deleted`] = true
-			const bends = this.isTemporaryBend(e) ? [] : e.vertices ?? []
+			const bends = this.isTemporaryBend(e) ? [] : e.vertices
 			const lst = bends.map(v => ({
 				x: v.x,
 				y: v.y,
@@ -1035,7 +1032,7 @@ export class GraphData {
 	/** setBends installs points on this drawing's edge without keeping the caller's objects. */
 	private setBends(edge: Edge, points: readonly SavedEdgePoint[]) {
 		this.temporaryBends.delete(edge.id)
-		for (const vertex of edge.vertices ?? []) this.edgeVertices.delete(vertex.id)
+		for (const vertex of edge.vertices) this.edgeVertices.delete(vertex.id)
 		edge.vertices = points.map(({x, y, label, auto}) => {
 			const vertex = edge.initVertex({x, y})
 			vertex.label = label
@@ -1069,7 +1066,7 @@ export class GraphData {
 		for (const retained of this.edges) {
 			const live = edges.get(retained.id)
 			if (!live) throw new Error(`the drawing has no model edge ${retained.id}`)
-			if (live.vertices && !drawn.isTemporaryBend(live)) this.setBends(retained, live.vertices)
+			if (!drawn.isTemporaryBend(live)) this.setBends(retained, live.vertices)
 			retained.userDeletedVertices = live.userDeletedVertices
 			if (keepGeometry) {
 				retained.layoutSections = live.layoutSections
@@ -1118,7 +1115,7 @@ export class GraphData {
 			if (!edge) {
 				throw new Error(`layout contains unknown edge ${placedEdge.id}`)
 			}
-			for (const vertex of edge.vertices ?? []) {
+			for (const vertex of edge.vertices) {
 				this.edgeVertices.delete(vertex.id)
 			}
 			edge.layoutSections = placedEdge.sections
@@ -1522,9 +1519,15 @@ const _buildGraph = (data: GraphData) => {
 	})
 }
 
+/** hasSelectedEnd reports whether a relationship belongs to a selected element, and so is highlighted with it. */
+function hasSelectedEnd(edge: Edge): boolean {
+	return Boolean(edge.from.selected || edge.to.selected)
+}
+
 /** buildEdge draws one relationship of data, using data's idPrefix for its ids and arrowhead. */
 function buildEdge(edge: Edge, data: GraphData, positionedLabel?: BBox) {
 	const g = create.element('g', {}, 'edge') as SVGGElement
+	g.classList.toggle('selected', hasSelectedEnd(edge))
 	g.setAttribute('id', data.idPrefix + edge.id)
 	g.setAttribute('data-from', edge.from.id)
 	g.setAttribute('data-to', edge.to.id)
@@ -1554,7 +1557,7 @@ function buildEdge(edge: Edge, data: GraphData, positionedLabel?: BBox) {
 	// Debug visualization removed - arrow issue fixed
 
 	// drag handlers
-	for (const p of edge.vertices ?? []) {
+	for (const p of edge.vertices) {
 		const v = p as EdgeVertex
 		v.ref = create.element('circle', {id: data.idPrefix + v.id, cx: p.x, cy: p.y, r: 7, fill: 'none'}, 'v-dot')
 		v.selected && v.ref.classList.add('selected')
@@ -1735,7 +1738,7 @@ export function groupContents(group: Group, edges: readonly Edge[] = []): BBox {
 		group.box || containedShapes.has(member.style?.shape?.toLowerCase()) ? drawnBox(member, member) : uncenterBox(member))
 	for (const edge of edges) {
 		if (edge.from === group || edge.to === group || !encloses(group, edge.from) || !encloses(group, edge.to)) continue
-		for (const {x, y} of edge.vertices ?? []) boxes.push({x, y, width: 0, height: 0})
+		for (const {x, y} of edge.vertices) boxes.push({x, y, width: 0, height: 0})
 	}
 	const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y))
 	return {
@@ -2213,12 +2216,6 @@ export function addCursorInteraction(
 	window.addEventListener("beforeunload", beforeUnloadHandler)
 	eventListeners.push({ element: window, event: 'beforeunload', handler: beforeUnloadHandler })
 
-	function setDotSelected(d: Handle, selected: boolean) {
-		d.selected = selected
-		const dotEl = svg.getElementById(data.idPrefix + d.id)
-		d.selected ? dotEl.classList.add('selected') : dotEl.classList.remove('selected')
-	}
-
 	// show moving dot along edge when ALT is pressed
 	const mouseMoveHandler = (e: MouseEvent) => {
 		if (data.sequence || !e.altKey) return
@@ -2318,11 +2315,11 @@ export function addCursorInteraction(
 				break
 			case SELECT_ALL:
 				data.nodes().forEach(n => data.setNodeSelected(n, true))
-				data.edgeVertices.forEach(v => setDotSelected(v, true))
+				data.edgeVertices.forEach(v => data.setBendSelected(v, true))
 				break
 			case DESELECT:
 				data.nodes().forEach(n => data.setNodeSelected(n, false))
-				data.edgeVertices.forEach(v => setDotSelected(v, false))
+				data.edgeVertices.forEach(v => data.setBendSelected(v, false))
 				break
 		}
 	}
@@ -2349,7 +2346,7 @@ export function addCursorInteraction(
 			// nodes
 			data.nodes().forEach(n => data.setNodeSelected(n, handles.some(h => h.id == n.id)))
 			// dots
-			data.edgeVertices.forEach(d => setDotSelected(d, handles.some(h => h.id == d.id)))
+			data.edgeVertices.forEach(d => data.setBendSelected(d, handles.some(h => h.id == d.id)))
 			data.selectListener(data.nodes().find(n => n.selected))
 		},
 		isSelected(handle: Handle): boolean {
@@ -2386,10 +2383,10 @@ export function addCursorInteraction(
 				const inBox = insideBox(d, box, false)
 				if (inBox) {
 					// Toggle selection for elements in the box
-					setDotSelected(d, !d.selected)
+					data.setBendSelected(d, !d.selected)
 				} else if (!add) {
 					// If not holding shift and element is outside box, deselect it
-					setDotSelected(d, false)
+					data.setBendSelected(d, false)
 				}
 			})
 
