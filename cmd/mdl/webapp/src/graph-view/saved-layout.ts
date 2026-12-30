@@ -175,17 +175,8 @@ export function applySavedLayout(
 	for (const {id, x, y} of graph.nodes()) {
 		layout[id] = {x, y};
 	}
-	const bent = new Set<string>();
-	const routed = new Set(graph.edges.filter(edge => edge.vertices?.length > 0).map(edge => edge.id));
-	for (const [id, bend] of bendsApart(graph)) {
-		// A route the view gives a relationship holds until the user saves another.
-		if (!routed.has(id) && !("e-" + id in layout) && !("e-" + id + "-deleted" in layout)) {
-			layout["e-" + id] = [{...bend, auto: true}];
-			bent.add(id);
-		}
-	}
 	graph.importLayout(layout as Parameters<GraphData["importLayout"]>[0]);
-	return bent;
+	return graph.spaceParallelEdges();
 }
 
 /** moveTo moves nodes together, until the center of the area they are in is at the given point. */

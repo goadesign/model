@@ -633,7 +633,7 @@ function routeViolatesGroup(
 }
 
 /** routeIntersectsRect reports whether any part of a route enters a box. */
-function routeIntersectsRect(sections: Point[][], rect: Rect): boolean {
+export function routeIntersectsRect(sections: Point[][], rect: Rect): boolean {
 	return sections.some(section => section.some((point, index) =>
 		index > 0 && segmentIntersectsRect(section[index - 1], point, rect),
 	));

@@ -149,6 +149,18 @@ describe("a relationship with a boundary", () => {
 		expect(reply.vertices.map(({x, y}) => [Math.round(x), Math.round(y)])).toEqual(route);
 	});
 
+	it("does not add a temporary bend to a retained straight route", () => {
+		const graph = shop(["call", "caller", "shop"], ["reply", "shop", "caller"]);
+		const reply = graph.edges[1];
+		const sections = [[{x: -40, y: 485}, {x: -40, y: 90}]];
+		reply.layoutSections = sections;
+
+		expect([...bendsApart(graph).keys()]).toEqual(["reply"]);
+		expect([...graph.spaceParallelEdges()]).toEqual([]);
+		expect(reply.vertices).toEqual([]);
+		expect(reply.layoutSections).toBe(sections);
+	});
+
 	it("puts a new element beside the members it is connected with", () => {
 		const graph = shop();
 		graph.addNode("new", "new", "", "", {});

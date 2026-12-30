@@ -236,8 +236,11 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   place. It is the layout the `mdl` editor
   keeps in the SVG files it saves, which `mdl serve` also answers at
   `/data/layout.json`, so a layout made in the editor can be given to the
-  viewer. A position saved under a key survives renames of that element;
-  what was saved under IDs is found again after a rename declared with
+  viewer. A standalone SVG contains the separated relationship paths. The
+  v1.17.5 `mdl serve` editor can draw them on top of one another when it
+  reopens the layout for editing. The current editor derives them from the
+  saved node positions. Saving under an element key preserves its position
+  when it is renamed. Positions saved under IDs also survive renames declared with
   `PreviousNames`.
 - **Implied relationships.** A design with `AddImpliedRelationships` also
   relates the parents of two related elements. When a view draws such a parent
