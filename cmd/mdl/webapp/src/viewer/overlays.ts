@@ -109,12 +109,13 @@ export function positionOverlays(graph: GraphData): void {
 	}
 }
 
-/**
- * removeOverlayLayer removes the layer of badges and marks from the drawing.
- * The functions that draw them create it again when needed.
- */
-export function removeOverlayLayer(graph: GraphData): void {
-	graph.svg.querySelector(`g.${layerClass}`)?.remove();
+/** clearViewerOverlays removes the page's marks from an export copy. */
+export function clearViewerOverlays(copy: SVGSVGElement): void {
+	copy.classList.remove("mdl-dim-unhighlighted");
+	removeAll(copy, `g.${layerClass}, title.mdl-diff-title`);
+	for (const item of copy.querySelectorAll(".node, .group, .edge, .sequence-note")) {
+		item.classList.remove("selected", "mdl-selected", "mdl-highlighted", ...diffClasses);
+	}
 }
 
 /** applyHighlights emphasizes the given nodes and draws the rest dimmed when requested. */
@@ -126,13 +127,20 @@ export function applyHighlights(graph: GraphData, ids: ReadonlySet<string>, dimU
 }
 
 /**
- * applySelection shows the selected node, and the relationships of the
- * selected node or outline. It refreshes the paint of marked node borders.
+ * applySelection makes the page's element the only selected one, and shows its
+ * relationships. A bend selected by an earlier click is released, so that it
+ * does not move with that element. It refreshes the paint of marked node
+ * borders.
  */
 export function applySelection(graph: GraphData, id: string | undefined): void {
 	for (const element of elementsOf(graph)) {
 		if (Boolean(element.selected) !== (element.id === id)) {
 			graph.setNodeSelected(element, element.id === id);
+		}
+	}
+	for (const bend of graph.edgeVertices.values()) {
+		if (bend.selected) {
+			graph.setBendSelected(bend, false);
 		}
 	}
 	const paintMarkedStrokes = graph.svg.hasAttribute(markedStrokeAttribute);

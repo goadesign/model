@@ -145,6 +145,13 @@ describe("a click", () => {
 		expect(arranged.mock.calls).toEqual([[true]]);
 	});
 
+	it("with Alt adds the first bend of a straight relationship", () => {
+		click(graph.svg, {altKey: true, clientX: 1000, clientY: 20});
+		expect(selection()).toEqual([...graph.edgeVertices.keys()].filter(id => id !== "v-pays-0"));
+		expect(graph.exportLayout()["e-visits"]).toEqual([{x: 1000, y: expect.any(Number)}]);
+		expect(arranged.mock.calls).toEqual([[true]]);
+	});
+
 	it("opens the link of a node, from the mouse, a finger or the keyboard", () => {
 		expect(click(link())).toBe(true);
 		expect(press(link())).toBe(true);
@@ -229,6 +236,21 @@ describe("a drag", () => {
 		graph.undo();
 		expect(gap()).toBeCloseTo(0);
 		expect(route()).toBe(before);
+	});
+
+	it("keeps an internal route inside the outline while dragging a member", () => {
+		const office = graph.groupsMap.get("office");
+		office.nodes.push(graph.nodesMap.get("mail"));
+		const vertex = graph.edges.find(edge => edge.id === "pays").vertices[0];
+		graph.moveEdgeVertex(vertex, 900, vertex.y);
+		const right = () => office.x + office.width / 2;
+		const before = right();
+		expect(before).toBeGreaterThan(vertex.x);
+
+		drag(node("bank"));
+		expect(right()).toBe(before);
+		pointer(document, "pointerup", 110);
+		expect(right()).toBe(before);
 	});
 
 	it("ends with a click that activates nothing, and only that one", () => {

@@ -46,9 +46,7 @@ import {
 } from "./constants";
 import {
 	calculateEdgeVertices,
-	calculateLabelPlacement,
 	createEdgePath,
-	EdgeLabelPlacement
 } from "./edge-utils";
 import {
 	buildNodeContent,
@@ -57,6 +55,8 @@ import {
 } from "./node-content";
 import {ValidatedLayout} from "./geometry";
 import {Identities, isPosition, tokenLayout} from "../viewer/identity";
+import {labelBox, placePositionedLabels} from "./positioned-layout";
+import {bendsApart} from "./saved-layout";
 
 
 // Point and BBox interfaces are now imported from constants
@@ -141,7 +141,8 @@ export interface Edge {
 	/** from and to are the elements it connects: each is drawn as a node, or as a boundary around its members. */
 	from: Node | Group;
 	to: Node | Group;
-	vertices?: EdgeVertex[];
+	/** vertices are its bends and label anchor in drawing order; a straight relationship has none. */
+	vertices: EdgeVertex[];
 	ref?: SVGGElement;
 	style: EdgeStyle;
 	initVertex: (p: Point) => EdgeVertex;
@@ -202,6 +203,8 @@ export class GraphData {
 	 * again. An automatic layout discards them with every other route.
 	 */
 	private heldRoutes: Layout = {};
+	/** temporaryBends identifies the single bends that follow their endpoints until edited. */
+	private temporaryBends = new Set<string>();
 	/**
 	 * confirmLeave makes the editor ask for confirmation before the page is
 	 * left with changes that were not saved. A page that saves each change
@@ -215,6 +218,12 @@ export class GraphData {
 	 * and handles the keys it wants on the diagram itself.
 	 */
 	pageShortcuts = true;
+	/**
+	 * selectOnDrag lets the editor select a node or bend when a drag starts
+	 * outside its selection. The viewer can move that target while keeping
+	 * the selection it shows to its embedding page.
+	 */
+	selectOnDrag = true;
 	/**
 	 * touchDrags tells, when a finger presses the drawing, whether it drags
 	 * there as the mouse and a pen do: it moves nodes and bends, pans, or draws
@@ -382,7 +391,7 @@ export class GraphData {
 			from: this.end(fromNode),
 			to: this.end(toNode),
 			label: this.nameOnly ? "" : label,
-			vertices: null as EdgeVertex[],
+			vertices: [] as EdgeVertex[],
 			style: {...defaultEdgeStyle, ...style},
 			initVertex,
 			userDeletedVertices: false
@@ -442,14 +451,15 @@ export class GraphData {
 		this.updateEdgesSel()
 	}
 
+	/** setBendSelected shows a bend as selected or not. A drag of one selected item moves every selected bend too. */
+	setBendSelected(bend: EdgeVertex, selected: boolean) {
+		bend.selected = selected
+		bend.ref.classList.toggle('selected', selected)
+	}
+
+	/** updateEdgesSel shows the relationships of the selected elements as theirs. */
 	private updateEdgesSel() {
-		this.edges.forEach(e => {
-			if (e.from.selected || e.to.selected) {
-				e.ref.classList.add('selected')
-			} else {
-				e.ref.classList.remove('selected')
-			}
-		})
+		this.edges.forEach(e => e.ref.classList.toggle('selected', hasSelectedEnd(e)))
 	}
 
 	/** clearResolvedLayout returns drawing to manual mode after any user edit. */
@@ -484,9 +494,11 @@ export class GraphData {
 		n.x = x;
 		n.y = y;
 		setPosition(n.ref, x, y)
-		this.redrawGroups()
-		this.redrawEdges(n);
-		if (!skipUndo) {
+		if (skipUndo) {
+			this.redrawGroups()
+			this.redrawEdges(n)
+		} else {
+			this.redrawPositioned()
 			this._undo.change()
 		}
 	}
@@ -513,8 +525,10 @@ export class GraphData {
 		v.x = x;
 		v.y = y;
 		v.auto = false
-		this.redrawEdge(v.edge)
-		if (!skipUndo) {
+		if (skipUndo) {
+			this.redrawEdge(v.edge)
+		} else {
+			this.redrawPositioned()
 			this._undo.change()
 		}
 	}
@@ -563,10 +577,12 @@ export class GraphData {
 				edge.layoutLabelBounds = labelBounds
 				this.redrawEdge(edge)
 			}
-			this.updateEdgesSel()
 			this._undo.drop()
 		}
-		return {keep: () => this._undo.end(), putBack}
+		return {keep: () => {
+			this.redrawPositioned()
+			this._undo.end()
+		}, putBack}
 	}
 
 	moveSelected(dx: number, dy: number, disableSnap: boolean = false) {
@@ -584,7 +600,7 @@ export class GraphData {
 			v.label = true
 		}
 		edge.vertices.splice(pos - 1, 0, v)
-		this.redrawEdge(edge)
+		this.redrawPositioned()
 		this._undo.change()
 	}
 
@@ -601,7 +617,7 @@ export class GraphData {
 			v.edge.userDeletedVertices = true
 		}
 		
-		this.redrawEdge(v.edge)
+		this.redrawPositioned()
 		this._undo.change()
 	}
 
@@ -641,6 +657,7 @@ export class GraphData {
 			vertex.y += offsetY
 			this.redrawEdge(vertex.edge)
 		})
+		this.redrawPositioned()
 		
 		this._undo.change()
 		
@@ -687,13 +704,12 @@ export class GraphData {
 	 */
 	private redrawEdges(n: Node) {
 		this.edges.forEach(e => [e.from, e.to].some(end => end === n || isGroup(end)) && this.redrawEdge(e))
-		this.updateEdgesSel()
 	}
 
-	redrawEdge(e: Edge) {
+	redrawEdge(e: Edge, label?: BBox) {
 		const p = e.ref.parentElement;
 		p.removeChild(e.ref)
-		e.ref = buildEdge(e, this)
+		e.ref = buildEdge(e, this, label)
 		p.append(e.ref)
 	}
 
@@ -702,12 +718,49 @@ export class GraphData {
 		this.groupsMap.forEach(group => {
 			const p = group.ref.parentElement
 			p.removeChild(group.ref)
-			buildGroup(group, this)
+			buildGroup(group, this, this.edges)
 			p.append(group.ref)
 		})
 	}
 
-	exportSVG() {
+	/** redrawPositioned derives the outlines, routes and labels once for a settled arrangement. */
+	private redrawPositioned() {
+		if (this.validatedLayout || this.sequence) return
+		this.spaceParallelEdges()
+		this.redrawGroups()
+		const labels = positionedLabels(this)
+		this.edges.forEach(edge => this.redrawEdge(edge, labels.get(edge)))
+	}
+
+	/** isTemporaryBend reports whether a bend was generated and has never been edited. */
+	private isTemporaryBend(edge: Edge): boolean {
+		return this.temporaryBends.has(edge.id) && edge.vertices.length === 1 && edge.vertices[0].auto === true
+	}
+
+	/** spaceParallelEdges separates parallel routes that have no authored bend. */
+	spaceParallelEdges(): Set<string> {
+		const added = new Set<string>()
+		const bends = bendsApart(this)
+		for (const edge of this.edges) {
+			const point = bends.get(edge.id)
+			if (!point || edge.userDeletedVertices) continue
+			if (this.isTemporaryBend(edge)) {
+				Object.assign(edge.vertices[0], point)
+			} else if (edge.vertices.length === 0 && (
+				isGroup(edge.from) || isGroup(edge.to) || edge.from.x !== edge.to.x || edge.from.y !== edge.to.y
+			)) {
+				const vertex = edge.initVertex(point)
+				vertex.auto = true
+				edge.vertices = [vertex]
+				this.temporaryBends.add(edge.id)
+				added.add(edge.id)
+			}
+		}
+		return added
+	}
+
+	/** exportSVG validates the arrangement and serializes a copy of the drawing. */
+	exportSVG(clearOverlays?: (copy: SVGSVGElement) => void) {
 		if (!this.sequence && !this.validatedLayout) {
 			this.validatedLayout = validateCurrentLayout(this)
 		}
@@ -718,6 +771,7 @@ export class GraphData {
 		// Clone the SVG for export (completely separate from the live one)
 		const exportSvg = originalSvg.cloneNode(true) as SVGSVGElement
 		clearViewportPresentation(exportSvg)
+		clearOverlays?.(exportSvg)
 		// Standalone files keep the ids saved files have always used: the root id
 		// "graph", written before the other root attributes as in earlier files,
 		// and this graph's own ids without the live idPrefix.
@@ -772,10 +826,10 @@ export class GraphData {
 		// Inject metadata with current layout
 		const script = document.createElement('script')
 		script.setAttribute('type', 'application/json')
-		if (!this.nameOnly && !this.sequence) {
-			this.metadata.layout = tokenLayout(this.exportLayout(), this.identities)
-		}
-		script.append('<![CDATA[' + escapeCdata(JSON.stringify(this.metadata, null, 2)) + ']]>')
+		const metadata = !this.nameOnly && !this.sequence
+			? {...this.metadata, layout: tokenLayout(this.exportLayout(), this.identities)}
+			: this.metadata
+		script.append('<![CDATA[' + escapeCdata(JSON.stringify(metadata, null, 2)) + ']]>')
 		exportSvg.insertBefore(script, exportSvg.firstChild)
 		
 		// Get the export SVG as string
@@ -857,14 +911,12 @@ export class GraphData {
 			maxY = Math.max(maxY, edge.from.y + 10, edge.to.y + 10)
 			
 			// Edge vertices (if any)
-			if (edge.vertices) {
-				edge.vertices.forEach(vertex => {
-					minX = Math.min(minX, vertex.x - 10)
-					maxX = Math.max(maxX, vertex.x + 10)
-					minY = Math.min(minY, vertex.y - 10)
-					maxY = Math.max(maxY, vertex.y + 10)
-				})
-			}
+			edge.vertices.forEach(vertex => {
+				minX = Math.min(minX, vertex.x - 10)
+				maxX = Math.max(maxX, vertex.x + 10)
+				minY = Math.min(minY, vertex.y - 10)
+				maxY = Math.max(maxY, vertex.y + 10)
+			})
 			
 			// Simplified label bounds (avoid expensive path calculations)
 			if (edge.label && edge.label.trim()) {
@@ -896,8 +948,9 @@ export class GraphData {
 
 
 	/**
-	 * @param full when true, the edges without vertices are saved too, used for undo buffer
-	 *        for saving, full is false
+	 * exportLayout records node positions and persisted bends. Parallel lanes
+	 * follow their endpoints until edited. Undo also records empty routes so
+	 * restoring a snapshot clears bends added since that snapshot.
 	 */
 	exportLayout(full = false) {
 		const ret: Layout = {}
@@ -906,20 +959,16 @@ export class GraphData {
 			if (box?.x !== undefined) ret[id] = {x: box.x, y: box.y}
 		})
 		this.edges.forEach(e => {
-			if (!e.vertices) return
-			// Save all vertices (both user and auto-generated), preserving their properties
-			const lst = e.vertices.map(v => ({
-				x: v.x, 
-				y: v.y, 
+			if (e.userDeletedVertices) ret[`e-${e.id}-deleted`] = true
+			const bends = this.isTemporaryBend(e) ? [] : e.vertices
+			const lst = bends.map(v => ({
+				x: v.x,
+				y: v.y,
 				label: v.label,
-				auto: v.auto // Preserve auto flag so we know which are ELK-generated
-			}));
+				auto: v.auto,
+			}))
 			if (lst.length || full) {
 				ret[`e-${e.id}`] = lst
-			}
-			// Also save the userDeletedVertices flag as metadata
-			if (e.userDeletedVertices) {
-				ret[`e-${e.id}-deleted`] = true
 			}
 		})
 		return Object.assign(ret, this.heldRoutes)
@@ -935,6 +984,7 @@ export class GraphData {
 		const drawn = new Set(this.edges.map(edge => edge.id))
 		const held = new Set(this.identities.edges.filter(({id}) => !drawn.has(id))
 			.flatMap(({id}) => [`e-${id}`, `e-${id}-deleted`]))
+		for (const edge of this.edges) edge.userDeletedVertices = false
 		for (const [k, v] of Object.entries(layout)) {
 			const n = this.nodesMap.get(k) ?? this.groupsMap.get(k)?.box
 			if (n) {
@@ -963,17 +1013,7 @@ export class GraphData {
 				if (!edge || !Array.isArray(v)) {
 					throw new Error(`invalid edge layout entry ${k}`)
 				}
-				for (const vertex of edge.vertices ?? []) {
-					this.edgeVertices.delete(vertex.id)
-				}
-				edge.vertices = v.map((saved, index) => {
-					// The layout stays the caller's: a vertex refers to its edge.
-					const {x, y} = requiredSavedPoint(`${k}[${index}]`, saved)
-					const vertex = edge.initVertex({x, y})
-					vertex.label = saved.label
-					vertex.auto = saved.auto
-					return vertex
-				})
+				this.setBends(edge, v.map((saved, index) => requiredSavedPoint(`${k}[${index}]`, saved)))
 				continue
 			}
 			throw new Error(`layout contains unknown element ${k}`)
@@ -985,10 +1025,55 @@ export class GraphData {
 		}
 		if (rerender) {
 			this.nodes().forEach(n => setPosition(n.ref, n.x, n.y))
-			this.redrawGroups()
-			this.edges.forEach(e => this.redrawEdge(e))
-			this.updateEdgesSel()
+			this.redrawPositioned()
 		}
+	}
+
+	/** setBends installs points on this drawing's edge without keeping the caller's objects. */
+	private setBends(edge: Edge, points: readonly SavedEdgePoint[]) {
+		this.temporaryBends.delete(edge.id)
+		for (const vertex of edge.vertices) this.edgeVertices.delete(vertex.id)
+		edge.vertices = points.map(({x, y, label, auto}) => {
+			const vertex = edge.initVertex({x, y})
+			vertex.label = label
+			vertex.auto = auto
+			return vertex
+		})
+	}
+
+	/** placeModelFrom transfers the arrangement to the same view without its proposals. */
+	placeModelFrom(drawn: GraphData) {
+		// Adding proposals can turn a system box into a boundary. Removing that
+		// boundary changes what routes must go around and where they can end.
+		const keepGeometry = drawn.validatedLayout && this.nodes().every(node => drawn.nodesMap.has(node.id))
+		for (const node of this.nodes()) {
+			const placed = drawn.nodesMap.get(node.id) ?? drawn.groupsMap.get(node.id)?.box
+			if (placed?.x === undefined || placed.y === undefined) {
+				throw new Error(`the drawing has no position for model node ${node.id}`)
+			}
+			Object.assign(node, {x: placed.x, y: placed.y})
+		}
+		if (keepGeometry) {
+			for (const group of this.groupsMap.values()) {
+				const live = drawn.groupsMap.get(group.id)
+				if (live?.layoutBounds) {
+					const {x, y, width, height, layoutBounds, layoutTitleBounds} = live
+					Object.assign(group, {x, y, width, height, layoutBounds, layoutTitleBounds})
+				}
+			}
+		}
+		const edges = new Map(drawn.edges.map(edge => [edge.id, edge]))
+		for (const retained of this.edges) {
+			const live = edges.get(retained.id)
+			if (!live) throw new Error(`the drawing has no model edge ${retained.id}`)
+			if (!drawn.isTemporaryBend(live)) this.setBends(retained, live.vertices)
+			retained.userDeletedVertices = live.userDeletedVertices
+			if (keepGeometry) {
+				retained.layoutSections = live.layoutSections
+				retained.layoutLabelBounds = live.layoutLabelBounds
+			}
+		}
+		this.heldRoutes = {...drawn.heldRoutes}
 	}
 
 	async autoLayout(options?: LayoutOptions) {
@@ -1030,7 +1115,7 @@ export class GraphData {
 			if (!edge) {
 				throw new Error(`layout contains unknown edge ${placedEdge.id}`)
 			}
-			for (const vertex of edge.vertices ?? []) {
+			for (const vertex of edge.vertices) {
 				this.edgeVertices.delete(vertex.id)
 			}
 			edge.layoutSections = placedEdge.sections
@@ -1044,6 +1129,7 @@ export class GraphData {
 		}
 
 		this.heldRoutes = {}
+		this.temporaryBends.clear()
 		this.validatedLayout = auto.validated
 		this.redrawGroups()
 		this.edges.forEach(edge => this.redrawEdge(edge))
@@ -1094,7 +1180,7 @@ export class GraphData {
 				this.moveEdgeVertex(element as EdgeVertex, newX, element.y, false, true)
 			}
 		})
-		
+		this.redrawPositioned()
 		this._undo.change()
 	}
 
@@ -1125,7 +1211,7 @@ export class GraphData {
 				this.moveEdgeVertex(element as EdgeVertex, element.x, newY, false, true)
 			}
 		})
-		
+		this.redrawPositioned()
 		this._undo.change()
 	}
 
@@ -1239,6 +1325,7 @@ export class GraphData {
 			const snappedY = Math.round(node.y / this._gridSize) * this._gridSize;
 			this.moveNode(node, snappedX, snappedY, false, true);
 		});
+		this.redrawPositioned();
 		this._undo.change();
 	}
 
@@ -1381,7 +1468,13 @@ export const buildGraph = (
 
 /** buildGraphView draws data into its own svg without editor handling and returns that svg. */
 export const buildGraphView = (data: GraphData) => {
-	_buildGraph(data)
+	const attached = data.svg.isConnected
+	if (!attached) document.body.append(data.svg)
+	try {
+		_buildGraph(data)
+	} finally {
+		if (!attached) data.svg.remove()
+	}
 	return data.svg
 }
 
@@ -1408,28 +1501,33 @@ const _buildGraph = (data: GraphData) => {
 		nodesG.append(n.ref)
 	})
 
+	if (!data.validatedLayout) data.spaceParallelEdges()
 	// An edge can end on an outline, which needs its position first.
 	data.groupsMap.forEach((group) => {
-		buildGroup(group, data)
+		buildGroup(group, data, data.edges)
 		groupsG.append(group.ref)
 	})
+	data.svg.append(zoomG)
 
 	data.edges.forEach(edge => {
 		edge.labelBounds = undefined
 	})
+	const labels = data.validatedLayout ? new Map<Edge, BBox>() : positionedLabels(data)
 	data.edges.forEach(e => {
-		buildEdge(e, data)
+		buildEdge(e, data, labels.get(e))
 		edgesG.append(e.ref)
 	})
+}
 
-	data.svg.append(zoomG)
+/** hasSelectedEnd reports whether a relationship belongs to a selected element, and so is highlighted with it. */
+function hasSelectedEnd(edge: Edge): boolean {
+	return Boolean(edge.from.selected || edge.to.selected)
 }
 
 /** buildEdge draws one relationship of data, using data's idPrefix for its ids and arrowhead. */
-function buildEdge(edge: Edge, data: GraphData) {
-	const n1 = edge.from;
-
+function buildEdge(edge: Edge, data: GraphData, positionedLabel?: BBox) {
 	const g = create.element('g', {}, 'edge') as SVGGElement
+	g.classList.toggle('selected', hasSelectedEnd(edge))
 	g.setAttribute('id', data.idPrefix + edge.id)
 	g.setAttribute('data-from', edge.from.id)
 	g.setAttribute('data-to', edge.to.id)
@@ -1438,10 +1536,10 @@ function buildEdge(edge: Edge, data: GraphData) {
 		? completeRoutePoints(edge.layoutSections)
 		: calculateEdgeVertices(edge)
 	if (!data.nameOnly) {
-		const position = (edge.style.position || 50) / 100
-		const {bg, txt} = edge.layoutLabelBounds
-			? buildPlacedEdgeLabel(edge.layoutLabelBounds, edge)
-			: buildEdgeLabel(calculateLabelPlacement(vertices, position, n1), edge)
+		if (positionedLabel) edge.layoutLabelBounds = positionedLabel
+		const bounds = edge.layoutLabelBounds ?? labelBox(edge, vertices)
+		const {bg, txt} = buildPlacedEdgeLabel(bounds, edge)
+		edge.labelBounds = bounds
 		g.append(bg, txt)
 	}
 
@@ -1459,7 +1557,7 @@ function buildEdge(edge: Edge, data: GraphData) {
 	// Debug visualization removed - arrow issue fixed
 
 	// drag handlers
-	for (const p of edge.vertices ?? []) {
+	for (const p of edge.vertices) {
 		const v = p as EdgeVertex
 		v.ref = create.element('circle', {id: data.idPrefix + v.id, cx: p.x, cy: p.y, r: 7, fill: 'none'}, 'v-dot')
 		v.selected && v.ref.classList.add('selected')
@@ -1469,6 +1567,23 @@ function buildEdge(edge: Edge, data: GraphData) {
 
 	edge.ref = g
 	return g
+}
+
+/** positionedLabels resolves labels after the endpoint shapes and titles are drawn. */
+function positionedLabels(data: GraphData): Map<Edge, BBox> {
+	if (data.nameOnly) return new Map()
+	const routes = new Map(data.edges.map(edge => [
+		edge, edge.layoutSections ? completeRoutePoints(edge.layoutSections) : calculateEdgeVertices(edge),
+	]))
+	const obstacles = data.nodes().map(node => {
+		const {x, y, width, height} = node.ref.getBBox()
+		return {x: x + node.x, y: y + node.y, width, height}
+	})
+	for (const group of data.groupsMap.values()) {
+		const title = group.ref?.querySelector("text")
+		if (title) obstacles.push(title.getBBox())
+	}
+	return placePositionedLabels(routes, obstacles)
 }
 
 /** completeRoutePoints joins connected layout sections without duplicate points. */
@@ -1516,45 +1631,6 @@ export function edgeLabelSize({label, style}: Pick<Edge, "label" | "style">): {w
 	const {dy, maxW} = wrapText(label, style.width, style.fontSize, false)
 	return {width: maxW + style.fontSize, height: dy - style.fontSize / 2}
 }
-
-/**
- * buildEdgeLabel adapts an older saved label anchor into a complete label box.
- * It uses one fixed side and lets validation reject any resulting collision.
- */
-function buildEdgeLabel(placement: EdgeLabelPlacement, edge: Edge) {
-	const {txt} = create.textArea(
-		edge.label, edge.style.width, edge.style.fontSize, false, placement.x, placement.y, 'middle',
-	)
-	const {width, height} = edgeLabelSize(edge)
-	const centerX = placement.orientation === 'vertical'
-		? placement.x + width / 2 + edgeLabelGap
-		: placement.x
-	const centerY = placement.orientation === 'vertical'
-		? placement.y
-		: placement.y - height / 2 - edgeLabelGap
-	const bounds = {
-		x: centerX - width / 2,
-		y: centerY - height / 2,
-		width,
-		height,
-	}
-	txt.querySelectorAll('tspan').forEach((span: SVGTSpanElement) => {
-		span.setAttribute('x', String(centerX))
-	})
-	txt.setAttribute('y', String(centerY - height / 2))
-
-	applyStyle(txt, SVG_STYLES.edgeText)
-	txt.setAttribute('stroke', 'none')
-	txt.setAttribute('font-size', String(edge.style.fontSize))
-	txt.setAttribute('fill', edge.style.color)
-
-	const bg = create.rect(bounds.width, bounds.height, bounds.x, bounds.y)
-	applyStyle(bg, SVG_STYLES.edgeRect)
-	txt.setAttribute('data-field', 'label')
-	edge.labelBounds = bounds
-	return {bg, txt}
-}
-
 
 /** buildNode draws one element of data, using data's idPrefix for its id. */
 function buildNode(n: Node, data: GraphData) {
@@ -1604,7 +1680,7 @@ function buildNode(n: Node, data: GraphData) {
 
 
 /** buildGroup draws one boundary of data around its members. Edges name it by its id, as they name a node. */
-function buildGroup(group: Group, data: GraphData) {
+function buildGroup(group: Group, data: GraphData, edges: readonly Edge[] = []) {
 	if (group.nodes.length == 0) {
 		return
 	}
@@ -1628,7 +1704,7 @@ function buildGroup(group: Group, data: GraphData) {
 		return
 	}
 
-	const bb = groupOutline(group)
+	const bb = groupOutline(group, edges)
 	const r = create.rect(bb.width, bb.height, bb.x, bb.y)
 	Object.assign(group, centerBox(bb))
 	applyStyle(r, SVG_STYLES.groupRect)
@@ -1657,9 +1733,13 @@ export function encloses(end: Node | Group, inner: Node | Group | undefined): bo
  * groupContents returns the box around the members of a boundary where they are
  * now, from its top left corner. The boundary has members.
  */
-export function groupContents(group: Group): BBox {
-	const boxes = group.nodes.map(member => isGroup(member) ? {...member, ...centerBox(groupOutline(member))} : member).map(member =>
+export function groupContents(group: Group, edges: readonly Edge[] = []): BBox {
+	const boxes = group.nodes.map(member => isGroup(member) ? {...member, ...centerBox(groupOutline(member, edges))} : member).map(member =>
 		group.box || containedShapes.has(member.style?.shape?.toLowerCase()) ? drawnBox(member, member) : uncenterBox(member))
+	for (const edge of edges) {
+		if (edge.from === group || edge.to === group || !encloses(group, edge.from) || !encloses(group, edge.to)) continue
+		for (const {x, y} of edge.vertices) boxes.push({x, y, width: 0, height: 0})
+	}
 	const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y))
 	return {
 		x, y,
@@ -1674,8 +1754,8 @@ export function groupContents(group: Group): BBox {
  * replaces a box holds all the boundary draws, its name included, with the
  * members in the middle.
  */
-export function groupOutline(group: Group): BBox {
-	const contents = groupContents(group)
+export function groupOutline(group: Group, edges: readonly Edge[] = []): BBox {
+	const contents = groupContents(group, edges)
 	const labelHeight = 30  // Space for the group label at bottom
 	const width = Math.max(contents.width, 200, group.box ? groupNameWidth(group) : 0)
 	return {
@@ -1899,19 +1979,23 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 		if (!hasDragged && (Math.abs(dx) > dragThreshold || Math.abs(dy) > dragThreshold)) {
 			hasDragged = true
 
-			// A drag moves the whole selection. One that starts outside it
-			// makes what was pressed the selection first.
+			// Drag the selected handles or just the handle pressed outside them.
 			const {node} = press
 			if (node) {
 				const selection = conn.getSelection()
+				const handles = conn.isSelected(node) ? selection : [node]
 				const {keep, putBack} = data.holdArrangement()
 				press.keep = keep
-				press.putBack = () => {
-					putBack()
-					conn.setSelection(selection)
+				press.putBack = putBack
+				if (data.selectOnDrag) {
+					// The editor adopts a new drag target as its selection.
+					if (handles !== selection) conn.setSelection(handles)
+					press.putBack = () => {
+						putBack()
+						conn.setSelection(selection)
+					}
 				}
-				if (!conn.isSelected(node)) conn.setSelection([node])
-				ini = conn.getSelection().map(n => ({ x: n.x, y: n.y, n }))
+				ini = handles.map(n => ({ x: n.x, y: n.y, n }))
 			}
 		}
 		
@@ -2132,12 +2216,6 @@ export function addCursorInteraction(
 	window.addEventListener("beforeunload", beforeUnloadHandler)
 	eventListeners.push({ element: window, event: 'beforeunload', handler: beforeUnloadHandler })
 
-	function setDotSelected(d: Handle, selected: boolean) {
-		d.selected = selected
-		const dotEl = svg.getElementById(data.idPrefix + d.id)
-		d.selected ? dotEl.classList.add('selected') : dotEl.classList.remove('selected')
-	}
-
 	// show moving dot along edge when ALT is pressed
 	const mouseMoveHandler = (e: MouseEvent) => {
 		if (data.sequence || !e.altKey) return
@@ -2237,11 +2315,11 @@ export function addCursorInteraction(
 				break
 			case SELECT_ALL:
 				data.nodes().forEach(n => data.setNodeSelected(n, true))
-				data.edgeVertices.forEach(v => setDotSelected(v, true))
+				data.edgeVertices.forEach(v => data.setBendSelected(v, true))
 				break
 			case DESELECT:
 				data.nodes().forEach(n => data.setNodeSelected(n, false))
-				data.edgeVertices.forEach(v => setDotSelected(v, false))
+				data.edgeVertices.forEach(v => data.setBendSelected(v, false))
 				break
 		}
 	}
@@ -2268,7 +2346,7 @@ export function addCursorInteraction(
 			// nodes
 			data.nodes().forEach(n => data.setNodeSelected(n, handles.some(h => h.id == n.id)))
 			// dots
-			data.edgeVertices.forEach(d => setDotSelected(d, handles.some(h => h.id == d.id)))
+			data.edgeVertices.forEach(d => data.setBendSelected(d, handles.some(h => h.id == d.id)))
 			data.selectListener(data.nodes().find(n => n.selected))
 		},
 		isSelected(handle: Handle): boolean {
@@ -2282,9 +2360,9 @@ export function addCursorInteraction(
 		getZoom: () => getZoom(data),
 		moveNode(h: Handle, x: number, y: number) {
 			if (data.nodesMap.has(h.id))
-				data.moveNode(h as Node, x, y)
+				data.moveNode(h as Node, x, y, false, true)
 			else
-				data.moveEdgeVertex(h as EdgeVertex, x, y)
+				data.moveEdgeVertex(h as EdgeVertex, x, y, false, true)
 		},
 		boxSelection(box: DOMRect, add) {
 			if (data.sequence) return;
@@ -2305,10 +2383,10 @@ export function addCursorInteraction(
 				const inBox = insideBox(d, box, false)
 				if (inBox) {
 					// Toggle selection for elements in the box
-					setDotSelected(d, !d.selected)
+					data.setBendSelected(d, !d.selected)
 				} else if (!add) {
 					// If not holding shift and element is outside box, deselect it
-					setDotSelected(d, false)
+					data.setBendSelected(d, false)
 				}
 			})
 

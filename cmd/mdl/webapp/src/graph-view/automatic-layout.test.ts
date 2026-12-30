@@ -4,8 +4,14 @@ import {resolveAutomatic} from "./automatic-layout";
 import {MeasuredDiagram, ResolvedLayout, validateResolvedLayout} from "./geometry";
 
 describe("resolveAutomatic", () => {
-	it("uses exact sizes and returns the same compound layout each time", async () => {
+	it("measures each nested title once and returns the same compound layout each time", async () => {
 		const diagram = compoundDiagram();
+		diagram.groups = [
+			{id: "region", titleSize: {width: 560, height: 24}},
+			...diagram.groups.map(group => ({
+				...group, parentId: "region", titleSize: {width: 340, height: group.titleSize.height},
+			})),
+		];
 		const layouts = await Promise.all([
 			resolveAutomatic(diagram),
 			resolveAutomatic(diagram),
@@ -26,6 +32,17 @@ describe("resolveAutomatic", () => {
 		}
 		expect(JSON.stringify(layouts[1])).toBe(JSON.stringify(layouts[0]));
 		expect(JSON.stringify(layouts[2])).toBe(JSON.stringify(layouts[0]));
+
+		const taller: MeasuredDiagram = {...diagram, groups: diagram.groups.map(group => ({
+			...group, titleSize: {...group.titleSize, height: group.titleSize.height + 24},
+		}))};
+		const tallLayout = await resolveAutomatic(taller);
+		validateResolvedLayout(taller, tallLayout);
+		for (const {id} of diagram.groups) {
+			// A taller title takes its own space. The gap below it is padding
+			// and stays the same for a node or another boundary.
+			expect(gapBelowTitle(tallLayout, id)).toBeCloseTo(gapBelowTitle(layouts[0], id));
+		}
 	});
 
 	it("fails when a node names a missing parent group", async () => {
@@ -302,6 +319,15 @@ function routeLength(layout: ResolvedLayout): number {
 		}
 	}
 	return length;
+}
+
+/** gapBelowTitle measures the space between a title and its first child. */
+function gapBelowTitle({nodes, groups}: ResolvedLayout, id: string): number {
+	const title = groups.find(group => group.id === id)!.titleBounds;
+	const childTop = Math.min(...[...nodes, ...groups]
+		.filter(child => child.parentId === id)
+		.map(child => child.bounds.y));
+	return childTop - title.y - title.height;
 }
 
 /** compoundDiagram covers groups, cross-group edges, labels, and exact node sizes. */
