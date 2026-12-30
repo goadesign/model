@@ -1025,12 +1025,27 @@ describe("a proposal for a software system of a container view", () => {
 		expect(position("s1")).toEqual([0, 400]);
 	});
 
-	it("exports the model without it", async () => {
+	it.each([
+		{place: "saved", layoutJson: saved, warehouse: [1000, 0]},
+		{place: "new", layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})},
+	])("exports the model without the proposal when the system's place is $place", async ({layoutJson, warehouse}) => {
 		const ref = createRef<ModelViewerHandle>();
-		await mount({...base, proposed: picker}, ref);
-		const svg = ref.current.exportSVG();
-		expect(svg).toContain("Warehouse");
-		expect(svg).not.toContain("Picker");
+		const onSaveLayout = vi.fn();
+		await mount({...base, layoutJson, onSaveLayout, proposed: picker}, ref);
+		expect(container.querySelector(".mdl-error")).toBeNull();
+		const drawn = container.querySelector("svg").outerHTML;
+		const [x, y] = warehouse ?? position("proposed:picker");
+		const exported = new DOMParser().parseFromString(ref.current.exportSVG(), "image/svg+xml");
+		expect(exported.querySelector("#wh1.node")?.textContent).toContain("Warehouse");
+		expect(exported.querySelector("g.nodes")?.textContent).not.toContain("Picker");
+		const metadata = JSON.parse(exported.querySelector('script[type="application/json"]').textContent);
+		expect(metadata.layout).toMatchObject({...JSON.parse(layoutJson).containers, warehouse: {x, y}});
+		expect(container.querySelector("svg").outerHTML).toBe(drawn);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+
+		await mount({...base, layoutJson: JSON.stringify({containers: metadata.layout}), onSaveLayout}, ref);
+		expect(container.querySelector(".mdl-error")).toBeNull();
+		expect(position("wh1")).toEqual([x, y]);
 	});
 
 	/** parallelWarehouse adds a second call between the same boxes. */

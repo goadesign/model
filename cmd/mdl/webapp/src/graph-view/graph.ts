@@ -737,13 +737,13 @@ export class GraphData {
 		return this.temporaryBends.has(edge.id) && edge.vertices.length === 1 && edge.vertices[0].auto === true
 	}
 
-	/** spaceParallelEdges separates parallel routes that have no authored bend. */
+	/** spaceParallelEdges separates parallel routes without a retained layout or an authored bend. */
 	spaceParallelEdges(): Set<string> {
 		const added = new Set<string>()
 		const bends = bendsApart(this)
 		for (const edge of this.edges) {
 			const point = bends.get(edge.id)
-			if (!point || edge.userDeletedVertices) continue
+			if (!point || edge.userDeletedVertices || edge.layoutSections) continue
 			if (this.isTemporaryBend(edge)) {
 				Object.assign(edge.vertices[0], point)
 			} else if (edge.vertices.length === 0 && (
@@ -1047,7 +1047,13 @@ export class GraphData {
 		// boundary changes what routes must go around and where they can end.
 		const keepGeometry = drawn.validatedLayout && this.nodes().every(node => drawn.nodesMap.has(node.id))
 		for (const node of this.nodes()) {
-			const placed = drawn.nodesMap.get(node.id) ?? drawn.groupsMap.get(node.id)?.box
+			let placed: Partial<Point> | undefined = drawn.nodesMap.get(node.id)
+			const boundary = drawn.groupsMap.get(node.id)
+			if (boundary?.box) {
+				// A newly placed boundary has no saved box position. The export
+				// puts its system at the center of its drawn members.
+				placed = boundary.box.x === undefined ? centerBox(groupContents(boundary)) : boundary.box
+			}
 			if (placed?.x === undefined || placed.y === undefined) {
 				throw new Error(`the drawing has no position for model node ${node.id}`)
 			}
