@@ -145,6 +145,13 @@ describe("a click", () => {
 		expect(arranged.mock.calls).toEqual([[true]]);
 	});
 
+	it("with Alt adds the first bend of a straight relationship", () => {
+		click(graph.svg, {altKey: true, clientX: 1000, clientY: 20});
+		expect(selection()).toEqual([...graph.edgeVertices.keys()].filter(id => id !== "v-pays-0"));
+		expect(graph.exportLayout()["e-visits"]).toEqual([{x: 1000, y: expect.any(Number)}]);
+		expect(arranged.mock.calls).toEqual([[true]]);
+	});
+
 	it("opens the link of a node, from the mouse, a finger or the keyboard", () => {
 		expect(click(link())).toBe(true);
 		expect(press(link())).toBe(true);

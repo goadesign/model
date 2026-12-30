@@ -141,7 +141,8 @@ export interface Edge {
 	/** from and to are the elements it connects: each is drawn as a node, or as a boundary around its members. */
 	from: Node | Group;
 	to: Node | Group;
-	vertices?: EdgeVertex[];
+	/** vertices are its bends and label anchor in drawing order; a straight relationship has none. */
+	vertices: EdgeVertex[];
 	ref?: SVGGElement;
 	style: EdgeStyle;
 	initVertex: (p: Point) => EdgeVertex;
@@ -390,7 +391,7 @@ export class GraphData {
 			from: this.end(fromNode),
 			to: this.end(toNode),
 			label: this.nameOnly ? "" : label,
-			vertices: null as EdgeVertex[],
+			vertices: [] as EdgeVertex[],
 			style: {...defaultEdgeStyle, ...style},
 			initVertex,
 			userDeletedVertices: false
@@ -735,7 +736,7 @@ export class GraphData {
 
 	/** isTemporaryBend reports whether a bend was generated and has never been edited. */
 	private isTemporaryBend(edge: Edge): boolean {
-		return this.temporaryBends.has(edge.id) && edge.vertices?.length === 1 && edge.vertices[0].auto === true
+		return this.temporaryBends.has(edge.id) && edge.vertices.length === 1 && edge.vertices[0].auto === true
 	}
 
 	/** spaceParallelEdges separates parallel routes that have no authored bend. */
@@ -746,8 +747,8 @@ export class GraphData {
 			const point = bends.get(edge.id)
 			if (!point || edge.userDeletedVertices) continue
 			if (this.isTemporaryBend(edge)) {
-				Object.assign(edge.vertices![0], point)
-			} else if (!edge.vertices?.length && (
+				Object.assign(edge.vertices[0], point)
+			} else if (edge.vertices.length === 0 && (
 				isGroup(edge.from) || isGroup(edge.to) || edge.from.x !== edge.to.x || edge.from.y !== edge.to.y
 			)) {
 				const vertex = edge.initVertex(point)
@@ -912,14 +913,12 @@ export class GraphData {
 			maxY = Math.max(maxY, edge.from.y + 10, edge.to.y + 10)
 			
 			// Edge vertices (if any)
-			if (edge.vertices) {
-				edge.vertices.forEach(vertex => {
-					minX = Math.min(minX, vertex.x - 10)
-					maxX = Math.max(maxX, vertex.x + 10)
-					minY = Math.min(minY, vertex.y - 10)
-					maxY = Math.max(maxY, vertex.y + 10)
-				})
-			}
+			edge.vertices.forEach(vertex => {
+				minX = Math.min(minX, vertex.x - 10)
+				maxX = Math.max(maxX, vertex.x + 10)
+				minY = Math.min(minY, vertex.y - 10)
+				maxY = Math.max(maxY, vertex.y + 10)
+			})
 			
 			// Simplified label bounds (avoid expensive path calculations)
 			if (edge.label && edge.label.trim()) {
@@ -963,7 +962,7 @@ export class GraphData {
 		})
 		this.edges.forEach(e => {
 			if (e.userDeletedVertices) ret[`e-${e.id}-deleted`] = true
-			const bends = this.isTemporaryBend(e) ? [] : e.vertices ?? []
+			const bends = this.isTemporaryBend(e) ? [] : e.vertices
 			const lst = bends.map(v => ({
 				x: v.x,
 				y: v.y,
@@ -1035,7 +1034,7 @@ export class GraphData {
 	/** setBends installs points on this drawing's edge without keeping the caller's objects. */
 	private setBends(edge: Edge, points: readonly SavedEdgePoint[]) {
 		this.temporaryBends.delete(edge.id)
-		for (const vertex of edge.vertices ?? []) this.edgeVertices.delete(vertex.id)
+		for (const vertex of edge.vertices) this.edgeVertices.delete(vertex.id)
 		edge.vertices = points.map(({x, y, label, auto}) => {
 			const vertex = edge.initVertex({x, y})
 			vertex.label = label
@@ -1069,7 +1068,7 @@ export class GraphData {
 		for (const retained of this.edges) {
 			const live = edges.get(retained.id)
 			if (!live) throw new Error(`the drawing has no model edge ${retained.id}`)
-			if (live.vertices && !drawn.isTemporaryBend(live)) this.setBends(retained, live.vertices)
+			if (!drawn.isTemporaryBend(live)) this.setBends(retained, live.vertices)
 			retained.userDeletedVertices = live.userDeletedVertices
 			if (keepGeometry) {
 				retained.layoutSections = live.layoutSections
@@ -1118,7 +1117,7 @@ export class GraphData {
 			if (!edge) {
 				throw new Error(`layout contains unknown edge ${placedEdge.id}`)
 			}
-			for (const vertex of edge.vertices ?? []) {
+			for (const vertex of edge.vertices) {
 				this.edgeVertices.delete(vertex.id)
 			}
 			edge.layoutSections = placedEdge.sections
@@ -1554,7 +1553,7 @@ function buildEdge(edge: Edge, data: GraphData, positionedLabel?: BBox) {
 	// Debug visualization removed - arrow issue fixed
 
 	// drag handlers
-	for (const p of edge.vertices ?? []) {
+	for (const p of edge.vertices) {
 		const v = p as EdgeVertex
 		v.ref = create.element('circle', {id: data.idPrefix + v.id, cx: p.x, cy: p.y, r: 7, fill: 'none'}, 'v-dot')
 		v.selected && v.ref.classList.add('selected')
@@ -1735,7 +1734,7 @@ export function groupContents(group: Group, edges: readonly Edge[] = []): BBox {
 		group.box || containedShapes.has(member.style?.shape?.toLowerCase()) ? drawnBox(member, member) : uncenterBox(member))
 	for (const edge of edges) {
 		if (edge.from === group || edge.to === group || !encloses(group, edge.from) || !encloses(group, edge.to)) continue
-		for (const {x, y} of edge.vertices ?? []) boxes.push({x, y, width: 0, height: 0})
+		for (const {x, y} of edge.vertices) boxes.push({x, y, width: 0, height: 0})
 	}
 	const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y))
 	return {
