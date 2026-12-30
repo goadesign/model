@@ -451,14 +451,15 @@ export class GraphData {
 		this.updateEdgesSel()
 	}
 
+	/** setBendSelected shows a bend as selected or not. A drag of one selected item moves every selected bend too. */
+	setBendSelected(bend: EdgeVertex, selected: boolean) {
+		bend.selected = selected
+		bend.ref.classList.toggle('selected', selected)
+	}
+
+	/** updateEdgesSel shows the relationships of the selected elements as theirs. */
 	private updateEdgesSel() {
-		this.edges.forEach(e => {
-			if (e.from.selected || e.to.selected) {
-				e.ref.classList.add('selected')
-			} else {
-				e.ref.classList.remove('selected')
-			}
-		})
+		this.edges.forEach(e => e.ref.classList.toggle('selected', hasSelectedEnd(e)))
 	}
 
 	/** clearResolvedLayout returns drawing to manual mode after any user edit. */
@@ -576,7 +577,6 @@ export class GraphData {
 				edge.layoutLabelBounds = labelBounds
 				this.redrawEdge(edge)
 			}
-			this.updateEdgesSel()
 			this._undo.drop()
 		}
 		return {keep: () => {
@@ -704,7 +704,6 @@ export class GraphData {
 	 */
 	private redrawEdges(n: Node) {
 		this.edges.forEach(e => [e.from, e.to].some(end => end === n || isGroup(end)) && this.redrawEdge(e))
-		this.updateEdgesSel()
 	}
 
 	redrawEdge(e: Edge, label?: BBox) {
@@ -731,7 +730,6 @@ export class GraphData {
 		this.redrawGroups()
 		const labels = positionedLabels(this)
 		this.edges.forEach(edge => this.redrawEdge(edge, labels.get(edge)))
-		this.updateEdgesSel()
 	}
 
 	/** isTemporaryBend reports whether a bend was generated and has never been edited. */
@@ -1521,9 +1519,15 @@ const _buildGraph = (data: GraphData) => {
 	})
 }
 
+/** hasSelectedEnd reports whether a relationship belongs to a selected element, and so is highlighted with it. */
+function hasSelectedEnd(edge: Edge): boolean {
+	return Boolean(edge.from.selected || edge.to.selected)
+}
+
 /** buildEdge draws one relationship of data, using data's idPrefix for its ids and arrowhead. */
 function buildEdge(edge: Edge, data: GraphData, positionedLabel?: BBox) {
 	const g = create.element('g', {}, 'edge') as SVGGElement
+	g.classList.toggle('selected', hasSelectedEnd(edge))
 	g.setAttribute('id', data.idPrefix + edge.id)
 	g.setAttribute('data-from', edge.from.id)
 	g.setAttribute('data-to', edge.to.id)
@@ -2212,12 +2216,6 @@ export function addCursorInteraction(
 	window.addEventListener("beforeunload", beforeUnloadHandler)
 	eventListeners.push({ element: window, event: 'beforeunload', handler: beforeUnloadHandler })
 
-	function setDotSelected(d: Handle, selected: boolean) {
-		d.selected = selected
-		const dotEl = svg.getElementById(data.idPrefix + d.id)
-		d.selected ? dotEl.classList.add('selected') : dotEl.classList.remove('selected')
-	}
-
 	// show moving dot along edge when ALT is pressed
 	const mouseMoveHandler = (e: MouseEvent) => {
 		if (data.sequence || !e.altKey) return
@@ -2317,11 +2315,11 @@ export function addCursorInteraction(
 				break
 			case SELECT_ALL:
 				data.nodes().forEach(n => data.setNodeSelected(n, true))
-				data.edgeVertices.forEach(v => setDotSelected(v, true))
+				data.edgeVertices.forEach(v => data.setBendSelected(v, true))
 				break
 			case DESELECT:
 				data.nodes().forEach(n => data.setNodeSelected(n, false))
-				data.edgeVertices.forEach(v => setDotSelected(v, false))
+				data.edgeVertices.forEach(v => data.setBendSelected(v, false))
 				break
 		}
 	}
@@ -2348,7 +2346,7 @@ export function addCursorInteraction(
 			// nodes
 			data.nodes().forEach(n => data.setNodeSelected(n, handles.some(h => h.id == n.id)))
 			// dots
-			data.edgeVertices.forEach(d => setDotSelected(d, handles.some(h => h.id == d.id)))
+			data.edgeVertices.forEach(d => data.setBendSelected(d, handles.some(h => h.id == d.id)))
 			data.selectListener(data.nodes().find(n => n.selected))
 		},
 		isSelected(handle: Handle): boolean {
@@ -2385,10 +2383,10 @@ export function addCursorInteraction(
 				const inBox = insideBox(d, box, false)
 				if (inBox) {
 					// Toggle selection for elements in the box
-					setDotSelected(d, !d.selected)
+					data.setBendSelected(d, !d.selected)
 				} else if (!add) {
 					// If not holding shift and element is outside box, deselect it
-					setDotSelected(d, false)
+					data.setBendSelected(d, false)
 				}
 			})
 

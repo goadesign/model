@@ -1890,8 +1890,11 @@ describe("highlight focus", () => {
 describe("moving nodes with the pointer", () => {
 	const saved = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
 	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
+	const selectedIDs = (selector: string) => [...container.querySelectorAll(selector)].map(g => g.id.replace(/^g\d+-/, ""));
 	/** selectedNodes reads the highlighted selection from the drawing. */
-	const selectedNodes = () => [...container.querySelectorAll("g.node.selected")].map(g => g.id.replace(/^g\d+-/, ""));
+	const selectedNodes = () => selectedIDs("g.node.selected");
+	/** selectedEdges reads which relationships are highlighted with the element selected at one of their ends. */
+	const selectedEdges = () => selectedIDs("g.edge.selected").sort();
 	/**
 	 * pointer dispatches a pointer event as the browser sends it: from the
 	 * mouse unless init says otherwise.
@@ -2004,12 +2007,15 @@ describe("moving nodes with the pointer", () => {
 			await give({}, props);
 			const item = target();
 			const selected = selectedNodes();
+			const highlighted = selectedEdges();
 			hold(item);
+			expect(selectedEdges()).toEqual(highlighted);
 			await give({containers: moved}, props);
 			await give({containers: moved, context: {...context, shop: {x: 900, y: 800}}}, props);
 			await release();
 			expect(drawingNumber()).toBe(first);
 			expect(selectedNodes()).toEqual(selected);
+			expect(selectedEdges()).toEqual(highlighted);
 			expect(onDrawnItems).toHaveBeenCalledTimes(1);
 			expect(onSaveLayout).toHaveBeenCalledTimes(2);
 			const layout = onSaveLayout.mock.calls[1][1];
@@ -2083,6 +2089,53 @@ describe("moving nodes with the pointer", () => {
 		});
 		await settle();
 		expect(selectedNodes().sort()).toEqual(["db", "gw2", "or2"]);
+	});
+
+	it.each([
+		{first: "nothing else happened", dragged: []},
+		{first: "an element outside the selection moved", dragged: ["db"]},
+	])("moves only the element the page selects after a click on a bend, when $first", async ({dragged}) => {
+		const start = {gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400}, "e-query": [{x: 300, y: 650}]};
+		const onSaveLayout = vi.fn();
+		const show = (selectedKey: string) =>
+			mount({layoutJson: JSON.stringify({containers: start}), selectedKey, onSaveLayout});
+		const drag = (target: Element) => {
+			pointer(target, "pointerdown", 10, 10);
+			pointer(document, "pointermove", 60, 40);
+		};
+		// The page already shows the relationship, so the click changes nothing there.
+		await show("query");
+		act(() => {
+			const bend = container.querySelector('[id*="-v-r2-"]');
+			pointer(bend, "pointerdown", 300, 650);
+			pointer(document, "pointerup", 300, 650);
+			pointer(bend, "click", 300, 650);
+		});
+		for (const id of dragged) {
+			act(() => {
+				drag(node(id));
+				pointer(document, "pointerup", 60, 40);
+			});
+			expect(onSaveLayout.mock.lastCall[1]["e-query"]).toEqual(start["e-query"]);
+		}
+		await show("gateway");
+		const before = onSaveLayout.mock.lastCall?.[1] ?? start;
+		const saves = onSaveLayout.mock.calls.length;
+		// A second pointer takes the drag back, and the next one moves the same element.
+		act(() => {
+			drag(node("gw2"));
+			pointer(document, "pointerdown", 200, 200, {pointerId: 2, isPrimary: false});
+		});
+		expect(position("gw2")).toEqual([0, 0]);
+		expect(onSaveLayout).toHaveBeenCalledTimes(saves);
+		act(() => {
+			drag(node("gw2"));
+			pointer(document, "pointerup", 60, 40);
+		});
+		const [x, y] = position("gw2");
+		expect([x, y]).not.toEqual([0, 0]);
+		expect(onSaveLayout).toHaveBeenCalledTimes(saves + 1);
+		expect(onSaveLayout.mock.lastCall[1]).toEqual({...before, gateway: {x, y}});
 	});
 
 	it("leaves a finger to the page, which scrolls with it, while the page does not save the layout", async () => {

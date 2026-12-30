@@ -127,13 +127,20 @@ export function applyHighlights(graph: GraphData, ids: ReadonlySet<string>, dimU
 }
 
 /**
- * applySelection shows the selected node, and the relationships of the
- * selected node or outline. It refreshes the paint of marked node borders.
+ * applySelection makes the page's element the only selected one, and shows its
+ * relationships. A bend selected by an earlier click is released, so that it
+ * does not move with that element. It refreshes the paint of marked node
+ * borders.
  */
 export function applySelection(graph: GraphData, id: string | undefined): void {
 	for (const element of elementsOf(graph)) {
 		if (Boolean(element.selected) !== (element.id === id)) {
 			graph.setNodeSelected(element, element.id === id);
+		}
+	}
+	for (const bend of graph.edgeVertices.values()) {
+		if (bend.selected) {
+			graph.setBendSelected(bend, false);
 		}
 	}
 	const paintMarkedStrokes = graph.svg.hasAttribute(markedStrokeAttribute);
