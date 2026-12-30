@@ -222,7 +222,7 @@ function buildLayoutTree(
 				height: group.titleSize.height,
 			}],
 			layoutOptions: {
-				...groupLayoutOptions(options, group.titleSize.height),
+				...groupLayoutOptions(options),
 				// ELK puts edges that end on a group closer than an arrowhead is wide.
 				...(edgeEnds.has(group.id) ? {"elk.spacing.portPort": String(groupEndSpacing)} : {}),
 			},
@@ -305,14 +305,13 @@ function rootLayoutOptions(options: AutomaticLayoutOptions): Record<string, stri
 	};
 }
 
-/** groupLayoutOptions reserve title space and keep each group's children together. */
+/** groupLayoutOptions sets the padding ELK adds around children and their inside title. */
 function groupLayoutOptions(
 	options: AutomaticLayoutOptions,
-	titleHeight: number,
 ): Record<string, string> {
 	return {
 		...rootLayoutOptions(options),
-		"elk.padding": `[top=${titleHeight + 30},left=30,bottom=30,right=30]`,
+		"elk.padding": "[top=30,left=30,bottom=30,right=30]",
 		"elk.nodeLabels.placement": "[H_LEFT,V_TOP,INSIDE]",
 		"elk.spacing.labelNode": "10",
 	};
