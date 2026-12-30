@@ -8,6 +8,7 @@ export type {
 	Badge,
 	BadgeTone,
 	DiffMark,
+	DrawnItem,
 	MenuAction,
 	ProposedElement,
 	ProposedRelationship,

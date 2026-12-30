@@ -19,6 +19,22 @@ export interface Badge {
 /** DiffMark says how an element or relationship differs from an earlier model. */
 export type DiffMark = "added" | "changed" | "removed";
 
+/** DrawnItem names one item the viewer rendered and the overlays it applied to it. */
+export interface DrawnItem {
+	/** key is the item's key or ID, or the key of a repeated relationship's particular use. */
+	readonly key: string;
+	/** kind describes how the item appears in this drawing. */
+	readonly kind: "node" | "boundary" | "relationship" | "note";
+	/** tags holds the comma-separated model style tags, or an empty string when the item has none. */
+	readonly tags: string;
+	/** proposed tells whether the viewer drew this item from the proposed overlay. */
+	readonly proposed: boolean;
+	/** diffMark is the difference mark applied to this item, if given. */
+	readonly diffMark?: DiffMark;
+	/** highlighted tells whether the viewer emphasized this item from highlightedKeys. */
+	readonly highlighted: boolean;
+}
+
 /** ProposedElement is an element that is not in the model, drawn as a proposal. */
 export interface ProposedElement {
 	/** key names the proposed element in the other props, like the key of a real element. */
@@ -197,6 +213,13 @@ export interface ModelViewerProps {
 	 * use or note, or null when nothing is selected.
 	 */
 	onSelect?: (key: string | null) => void;
+	/**
+	 * onDrawnItems receives a read-only list after the viewer draws a view and
+	 * when its drawn items or their reported marks change. The page can store
+	 * the list. The viewer reports null when it removes a reported drawing.
+	 * A pending or failed replacement does not report any items.
+	 */
+	onDrawnItems?: (items: readonly DrawnItem[] | null) => void;
 	/**
 	 * onSaveLayout receives the layout of the view each time the user moves
 	 * nodes, shapes a relationship or resets the layout. It is the value

@@ -50,7 +50,7 @@ import {
 	positionOverlays,
 	removeOverlayLayer,
 } from "./overlays";
-import {MenuAction, ModelViewerHandle, ModelViewerProps, ViewerTarget} from "./types";
+import {DrawnItem, MenuAction, ModelViewerHandle, ModelViewerProps, ViewerTarget} from "./types";
 
 /** Model is the parsed JSON model a view is drawn from. */
 type Model = Parameters<typeof parseView>[0];
@@ -317,6 +317,8 @@ interface Drawing {
 	proposal: string;
 	/** proposedIDs lists the graph IDs of the proposed nodes and edges. */
 	proposedIDs: Set<string>;
+	/** reportedItems is the immutable list last given to the page for this drawing. */
+	reportedItems?: readonly DrawnItem[];
 	/** boundaries holds the boundary each proposed node belongs to, for those whose parent is drawn as one. */
 	boundaries: ReadonlyMap<GraphNode, Group>;
 	/**
@@ -410,6 +412,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	} = props;
 	const mode = presentationOf(props);
 	const icons = props.icons !== false;
+	const reportsItems = props.onDrawnItems !== undefined;
 	const host = useRef<HTMLDivElement>(null);
 	const drawing = useRef<Drawing | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -627,9 +630,13 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		);
 		return () => {
 			controller.abort();
+			const hadReport = drawing.current?.reportedItems !== undefined;
 			drawing.current = null;
 			setMenu(null);
 			dispose();
+			if (hadReport) {
+				latest.current.onDrawnItems?.(null);
+			}
 		};
 	}, [modelJson, viewKey, revision, proposedKey, layoutError, icons, mode, arranged]);
 
@@ -645,12 +652,6 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		if (!current) {
 			return;
 		}
-		markProposed(current.graph, current.proposedIDs);
-		applyBadges(current.graph, byID(current, badges));
-		applyDiffMarks(current.graph, byID(current, diffMarks));
-		applyHighlights(current.graph, new Set(
-			[...(highlightedKeys ?? [])].flatMap(key => matchingIDs(current, key)),
-		), dimUnhighlighted);
 		if (selectedKey !== undefined) {
 			// The page may name the selection by ID; the viewer speaks of
 			// it by key when it has one.
@@ -658,10 +659,26 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				? null
 				: current.tokens.get(current.ids.get(selectedKey) ?? "") ?? selectedKey;
 		}
+		const styles = relationshipStyles(current, latest.current, selection.current);
+		markProposed(current.graph, styles.proposed);
+		applyBadges(current.graph, byID(current, badges));
+		applyDiffMarks(current.graph, styles.marks);
+		applyHighlights(current.graph, styles.highlighted, dimUnhighlighted);
 		applySelection(current.graph, selection.current === null ? undefined : current.ids.get(selection.current));
-		restyle();
-	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey,
-		minimumTextSize, minimumMarkedStrokeWidth, restyle]);
+		styleRelationshipsAndNotes(current.graph, styles);
+		const report = latest.current.onDrawnItems;
+		if (report) {
+			const items = drawnItems(current, styles);
+			if (!sameDrawnItems(current.reportedItems, items)) {
+				items.forEach(item => Object.freeze(item));
+				current.reportedItems = Object.freeze(items);
+				report(current.reportedItems);
+			}
+		} else {
+			current.reportedItems = undefined;
+		}
+	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey, reportsItems,
+		minimumTextSize, minimumMarkedStrokeWidth]);
 
 	// The drawing follows the size of the viewer.
 	useEffect(() => {
@@ -1374,7 +1391,7 @@ function addProposed(
 		const subtitle = [kind, element.technology].filter(Boolean).join(": ");
 		const tags = ["Element", ...(element.kind ? [element.kind] : []), ...roleTags];
 		const style = elementStyle(model, tags);
-		graph.addNode(id, element.name, subtitle, element.description ?? "", style);
+		graph.addNode(id, element.name, subtitle, element.description ?? "", style, undefined, tags.join(","));
 		let boundary = boundaryNamed(element.parentKey);
 		const box = graph.nodesMap.get(ids.get(element.parentKey));
 		if (!boundary && box && systems.some(system => system.id === box.id)) {
@@ -1400,7 +1417,7 @@ function addProposed(
 		const id = prefix + relationship.key;
 		const description = relationship.description ?? "";
 		const label = relationship.technology ? `${description}\n[${relationship.technology}]` : description;
-		graph.addEdge(id, source.id, destination.id, label, undefined, relationshipStyle(model, ["Relationship"]));
+		graph.addEdge(id, source.id, destination.id, label, undefined, relationshipStyle(model, ["Relationship"]), "Relationship");
 		ids.set(relationship.key, id);
 		tokens.set(id, relationship.key);
 		added.add(id);
@@ -1452,6 +1469,44 @@ function relationshipStyles(drawing: Drawing, props: ModelViewerProps, selected:
 		highlighted: new Set([...(props.highlightedKeys ?? [])].flatMap(key => matchingIDs(drawing, key))),
 		selected: selected === null ? undefined : new Set(matchingIDs(drawing, selected)),
 	};
+}
+
+/** drawnItems reads the rendered graph and the same resolved overlays that painted it. */
+function drawnItems(drawing: Drawing, styles: RelationshipStyles): DrawnItem[] {
+	const {graph, tokens} = drawing;
+	const items: DrawnItem[] = [];
+	const add = (kind: DrawnItem["kind"], id: string, tags = "", key = tokens.get(id) ?? id) => items.push({
+		kind, key, tags,
+		proposed: styles.proposed.has(id),
+		diffMark: styles.marks.get(id),
+		highlighted: styles.highlighted.has(id),
+	});
+	for (const node of graph.nodesMap.values()) {
+		add("node", node.id, node.tags);
+	}
+	for (const group of graph.groupsMap.values()) {
+		if (group.ref) {
+			add("boundary", group.id, group.tags, boundaryName(group));
+		}
+	}
+	for (const edge of graph.edges) {
+		add("relationship", edge.id, edge.tags);
+	}
+	for (const step of graph.sequence ?? []) {
+		if (step.kind === "note") {
+			add("note", step.id);
+		}
+	}
+	return items;
+}
+
+/** sameDrawnItems compares what the page sees so equivalent overlay props do not send another report. */
+function sameDrawnItems(previous: readonly DrawnItem[] | undefined, items: readonly DrawnItem[]): boolean {
+	return previous?.length === items.length && items.every((item, index) => {
+		const before = previous[index];
+		return item.key === before.key && item.kind === before.kind && item.tags === before.tags &&
+			item.proposed === before.proposed && item.diffMark === before.diffMark && item.highlighted === before.highlighted;
+	});
 }
 
 /** transformOf returns the zoom and position of the drawing of the graph. */
