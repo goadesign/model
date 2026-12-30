@@ -231,6 +231,21 @@ describe("a drag", () => {
 		expect(route()).toBe(before);
 	});
 
+	it("keeps an internal route inside the outline while dragging a member", () => {
+		const office = graph.groupsMap.get("office");
+		office.nodes.push(graph.nodesMap.get("mail"));
+		const vertex = graph.edges.find(edge => edge.id === "pays").vertices[0];
+		graph.moveEdgeVertex(vertex, 900, vertex.y);
+		const right = () => office.x + office.width / 2;
+		const before = right();
+		expect(before).toBeGreaterThan(vertex.x);
+
+		drag(node("bank"));
+		expect(right()).toBe(before);
+		pointer(document, "pointerup", 110);
+		expect(right()).toBe(before);
+	});
+
 	it("ends with a click that activates nothing, and only that one", () => {
 		drop(link());
 		expect(click(link())).toBe(false);
