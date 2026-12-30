@@ -1890,6 +1890,8 @@ describe("highlight focus", () => {
 describe("moving nodes with the pointer", () => {
 	const saved = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
 	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
+	/** selectedNodes reads the highlighted selection from the drawing. */
+	const selectedNodes = () => [...container.querySelectorAll("g.node.selected")].map(g => g.id.replace(/^g\d+-/, ""));
 	/**
 	 * pointer dispatches a pointer event as the browser sends it: from the
 	 * mouse unless init says otherwise.
@@ -1912,9 +1914,13 @@ describe("moving nodes with the pointer", () => {
 	};
 	const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); });
 
-	it("reports a move that ends outside the viewer, and keeps relationships styled while it lasts", async () => {
+	it("reports a move that ends outside the viewer and keeps the selected box and relationship styles", async () => {
 		const onSaveLayout = vi.fn();
-		await mount({layoutJson: layout("containers", saved), onSaveLayout, highlightedKeys: new Set(["place"]), diffMarks: {query: "added"}});
+		const onSelect = vi.fn();
+		await mount({
+			layoutJson: layout("containers", saved), selectedKey: "orders", onSelect, onSaveLayout,
+			highlightedKeys: new Set(["place"]), diffMarks: {query: "added"},
+		});
 		// The editor follows the drag over the whole document.
 		act(() => {
 			pointer(node("gw2"), "pointerdown", 10, 10);
@@ -1924,6 +1930,7 @@ describe("moving nodes with the pointer", () => {
 		await settle();
 		// Still held: the relationships of the moving node were drawn again.
 		expect(position("gw2")).not.toEqual([0, 0]);
+		expect(selectedNodes()).toEqual(["or2"]);
 		expect({place: classes("r1"), query: classes("r2")}).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"]});
 		expect(onSaveLayout).not.toHaveBeenCalled();
 		// Released over the page, outside the viewer.
@@ -1931,9 +1938,12 @@ describe("moving nodes with the pointer", () => {
 			pointer(document, "pointerup", 110, 70);
 		});
 		await settle();
-		expect(onSaveLayout).toHaveBeenCalledTimes(1);
 		const [x, y] = position("gw2");
-		expect(onSaveLayout.mock.calls[0][1].gateway).toEqual({x, y});
+		expect(onSaveLayout.mock.calls).toEqual([["containers", {
+			gateway: {x, y}, orders: {x: 0, y: 400}, db: {x: 500, y: 400},
+		}]]);
+		expect(onSelect).not.toHaveBeenCalled();
+		expect(selectedNodes()).toEqual(["or2"]);
 		expect({place: classes("r1"), query: classes("r2")}).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"]});
 	});
 
@@ -1988,13 +1998,18 @@ describe("moving nodes with the pointer", () => {
 		it.each([
 			{held: "an element", target: () => node("db"), changed: ["db"]},
 			{held: "elements selected together", target: together, changed: ["db", "e-place", "e-query", "gateway", "orders"]},
-			{held: "a bend", target: bend, changed: ["e-query"]},
-		])("keeps the drag of $held when the page stores the move before it, or another view", async ({target, changed}) => {
-			hold(target());
-			await give({containers: moved});
-			await give({containers: moved, context: {...context, shop: {x: 900, y: 800}}});
+			{held: "a bend", target: bend, changed: ["e-query"], selectedKey: "orders"},
+		])("keeps the drag of $held when the page stores the move before it, or another view", async ({target, changed, selectedKey}) => {
+			const props = {selectedKey};
+			await give({}, props);
+			const item = target();
+			const selected = selectedNodes();
+			hold(item);
+			await give({containers: moved}, props);
+			await give({containers: moved, context: {...context, shop: {x: 900, y: 800}}}, props);
 			await release();
 			expect(drawingNumber()).toBe(first);
+			expect(selectedNodes()).toEqual(selected);
 			expect(onDrawnItems).toHaveBeenCalledTimes(1);
 			expect(onSaveLayout).toHaveBeenCalledTimes(2);
 			const layout = onSaveLayout.mock.calls[1][1];
@@ -2067,8 +2082,7 @@ describe("moving nodes with the pointer", () => {
 			pointer(document, "pointerup", 5000, 5000, {shiftKey: true});
 		});
 		await settle();
-		const selected = [...container.querySelectorAll("g.node.selected")].map(g => g.id.replace(/^g\d+-/, ""));
-		expect(selected.sort()).toEqual(["db", "gw2", "or2"]);
+		expect(selectedNodes().sort()).toEqual(["db", "gw2", "or2"]);
 	});
 
 	it("leaves a finger to the page, which scrolls with it, while the page does not save the layout", async () => {
@@ -2134,6 +2148,7 @@ describe("moving nodes with the pointer", () => {
 	for (const [by, interrupt] of Object.entries(interruptions)) {
 		it(`puts back a drag of one finger taken over by ${by}, and moves with the next finger`, async () => {
 			const onSaveLayout = vi.fn();
+			const onSelect = vi.fn();
 			// The automatic layout also places the routes, the labels and the
 			// group boxes, which a move clears.
 			const layOut = graphLayout.autoLayout;
@@ -2151,7 +2166,8 @@ describe("moving nodes with the pointer", () => {
 				}],
 			}));
 			await mount({
-				onSaveLayout, highlightedKeys: new Set(["place"]), badges: {gateway: {label: "Checked", tone: "success"}},
+				onSaveLayout, onSelect, selectedKey: "orders", highlightedKeys: new Set(["place"]),
+				badges: {gateway: {label: "Checked", tone: "success"}},
 			});
 			placing.mockRestore();
 			const drawn = container.querySelector("svg").innerHTML;
@@ -2164,6 +2180,7 @@ describe("moving nodes with the pointer", () => {
 			// The badge of the gateway followed it.
 			await settle();
 			expect(position("gw2")).not.toEqual(start);
+			expect(selectedNodes()).toEqual(["or2"]);
 			act(interrupt);
 			expect(container.querySelector("svg").innerHTML).toBe(drawn);
 			expect(classes("r1")).toEqual(["mdl-highlighted"]);
@@ -2177,6 +2194,8 @@ describe("moving nodes with the pointer", () => {
 			});
 			await settle();
 			expect(onSaveLayout).toHaveBeenCalledTimes(1);
+			expect(onSelect).not.toHaveBeenCalled();
+			expect(selectedNodes()).toEqual(["or2"]);
 			const [x, y] = position("gw2");
 			expect(onSaveLayout.mock.calls[0][1].gateway).toEqual({x, y});
 		});
@@ -2226,6 +2245,7 @@ describe("moving nodes with the pointer", () => {
 			pointer(document, "pointerup", 60, 40, pen);
 		});
 		expect(position("gw2")).not.toEqual([0, 0]);
+		expect(selectedNodes()).toEqual([]);
 	});
 
 	it("reports a tap once and the click that ends a drag not at all, and keeps the selection shown while it pans", async () => {

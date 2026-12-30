@@ -218,6 +218,12 @@ export class GraphData {
 	 */
 	pageShortcuts = true;
 	/**
+	 * selectOnDrag lets the editor select a node or bend when a drag starts
+	 * outside its selection. The viewer can move that target while keeping
+	 * the selection it shows to its embedding page.
+	 */
+	selectOnDrag = true;
+	/**
 	 * touchDrags tells, when a finger presses the drawing, whether it drags
 	 * there as the mouse and a pen do: it moves nodes and bends, pans, or draws
 	 * the selection box. A page that turns it off leaves fingers to the
@@ -1970,19 +1976,23 @@ function addCustomCursorInteraction(data: GraphData, conn: {
 		if (!hasDragged && (Math.abs(dx) > dragThreshold || Math.abs(dy) > dragThreshold)) {
 			hasDragged = true
 
-			// A drag moves the whole selection. One that starts outside it
-			// makes what was pressed the selection first.
+			// Drag the selected handles or just the handle pressed outside them.
 			const {node} = press
 			if (node) {
 				const selection = conn.getSelection()
+				const handles = conn.isSelected(node) ? selection : [node]
 				const {keep, putBack} = data.holdArrangement()
 				press.keep = keep
-				press.putBack = () => {
-					putBack()
-					conn.setSelection(selection)
+				press.putBack = putBack
+				if (data.selectOnDrag) {
+					// The editor adopts a new drag target as its selection.
+					if (handles !== selection) conn.setSelection(handles)
+					press.putBack = () => {
+						putBack()
+						conn.setSelection(selection)
+					}
 				}
-				if (!conn.isSelected(node)) conn.setSelection([node])
-				ini = conn.getSelection().map(n => ({ x: n.x, y: n.y, n }))
+				ini = handles.map(n => ({ x: n.x, y: n.y, n }))
 			}
 		}
 		

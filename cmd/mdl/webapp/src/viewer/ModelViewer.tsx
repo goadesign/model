@@ -1072,6 +1072,7 @@ async function draw(
 	// drags on the drawing only while the page saves the layout.
 	graph.confirmLeave = false;
 	graph.pageShortcuts = false;
+	graph.selectOnDrag = false;
 	graph.touchDrags = touchDrags;
 	graph.arrangeListener = arranged;
 	for (const node of graph.nodes()) {
