@@ -680,22 +680,19 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		if (!container || typeof ResizeObserver === "undefined") {
 			return;
 		}
-		let size = {width: container.clientWidth, height: container.clientHeight};
 		const observer = new ResizeObserver(() => {
 			const current = drawing.current;
-			const next = {width: container.clientWidth, height: container.clientHeight};
-			if (current && next.width > 0 && next.height > 0) {
-				// A drawing made while the viewer had no size could not be
-				// fitted, and one the user has not zoomed or moved since it
-				// was fitted should fill the new size: fit it the way it
-				// was. Otherwise keep the user's zoom and position.
-				if (size.width === 0 || size.height === 0 || transformOf(current.graph) === current.fitted?.transform) {
-					fit(current, current.fitted?.fit ?? "readable");
-				} else {
-					current.graph.resize();
-				}
+			if (!current || container.clientWidth === 0 || container.clientHeight === 0) {
+				return;
 			}
-			size = next;
+			// Fit an untouched view the same way, including when its last fit
+			// used provisional dimensions. Keep a position set since then.
+			const fitted = current.fitted;
+			if (fitted && transformOf(current.graph) === fitted.transform) {
+				fit(current, fitted.fit);
+			} else {
+				current.graph.resize();
+			}
 		});
 		observer.observe(container);
 		return () => observer.disconnect();

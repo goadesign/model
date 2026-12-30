@@ -1297,33 +1297,50 @@ describe("a model whose IDs look like the viewer's own", () => {
 });
 
 describe("the size of the viewer", () => {
-	it("refits a drawing the user has not zoomed, and keeps one they have", async () => {
-		// The simulated page has no layout: the test says how large the
-		// viewer is and when it changed.
-		const resized: Array<() => void> = [];
+	const resized: Array<() => void> = [];
+	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
+	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
+	const drawing = () => container.querySelector("g.zoom");
+	// The simulated page supplies the viewport size and the resize notification.
+	beforeEach(() => {
+		resized.length = 0;
 		vi.stubGlobal("ResizeObserver", class {
 			constructor(callback: () => void) { resized.push(callback); }
 			observe() {}
 			disconnect() {}
 		});
-		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
-		const viewer = container.querySelector<HTMLElement>(".mdl-viewer");
-		const resize = (width: number, height: number) => {
-			Object.defineProperty(viewer, "clientWidth", {configurable: true, value: width});
-			Object.defineProperty(viewer, "clientHeight", {configurable: true, value: height});
-			act(() => resized.forEach(callback => callback()));
-			return container.querySelector("g.zoom").getAttribute("transform");
-		};
+	});
+	afterEach(() => { vi.unstubAllGlobals(); });
+	/** resize gives the observer the latest visible dimensions and reads the resulting viewport. */
+	const resize = (width: number, height: number) => {
+		Object.defineProperty(viewer(), "clientWidth", {configurable: true, value: width});
+		Object.defineProperty(viewer(), "clientHeight", {configurable: true, value: height});
+		act(() => resized.forEach(callback => callback()));
+		return drawing().getAttribute("transform");
+	};
+
+	it("refits an untouched drawing and keeps the reader's zoom after it becomes visible", async () => {
+		await mount({layoutJson: saved});
+		const hidden = drawing().getAttribute("transform");
 		const narrow = resize(620, 600);
+		expect(narrow).not.toBe(hidden);
 		const wide = resize(1400, 600);
 		expect(wide).not.toBe(narrow); // shown whole again in the larger viewer
 		expect(resize(620, 600)).toBe(narrow);
 
-		key(viewer, "+"); // the user zooms in
-		const zoomed = container.querySelector("g.zoom").getAttribute("transform");
+		key(viewer(), "+"); // the user zooms in
+		const zoomed = drawing().getAttribute("transform");
 		expect(zoomed).not.toBe(narrow);
 		expect(resize(1400, 600)).toBe(zoomed);
-		vi.unstubAllGlobals();
+		resize(0, 0);
+		expect(resize(620, 600)).toBe(zoomed);
+	});
+
+	it("keeps the page's position when the drawing first gets a real size", async () => {
+		await mount({layoutJson: saved});
+		const positioned = "translate(37, 49) scale(1.25)";
+		drawing().setAttribute("transform", positioned);
+		expect(resize(620, 600)).toBe(positioned);
 	});
 });
 
@@ -1724,6 +1741,7 @@ describe("zoom", () => {
 		key(viewer(), "0");
 		const whole = shown().zoom;
 		expect(whole).toBeLessThan(readable);
+		resize(0, 0);
 		resize(width, height);
 		expect(shown().zoom).toBeLessThan(whole);
 	});
