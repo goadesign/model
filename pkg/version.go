@@ -8,7 +8,7 @@ const (
 	// Major version number
 	Major = 1
 	// Minor version number
-	Minor = 18
+	Minor = 19
 	// Build number
 	Build = 0
 	// Suffix - set to empty string in release tag commits.
