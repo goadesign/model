@@ -164,13 +164,32 @@ export function calculateLabelPlacement(
 	};
 }
 
+/**
+ * drawnTogether tells whether a browser draws two points of a path as one. It
+ * keeps their coordinates in single precision.
+ */
+function drawnTogether(first: Point, second: Point): boolean {
+	return Math.fround(first.x) === Math.fround(second.x) && Math.fround(first.y) === Math.fround(second.y);
+}
+
+/**
+ * drawnPoints returns the points of a route without any that repeat its end, such
+ * as a bend on the boundary where the route ends. Chrome turns an arrowhead
+ * sideways when it draws the last points of its line as one. A route without any
+ * length keeps two points, and its arrowhead points to the right.
+ */
+export function drawnPoints(route: readonly Point[]): Point[] {
+	const end = route[route.length - 1];
+	let last = route.length - 2;
+	while (last >= 0 && drawnTogether(route[last], end)) last--;
+	return last < 0 ? [end, end] : [...route.slice(0, last + 1), end];
+}
+
 /** createEdgePath draws the given points without cutting or moving the route. */
 export function createEdgePath(vertices: Point[]): string {
 	if (vertices.length < 2) {
 		throw new Error("edge route must contain at least two points");
 	}
-	return vertices.slice(1).reduce(
-		(path, point) => `${path} L${point.x},${point.y}`,
-		`M${vertices[0].x},${vertices[0].y}`,
-	);
+	const [start, ...others] = drawnPoints(vertices);
+	return others.reduce((path, point) => `${path} L${point.x},${point.y}`, `M${start.x},${start.y}`);
 }

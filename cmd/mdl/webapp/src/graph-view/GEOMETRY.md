@@ -52,11 +52,16 @@ layouts.
 `manual-layout.ts` checks a complete positioned layout against the measured
 diagram. The graph derives outlines from their members and internal routes.
 `positioned-layout.ts` places free labels beside their routes, clear of
-nodes, boundary titles, routes and other labels. When a label has no free
-place, it can move one free label aside if both then fit. If no placement
-fits, it leaves the label in its usual place for validation to report the
-conflict. Saved node centers, written bends, and label anchors stay where the
-person put them.
+nodes, boundary titles, routes and other labels. It tries a few usual places
+first, and can move one free label aside if both then fit. If those are taken,
+`free-space.ts` calculates the space beside each straight part of the route from
+the positions of everything around it. The label takes the closest space where it
+keeps its usual gap on both sides, or else a tighter one, where it stays nearer
+its own line if there is room to spare. This step counts the drawn width of a
+thick line and its arrowhead. Validation and the usual places use the middle of
+a line. If the label fits nowhere, it stays in its usual place for validation to
+report the conflict. Saved node centers, written bends,
+and label anchors stay where the person put them.
 
 An SVG export from a preview uses the same Model view without its proposed
 items. It keeps checked automatic routes and labels when removing proposals
