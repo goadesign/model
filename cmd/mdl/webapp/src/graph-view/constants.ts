@@ -86,7 +86,8 @@ let diagramFontFamily = `Inter, ${systemFonts}`;
 
 /**
  * inheritedTextStyles are the text styles an SVG takes from the page around it
- * that change the width of its text, each with the value a page starts with.
+ * that change the width or position of its text, each with the value a page
+ * starts with.
  */
 const inheritedTextStyles = {
 	"font-style": "normal",
@@ -98,6 +99,8 @@ const inheritedTextStyles = {
 	"letter-spacing": "normal",
 	"word-spacing": "normal",
 	"text-transform": "none",
+	"text-anchor": "start",
+	"dominant-baseline": "auto",
 };
 let keepsPageTextStyles = true;
 
@@ -114,11 +117,11 @@ export function setDiagramFontFamily(family: string): void {
 
 /**
  * resetInheritedTextStyles keeps the page's text styles from changing the width
- * of the text in svg, once setDiagramFontFamily has set the font. Every SVG that
- * measures or draws diagram text needs it: text measured with one letter spacing
- * and drawn with another does not fit its place. An exported file keeps the
- * reset, so it also draws the same when a page includes it. Without that font
- * it does nothing.
+ * or position of the text in svg, once setDiagramFontFamily has set the font.
+ * Every SVG that measures or draws diagram text needs it: text measured with one
+ * letter spacing and drawn with another does not fit its place. Text that sets
+ * its own style keeps it. An exported file keeps the reset, so it also draws the
+ * same when a page includes it. Without that font it does nothing.
  */
 export function resetInheritedTextStyles(svg: SVGSVGElement): void {
 	if (keepsPageTextStyles) {

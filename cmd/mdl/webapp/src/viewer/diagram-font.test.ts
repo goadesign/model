@@ -35,9 +35,9 @@ vi.mock("../graph-view/layout", () => ({
 	validateCurrentLayout: () => ({bounds: {x: 0, y: 0, width: 1000, height: 1000}}),
 }));
 
-// ownStyles replaces each style the diagram would inherit from the page and that changes the width of text.
+// ownStyles replaces each style the diagram would inherit from the page and that changes the width or position of text.
 const ownStyles = "font-style: normal; font-variant: normal; font-weight: normal; font-kerning: auto; font-feature-settings: normal; " +
-	"font-size-adjust: none; letter-spacing: normal; word-spacing: normal; text-transform: none;";
+	"font-size-adjust: none; letter-spacing: normal; word-spacing: normal; text-transform: none; text-anchor: start; dominant-baseline: auto;";
 const hostFonts = "Inter, -apple-system, BlinkMacSystemFont, sans-serif";
 const bundledFonts = "Model Inter, -apple-system, BlinkMacSystemFont, sans-serif";
 
