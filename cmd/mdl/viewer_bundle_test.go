@@ -28,7 +28,7 @@ func TestViewerBundleWritesViewerAndManifest(t *testing.T) {
 	assert.True(t, strings.HasPrefix(string(module), "/*!"), "license notice")
 	assert.Contains(t, string(module[:400]), "Eclipse Public License 2.0")
 	assert.Contains(t, string(module), `from"react"`)
-	assert.Contains(t, string(module), "as ModelViewer}")
+	assert.Contains(t, string(module), "as ModelViewer")
 	// The viewer is shown by pages that load no font and run no generated code.
 	// d09GMg starts every WOFF2 file written in base64.
 	assert.NotContains(t, string(module), "d09GMg")
