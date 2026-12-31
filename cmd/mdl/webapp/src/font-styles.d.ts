@@ -9,3 +9,9 @@ declare module "*LICENSE?raw" {
 	const license: string;
 	export default license;
 }
+
+// The build inlines each font file as a data URL.
+declare module "*.woff2" {
+	const url: string;
+	export default url;
+}

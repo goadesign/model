@@ -28,12 +28,16 @@ type (
 		ModelVersion string `json:"modelVersion"`
 		// SHA256 is the hex encoded SHA-256 digest of model-viewer.js.
 		SHA256 string `json:"sha256"`
+		// FontSHA256 is the hex encoded SHA-256 digest of model-viewer-font.js.
+		FontSHA256 string `json:"fontSha256"`
 	}
 )
 
 const (
 	// viewerModule is the ES module that exports the ModelViewer component.
 	viewerModule = "model-viewer.js"
+	// viewerFontModule is the ES module that carries the optional diagram font.
+	viewerFontModule = "model-viewer-font.js"
 	// viewerManifestFile is the name of the manifest written with the viewer.
 	viewerManifestFile = "manifest.json"
 	// viewerDir is the directory of the built viewer inside viewerFS.
@@ -42,8 +46,8 @@ const (
 	modulePath = "goa.design/model"
 )
 
-// viewerFS holds the built viewer: the module, its type declarations and
-// the license of the layout engine it contains.
+// viewerFS holds the built viewer: the module, the optional font module,
+// their type declarations and the license of the layout engine.
 //
 //go:embed webapp/dist-viewer/*
 var viewerFS embed.FS
@@ -61,24 +65,28 @@ func runViewerBundle(outDir string) error {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", outDir, err)
 	}
-	var digest string
+	digests := make(map[string]string, len(entries))
 	for _, entry := range entries {
 		content, err := viewerFS.ReadFile(viewerDir + "/" + entry.Name())
 		if err != nil {
 			return fmt.Errorf("read embedded %s: %w", entry.Name(), err)
 		}
-		if entry.Name() == viewerModule {
-			sum := sha256.Sum256(content)
-			digest = hex.EncodeToString(sum[:])
-		}
+		sum := sha256.Sum256(content)
+		digests[entry.Name()] = hex.EncodeToString(sum[:])
 		if err := os.WriteFile(filepath.Join(outDir, entry.Name()), content, 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", entry.Name(), err)
 		}
 	}
-	if digest == "" {
-		return fmt.Errorf("embedded viewer has no %s", viewerModule)
+	for _, module := range []string{viewerModule, viewerFontModule} {
+		if digests[module] == "" {
+			return fmt.Errorf("embedded viewer has no %s", module)
+		}
 	}
-	manifest, err := json.MarshalIndent(viewerManifest{ModelVersion: moduleVersion(), SHA256: digest}, "", "  ")
+	manifest, err := json.MarshalIndent(viewerManifest{
+		ModelVersion: moduleVersion(),
+		SHA256:       digests[viewerModule],
+		FontSHA256:   digests[viewerFontModule],
+	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode manifest: %w", err)
 	}

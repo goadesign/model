@@ -175,12 +175,13 @@ mdl viewer-bundle -out vendor/model-viewer
 | --- | --- |
 | `model-viewer.js` | One ES module exporting `ModelViewer`. It imports `react` and `react/jsx-runtime` from the page. |
 | `model-viewer.d.ts` | Type declarations of the component, its props and its ref. |
-| `LICENSE.elk.txt` | License of the ELK layout engine the module contains. |
-| `manifest.json` | `modelVersion`, the `goa.design/model` version the viewer was built from, and `sha256`, the digest of `model-viewer.js`. |
+| `model-viewer-font.js`, `model-viewer-font.d.ts` | Optional. The Inter font for the diagrams, and the type of the function that turns it on (see "Font" below). |
+| `LICENSE.elk.txt` | License of the ELK layout engine `model-viewer.js` contains. |
+| `manifest.json` | `modelVersion`, the `goa.design/model` version the viewer was built from, and `sha256` and `fontSha256`, the digests of `model-viewer.js` and `model-viewer-font.js`. |
 
 Run the `mdl` of the `goa.design/model` version your project depends on (for
 example `go run goa.design/model/cmd/mdl viewer-bundle -out DIR`) so that the
-viewer reads the JSON that version produces. `modelVersion` and `sha256` let
+viewer reads the JSON that version produces. The version and digests let
 a build check that the copy it keeps is the one that version wrote.
 
 Regenerate the model JSON to apply a view's `RankSeparation`,
@@ -398,12 +399,28 @@ What the viewer needs from the page:
   gives. A page that must not load images from other sites passes
   `icons={false}`; the viewer then loads nothing from outside the page.
 - **Font.** Diagram text asks for Inter and falls back to the system
-  sans-serif font. Unlike the editor, the viewer does not carry Inter: load
-  it in the page, before the viewer is shown, for diagrams that look like
-  the ones `mdl` writes. The size of a text is measured once per page, so a
-  font that arrives after the first diagram is drawn changes the size of
-  nothing, in that diagram or in later ones. The SVG `exportSVG()` returns
-  names Inter without embedding it.
+  sans-serif font. `model-viewer.js` does not carry Inter. For diagrams that
+  look like the ones `mdl` writes, turn on the font in `model-viewer-font.js`
+  once, before the page shows its first diagram:
+
+  ```ts
+  import {enableBundledFont} from "./vendor/model-viewer/model-viewer-font.js";
+
+  enableBundledFont();
+  ```
+
+  Every diagram of the page then waits for the font, uses it, and embeds it
+  with its license in the SVG `exportSVG()` returns. The page makes no
+  request for the font, and its security policy needs no font source. The
+  font is named "Model Inter" in the page, so the page's own text does not
+  change. It has the Latin characters; the system sans-serif font draws the
+  others. A second call, or a call after a diagram has started drawing,
+  throws. If the font cannot be loaded, each diagram shows an error.
+
+  Without that call, the size of a text is measured once per page, so a font
+  that arrives after the first diagram is drawn changes the size of nothing,
+  in that diagram or in later ones. The SVG `exportSVG()` returns names Inter
+  without embedding it.
 - **Links.** The viewer does not follow the URL of an element. The page
   learns what was selected from `onSelect` and can open the URL it finds in
   the model, or offer it in the menu through `contextActions`.

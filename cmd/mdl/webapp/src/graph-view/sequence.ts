@@ -52,7 +52,6 @@ const bandCaptionHeight = 28;
 const badgeGap = 8;
 const notePaddingX = 14;
 const notePaddingY = 10;
-const labelFont = String(SVG_STYLES.nodeText["font-family"]);
 
 /** orderedSequence reads each order once and keeps tied uses in input order. */
 export function orderedSequence(steps: readonly SequenceStep[]): SequenceStep[] {
@@ -260,7 +259,7 @@ function measureOrderBadge(order: string, font: number): BadgeSize {
 	const height = Math.max(20, font + 4);
 	const fontSize = Math.max(12, Math.round(font * 0.72));
 	const measured = measureSVGText(order, {
-		"font-family": labelFont, "font-size": String(fontSize), "font-weight": "600",
+		"font-family": SVG_STYLES.nodeText["font-family"], "font-size": String(fontSize), "font-weight": "600",
 	});
 	const width = Math.max(height, Math.ceil(measured.width) + 12);
 	return {width, height, fontSize};
@@ -277,7 +276,7 @@ function drawOrderBadge(order: string, size: BadgeSize, response: boolean, x: nu
 		y: y + size.height / 2,
 		"text-anchor": "middle",
 		"dominant-baseline": "central",
-		"font-family": labelFont,
+		"font-family": SVG_STYLES.nodeText["font-family"],
 		"font-size": size.fontSize,
 		"font-weight": "600",
 		fill: "var(--mdl-surface, #ffffff)",
@@ -291,7 +290,7 @@ function drawOrderBadge(order: string, size: BadgeSize, response: boolean, x: nu
 /** wrapLabelLines splits label text into lines and computes its total height. */
 function wrapLabelLines(value: string, width: number, font: number) {
 	const {lines, maxW} = svgTextWrap(value, width, {
-		"font-family": labelFont, "font-size": String(font),
+		"font-family": SVG_STYLES.nodeText["font-family"], "font-size": String(font),
 	});
 	const lineHeight = font + 4;
 	return {lines, width: maxW, height: lines.length * lineHeight};
@@ -303,7 +302,7 @@ function renderLabelLines(
 	x: number, top: number, anchor: "start" | "middle",
 ): SVGElement {
 	const text = create.element("text", {
-		"text-anchor": anchor, "font-family": labelFont, "font-size": font, fill: color, "data-field": "label",
+		"text-anchor": anchor, "font-family": SVG_STYLES.nodeText["font-family"], "font-size": font, fill: color, "data-field": "label",
 	});
 	const lineHeight = font + 4;
 	for (const [index, line] of lines.entries()) {
@@ -320,7 +319,7 @@ function drawBand(order: string, bands: SVGGElement, left: number, right: number
 	const band = create.element("g", {}, "group");
 	band.classList.add("sequence-band");
 	const caption = create.element("text", {
-		x: x + 12, y: top + 20, "font-family": labelFont, "font-size": 16,
+		x: x + 12, y: top + 20, "font-family": SVG_STYLES.nodeText["font-family"], "font-size": 16,
 		fill: "var(--mdl-neutral, #475569)",
 	});
 	caption.textContent = `${order} · At the same time`;

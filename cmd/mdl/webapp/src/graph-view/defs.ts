@@ -12,6 +12,7 @@ interface EmbeddedFont {
 }
 
 let embeddedFont: EmbeddedFont | undefined;
+let exportFont: {faces: () => string; license: string} | undefined;
 
 /**
  * embedDiagramFont makes every graph built afterwards carry the given font
@@ -21,6 +22,30 @@ let embeddedFont: EmbeddedFont | undefined;
  */
 export function embedDiagramFont(faces: string, license: string): void {
 	embeddedFont = {faces, license};
+}
+
+/**
+ * embedExportFont makes exported files carry the given font faces and their
+ * license, while the graphs shown in the page do not repeat them. The faces
+ * are written only when a file is exported.
+ */
+export function embedExportFont(faces: () => string, license: string): void {
+	exportFont = {faces, license};
+}
+
+/** addExportFont adds the font set by embedExportFont, if any, to an exported copy. */
+export function addExportFont(copy: SVGSVGElement): void {
+	if (exportFont) {
+		const font = {faces: exportFont.faces(), license: exportFont.license};
+		copy.querySelector("defs").insertAdjacentHTML("afterbegin", fontDefs(font, ""));
+	}
+}
+
+/** fontDefs returns the definitions that make an SVG carry a font and its license. */
+function fontDefs({faces, license}: EmbeddedFont, prefix: string): string {
+	return `
+	<style>${faces}</style>
+	<metadata id="${prefix}inter-font-license">${license.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</metadata>`;
 }
 
 /** arrowMarkerID identifies the marker shared by edges of one authored width. */
@@ -35,9 +60,7 @@ export function arrowMarkerID(prefix: string, thickness: number): string {
 export function defs(prefix: string, edgeThicknesses: readonly number[]): string {
 	const markers = Array.from(new Set(edgeThicknesses), thickness => arrowMarker(prefix, thickness));
 	return `
-<defs>${embeddedFont ? `
-	<style>${embeddedFont.faces}</style>
-	<metadata id="${prefix}inter-font-license">${embeddedFont.license.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</metadata>` : ""}${markers.join("")}
+<defs>${embeddedFont ? fontDefs(embeddedFont, prefix) : ""}${markers.join("")}
 	<g id="${prefix}icon-circle" transform="translate(0,-12)" class="icon">
 		<circle cx="7" cy="7" r="7"/>
 	</g>
