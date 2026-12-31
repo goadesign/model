@@ -3,7 +3,8 @@
 // zoom, select and move nodes, and reports selection, layout changes and
 // menu choices to the page. It never navigates and handles the keyboard only
 // while the keyboard is on it: the page around it keeps working as before.
-// It loads no font or script; the only thing it loads from outside the page
+// It loads no script, and a font only when model-viewer-font.js supplies one
+// from memory; the only thing it loads from outside the page
 // is the icons of element styles, which the icons prop turns off.
 
 import React, {
@@ -28,6 +29,7 @@ import {sequenceStepID} from "../graph-view/sequence";
 import {boxesOverlap} from "../graph-view/intersect";
 import {applySavedLayout, drawnParts, ProposedLayout} from "../graph-view/saved-layout";
 import {elementStyle, parseView, relationshipStyle} from "../parseModel";
+import {diagramFontLoading} from "./diagram-font";
 import {
 	Identities,
 	isPosition,
@@ -1054,6 +1056,10 @@ async function draw(
 	arranged: (settled: boolean) => void,
 	signal: AbortSignal,
 ): Promise<{drawing: Drawing; dispose: () => void}> {
+	const font = diagramFontLoading();
+	if (font) {
+		await font;
+	}
 	if (presentation !== undefined) {
 		await document.fonts.ready;
 	}

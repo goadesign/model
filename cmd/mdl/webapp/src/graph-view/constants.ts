@@ -80,17 +80,30 @@ export const DEFAULT_NODE_STYLE: NodeStyle = {
 	description: true,
 };
 
-// SVG styles
+// systemFonts draw the characters the diagram font lacks.
+const systemFonts = '-apple-system, BlinkMacSystemFont, sans-serif';
+let diagramFontFamily = `Inter, ${systemFonts}`;
+
+/**
+ * setDiagramFontFamily changes the font of all diagram text drawn afterwards.
+ * Inter is left out of the fallbacks, so that an installed copy of it does not
+ * draw the missing characters on some computers only.
+ */
+export function setDiagramFontFamily(family: string): void {
+	diagramFontFamily = `${family}, ${systemFonts}`;
+}
+
+// SVG styles. The font is read each time text is measured or drawn.
 export const SVG_STYLES = {
 	nodeBorder: {
 		'stroke-width': 1.5,
 	},
 	nodeText: {
-		'font-family': 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
+		get 'font-family'() { return diagramFontFamily },
 		stroke: "none"
 	},
 	edgeText: {
-		'font-family': 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
+		get 'font-family'() { return diagramFontFamily },
 		stroke: "none"
 	},
 	edgeRect: {
@@ -107,7 +120,7 @@ export const SVG_STYLES = {
 		fill: "#475569",
 		"font-size": 20,
 		"font-weight": "600",
-		'font-family': 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
+		get 'font-family'() { return diagramFontFamily },
 		cursor: "default"
 	}
 };

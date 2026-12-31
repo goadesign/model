@@ -1,4 +1,4 @@
-import {arrowMarkerID, defs} from "./defs";
+import {addExportFont, arrowMarkerID, defs} from "./defs";
 import {create, setPosition, wrapText} from "./svg-create";
 import {drawnBox, shapeLabelOffsetY, shapes} from "./shapes";
 import {
@@ -780,6 +780,7 @@ export class GraphData {
 		exportSvg.setAttribute('id', 'graph')
 		rootAttributes.forEach(attr => exportSvg.setAttributeNode(attr))
 		this.removeIdPrefix(exportSvg)
+		addExportFont(exportSvg)
 
 		// Standalone SVGs navigate to sibling view files instead of editor routes.
 		exportSvg.querySelectorAll('a.nodeLink[data-export-href]').forEach(link => {

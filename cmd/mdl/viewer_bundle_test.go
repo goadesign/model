@@ -30,11 +30,23 @@ func TestViewerBundleWritesViewerAndManifest(t *testing.T) {
 	assert.Contains(t, string(module), `from"react"`)
 	assert.Contains(t, string(module), "as ModelViewer}")
 	// The viewer is shown by pages that load no font and run no generated code.
-	assert.NotContains(t, string(module), "@font-face")
+	// d09GMg starts every WOFF2 file written in base64.
+	assert.NotContains(t, string(module), "d09GMg")
 	assert.NotContains(t, string(module), "eval(")
+
+	font, err := os.ReadFile(filepath.Join(out, "model-viewer-font.js"))
+	require.NoError(t, err)
+	assert.Equal(t, 3, strings.Count(string(font), "base64,d09GMg"), "one file for each weight")
+	assert.Contains(t, string(font), "SIL OPEN FONT LICENSE Version 1.1")
+	// The font turns on in the viewer the page already loads.
+	assert.Contains(t, string(font), `from"./model-viewer.js"`)
+	fontDeclarations, err := os.ReadFile(filepath.Join(out, "model-viewer-font.d.ts"))
+	require.NoError(t, err)
+	assert.Contains(t, string(fontDeclarations), "export declare function enableBundledFont(): void")
 
 	declarations, err := os.ReadFile(filepath.Join(out, "model-viewer.d.ts"))
 	require.NoError(t, err)
+	assert.NotContains(t, string(declarations), "registerBundledFont")
 	assert.Contains(t, string(declarations), "export interface ModelViewerProps")
 	assert.Contains(t, string(declarations), "export declare const ModelViewer")
 
@@ -49,6 +61,8 @@ func TestViewerBundleWritesViewerAndManifest(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &manifest))
 	sum := sha256.Sum256(module)
 	assert.Equal(t, hex.EncodeToString(sum[:]), manifest.SHA256)
+	fontSum := sha256.Sum256(font)
+	assert.Equal(t, hex.EncodeToString(fontSum[:]), manifest.FontSHA256)
 	assert.Equal(t, moduleVersion(), manifest.ModelVersion)
 	assert.NotEmpty(t, manifest.ModelVersion)
 }
