@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import {afterAll, beforeAll, expect, it} from "vitest";
+import {afterAll, beforeAll, expect, it, vi} from "vitest";
 
 import {svgTextWrap} from "./svg-text";
 
@@ -39,4 +39,24 @@ it.each([
 	const {lines, maxW} = svgTextWrap(label, columns * 8, {});
 	expect(lines).toEqual(expected);
 	expect(maxW).toBe(Math.max(...expected.map(line => line.length)) * 8);
+});
+
+it("measures with the page's text styles until the diagram has a font of its own", async () => {
+	let measuredIn: string;
+	const getBBox = vi.spyOn(SVGElement.prototype as unknown as {getBBox: () => DOMRect}, "getBBox")
+		.mockImplementation(function (this: SVGElement) {
+			measuredIn = this.closest("svg").style.letterSpacing;
+			return {width: 8, height: 16} as DOMRect;
+		});
+	const measuredWith = async (family?: string) => {
+		vi.resetModules();
+		if (family) {
+			(await import("./constants")).setDiagramFontFamily(family);
+		}
+		(await import("./svg-text")).measureSVGText("Web", {});
+		return measuredIn;
+	};
+	expect(await measuredWith()).toBe("");
+	expect(await measuredWith("Model Inter")).toBe("normal");
+	getBBox.mockRestore();
 });

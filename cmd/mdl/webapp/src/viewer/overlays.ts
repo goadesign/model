@@ -13,6 +13,7 @@
 // its group contains, and that size decides where relationships attach and
 // how the diagram is laid out.
 
+import {resetInheritedTextStyles} from "../graph-view/constants";
 import {create} from "../graph-view/svg-create";
 import {GraphData, Group, Node} from "../graph-view/graph";
 import {markedOutline, markedStrokeAttribute, markedStrokeSource} from "../graph-view/viewport-presentation";
@@ -254,6 +255,7 @@ function drawPill(label: string, nodeID: string, side: "left" | "right", ...clas
 	// The text must be in the document to be measured with the font it is
 	// drawn with.
 	const probe = create.element("svg", {width: "0", height: "0"}) as SVGSVGElement;
+	resetInheritedTextStyles(probe);
 	probe.append(text);
 	document.body.append(probe);
 	const width = Math.ceil(text.getBBox().width) + 20;

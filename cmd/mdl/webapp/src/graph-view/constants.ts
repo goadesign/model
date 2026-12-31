@@ -85,12 +85,48 @@ const systemFonts = '-apple-system, BlinkMacSystemFont, sans-serif';
 let diagramFontFamily = `Inter, ${systemFonts}`;
 
 /**
- * setDiagramFontFamily changes the font of all diagram text drawn afterwards.
- * Inter is left out of the fallbacks, so that an installed copy of it does not
- * draw the missing characters on some computers only.
+ * inheritedTextStyles are the text styles an SVG takes from the page around it
+ * that change the width of its text, each with the value a page starts with.
+ */
+const inheritedTextStyles = {
+	"font-style": "normal",
+	"font-variant": "normal",
+	"font-weight": "normal",
+	"font-kerning": "auto",
+	"font-feature-settings": "normal",
+	"font-size-adjust": "none",
+	"letter-spacing": "normal",
+	"word-spacing": "normal",
+	"text-transform": "none",
+};
+let keepsPageTextStyles = true;
+
+/**
+ * setDiagramFontFamily changes the font of all diagram text drawn afterwards,
+ * which then also ignores the page's inherited text styles. Inter is left out of
+ * the fallbacks, so that an installed copy of it does not draw the missing
+ * characters on some computers only.
  */
 export function setDiagramFontFamily(family: string): void {
 	diagramFontFamily = `${family}, ${systemFonts}`;
+	keepsPageTextStyles = false;
+}
+
+/**
+ * resetInheritedTextStyles keeps the page's text styles from changing the width
+ * of the text in svg, once setDiagramFontFamily has set the font. Every SVG that
+ * measures or draws diagram text needs it: text measured with one letter spacing
+ * and drawn with another does not fit its place. An exported file keeps the
+ * reset, so it also draws the same when a page includes it. Without that font
+ * it does nothing.
+ */
+export function resetInheritedTextStyles(svg: SVGSVGElement): void {
+	if (keepsPageTextStyles) {
+		return;
+	}
+	for (const [name, value] of Object.entries(inheritedTextStyles)) {
+		svg.style.setProperty(name, value);
+	}
 }
 
 // SVG styles. The font is read each time text is measured or drawn.

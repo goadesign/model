@@ -1,3 +1,5 @@
+import {resetInheritedTextStyles} from "./constants";
+
 type TextAttributes = Record<string, string>;
 
 interface TextSize {
@@ -111,6 +113,7 @@ function getMeasurementSVG(): SVGSVGElement {
 	measurementSVG.style.inset = "0 auto auto 0";
 	measurementSVG.style.visibility = "hidden";
 	measurementSVG.style.pointerEvents = "none";
+	resetInheritedTextStyles(measurementSVG);
 	document.body.appendChild(measurementSVG);
 	return measurementSVG;
 }
