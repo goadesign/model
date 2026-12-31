@@ -42,7 +42,8 @@ import {
 	SVG_STYLES,
 	SVG_PADDING,
 	DEFAULT_GRID_SIZE,
-	applyStyle
+	applyStyle,
+	resetInheritedTextStyles
 } from "./constants";
 import {
 	calculateEdgeVertices,
@@ -282,6 +283,7 @@ export class GraphData {
 		this.nodesMap = new Map;
 		this.groupsMap = new Map;
 		this.svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		resetInheritedTextStyles(this.svg);
 		this.idPrefix = `g${++graphCount}-`;
 
 		this._undo = new Undo<Layout>(

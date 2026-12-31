@@ -12,6 +12,8 @@ import type {ModelViewerHandle, ModelViewerProps} from "./types";
 import "./ModelViewer";
 
 const {measuredFonts} = vi.hoisted(() => ({measuredFonts: [] as string[]}));
+/** measuredStyles records the style of the SVG around each text the viewer measures in the page. */
+const measuredStyles: string[] = [];
 
 const data = (weight: string) => ({default: `data:font/woff2;base64,${btoa(weight)}`});
 vi.mock("@fontsource/inter/files/inter-latin-400-normal.woff2", () => data("regular"));
@@ -33,6 +35,9 @@ vi.mock("../graph-view/layout", () => ({
 	validateCurrentLayout: () => ({bounds: {x: 0, y: 0, width: 1000, height: 1000}}),
 }));
 
+// ownStyles replaces each style the diagram would inherit from the page and that changes the width or position of text.
+const ownStyles = "font-style: normal; font-variant: normal; font-weight: normal; font-kerning: auto; font-feature-settings: normal; " +
+	"font-size-adjust: none; letter-spacing: normal; word-spacing: normal; text-transform: none; text-anchor: start; dominant-baseline: auto;";
 const hostFonts = "Inter, -apple-system, BlinkMacSystemFont, sans-serif";
 const bundledFonts = "Model Inter, -apple-system, BlinkMacSystemFont, sans-serif";
 
@@ -49,10 +54,16 @@ beforeEach(async () => {
 	vi.resetModules();
 	act = (await import("react")).act;
 	measuredFonts.length = 0;
+	measuredStyles.length = 0;
 	added = [];
 	(globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 	(SVGElement.prototype as unknown as {getBBox: () => DOMRect}).getBBox =
-		() => ({x: 0, y: 0, width: 100, height: 20}) as DOMRect;
+		function (this: SVGElement) {
+			if (this.tagName === "text") {
+				measuredStyles.push(this.closest("svg").style.cssText);
+			}
+			return {x: 0, y: 0, width: 100, height: 20} as DOMRect;
+		};
 	const loaded = new Promise<void>((resolve, reject) => {
 		release = resolve;
 		fail = () => reject(new Error("bad font"));
@@ -119,6 +130,23 @@ describe("with the bundled font", () => {
 		expect(container.querySelector("svg style, svg metadata")).toBeNull();
 	});
 
+	it.each([
+		["a diagram with a badge", {badges: {web: {label: "Deployed", tone: "success"}}}],
+		["a sequence", {viewKey: "flow", presentation: "sequence"}],
+		["a preview with a proposal", {proposed: {elements: [{key: "queue", name: "Queue", kind: "Container", parentKey: "shop"}], relationships: []}}],
+	] as Array<[string, Partial<ModelViewerProps>]>)("keeps the page's text styles out of %s and its exported file", async (_, props) => {
+		await enable();
+		release();
+		const viewer = await mount(props);
+		expect(container.querySelector<SVGSVGElement>(".mdl-viewer > svg").style.cssText).toBe(ownStyles);
+		const file = new DOMParser().parseFromString(viewer.exportSVG(), "image/svg+xml");
+		expect(file.documentElement.getAttribute("style")).toBe(ownStyles);
+		if (props.badges) {
+			expect(measuredStyles.length).toBeGreaterThan(0);
+		}
+		expect(new Set([ownStyles, ...measuredStyles])).toEqual(new Set([ownStyles]));
+	});
+
 	it("shows an error in the diagram when the font cannot be loaded", async () => {
 		await enable();
 		await mount({viewKey: "containers"});
@@ -139,9 +167,12 @@ describe("with the bundled font", () => {
 
 describe("without the bundled font", () => {
 	it("draws with the page's fonts, exports none, and refuses to change afterwards", async () => {
-		const viewer = await mount({viewKey: "containers"});
+		const viewer = await mount({viewKey: "containers", badges: {web: {label: "Deployed", tone: "success"}}});
 		expectFont(hostFonts);
 		expect(viewer.exportSVG()).not.toMatch(/<style|<metadata|font-face/);
+		expect(viewer.exportSVG()).not.toContain("letter-spacing");
+		expect(container.querySelector<SVGSVGElement>(".mdl-viewer > svg").style.cssText).toBe("");
+		expect(new Set(measuredStyles)).toEqual(new Set([""]));
 		await expect(enable()).rejects.toThrow("before the page shows its first diagram");
 		expect(added).toEqual([]);
 		expect(viewer.exportSVG()).toContain(hostFonts);

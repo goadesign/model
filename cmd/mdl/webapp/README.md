@@ -417,6 +417,13 @@ What the viewer needs from the page:
   others. A second call, or a call after a diagram has started drawing,
   throws. If the font cannot be loaded, each diagram shows an error.
 
+  With the font on, diagram text ignores these styles it would inherit from
+  the page, because they change the width or position of text:
+  `letter-spacing`, `word-spacing`, `text-transform`, `font-style`,
+  `font-weight`, `font-variant`, `font-kerning`, `font-feature-settings`,
+  `font-size-adjust`, `text-anchor`, and `dominant-baseline`. A style rule of the page that selects the diagram's
+  text still applies, and so does the page's writing direction.
+
   Without that call, the size of a text is measured once per page, so a font
   that arrives after the first diagram is drawn changes the size of nothing,
   in that diagram or in later ones. The SVG `exportSVG()` returns names Inter
