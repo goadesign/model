@@ -28,6 +28,7 @@ func TestWorkspaceHoldsOnlyStructurizrFields(t *testing.T) {
 	goaexpr.Root.Services = append(goaexpr.Root.Services, orders)
 	require.True(t, eval.Execute(func() {
 		Design("test", func() {
+			AddImpliedRelationships()
 			SoftwareSystem("Shop", func() {
 				Key("shop")
 				PreviousNames("Store")
@@ -67,7 +68,7 @@ func TestWorkspaceHoldsOnlyStructurizrFields(t *testing.T) {
 	require.NoError(t, err)
 	for _, field := range []string{
 		"key", "legacyIds", "serviceName", "transport", "calls",
-		"publishes", "subscribes", "dispatches", "processes",
+		"publishes", "subscribes", "dispatches", "processes", "impliedBy",
 	} {
 		assert.Contains(t, string(own), `"`+field+`":`, "the design sets %s", field)
 		assert.NotContains(t, string(written), `"`+field+`":`, field)

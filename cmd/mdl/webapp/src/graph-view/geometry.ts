@@ -447,7 +447,7 @@ function checkEdges(
 			));
 			continue;
 		}
-		checkSectionConnections(edge, nodes, issues);
+		checkSectionConnections(edge, nodes, groups, issues);
 		for (const section of edge.sections) {
 			for (const point of section) {
 				if (!isFinitePoint(point) || !pointInRect(point, resolved.bounds, true)) {
@@ -473,18 +473,11 @@ function checkEdges(
 			}
 		}
 		for (const group of groups.values()) {
-			const sourceInside = belongsToGroup(
-				edge.sourceId,
-				group.id,
-				measuredNodes,
-				measuredGroups,
-			);
-			const targetInside = belongsToGroup(
-				edge.targetId,
-				group.id,
-				measuredNodes,
-				measuredGroups,
-			);
+			// A route that ends on this outline stays on the side its other end is on.
+			const inside = (id: string, other: string) =>
+				belongsToGroup(id === group.id ? other : id, group.id, measuredNodes, measuredGroups);
+			const sourceInside = inside(edge.sourceId, edge.targetId);
+			const targetInside = inside(edge.targetId, edge.sourceId);
 			if (
 				sourceInside === targetInside &&
 				routeViolatesGroup(edge.sections, group.bounds, sourceInside)
@@ -565,6 +558,7 @@ function checkEdges(
 function checkSectionConnections(
 	edge: ResolvedEdge,
 	nodes: Map<string, ResolvedNode>,
+	groups: Map<string, ResolvedGroup>,
 	issues: GeometryIssue[],
 ): void {
 	for (let index = 1; index < edge.sections.length; index++) {
@@ -579,8 +573,8 @@ function checkSectionConnections(
 			return;
 		}
 	}
-	const source = nodes.get(edge.sourceId);
-	const target = nodes.get(edge.targetId);
+	const source = nodes.get(edge.sourceId) ?? groups.get(edge.sourceId);
+	const target = nodes.get(edge.targetId) ?? groups.get(edge.targetId);
 	const start = edge.sections[0][0];
 	const end = edge.sections.slice(-1)[0].slice(-1)[0];
 	if (
@@ -592,19 +586,19 @@ function checkSectionConnections(
 		issues.push(issue(
 			"disconnected_edge",
 			[edge.id, edge.sourceId, edge.targetId],
-			`edge ${edge.id} does not connect both node borders`,
+			`edge ${edge.id} does not connect the borders of both its ends`,
 		));
 	}
 }
 
-/** belongsToGroup follows parent IDs to decide whether a node belongs to a group. */
+/** belongsToGroup follows parent IDs to decide whether a node or boundary is inside a group. */
 function belongsToGroup(
-	nodeId: string,
+	id: string,
 	groupId: string,
 	nodes: Map<string, MeasuredNode>,
 	groups: Map<string, MeasuredGroup>,
 ): boolean {
-	let parent = nodes.get(nodeId)?.parentId;
+	let parent = (nodes.get(id) ?? groups.get(id))?.parentId;
 	while (parent) {
 		if (parent === groupId) {
 			return true;
@@ -639,7 +633,7 @@ function routeViolatesGroup(
 }
 
 /** routeIntersectsRect reports whether any part of a route enters a box. */
-function routeIntersectsRect(sections: Point[][], rect: Rect): boolean {
+export function routeIntersectsRect(sections: Point[][], rect: Rect): boolean {
 	return sections.some(section => section.some((point, index) =>
 		index > 0 && segmentIntersectsRect(section[index - 1], point, rect),
 	));

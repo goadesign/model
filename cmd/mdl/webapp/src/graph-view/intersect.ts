@@ -23,6 +23,11 @@ export function uncenterBox(b: BBox): BBox {
 	return {x: b.x - b.width / 2, y: b.y - b.height / 2, width: b.width, height: b.height}
 }
 
+/** centerBox gives a box by its center, as nodes are placed, from its top left corner. */
+export function centerBox(b: BBox): BBox {
+	return {x: b.x + b.width / 2, y: b.y + b.height / 2, width: b.width, height: b.height}
+}
+
 export function scaleBox(b: BBox, sc: number): BBox {
 	return {x: b.x * sc, y: b.y * sc, width: b.width * sc, height: b.height * sc}
 }
@@ -82,6 +87,23 @@ export function intersectRectFull(p1: Point, p2: Point, box: BBox): Point[] {
 export function intersectRect(box: BBox, p: Point): Point {
 	if (insideBox(p, box)) return {x: box.x, y: box.y}
 	return intersectRectFull(box, p, box)[0] || {x: box.x, y: box.y}
+}
+
+/**
+ * nearestBorderPoint returns the point of the box's border closest to p, which
+ * can be outside or inside the box. The point stays cornerGap away from the
+ * corners, so that an arrow never ends on one.
+ */
+export function nearestBorderPoint(box: BBox, p: Point, cornerGap = 20): Point {
+	const halfWidth = box.width / 2
+	const halfHeight = box.height / 2
+	const offsetX = p.x - box.x
+	const offsetY = p.y - box.y
+	const along = (offset: number, half: number) => Math.min(half - cornerGap, Math.max(cornerGap - half, offset))
+	const side = (offset: number, half: number) => offset < 0 ? -half : half
+	return Math.abs(offsetX) - halfWidth > Math.abs(offsetY) - halfHeight
+		? {x: box.x + side(offsetX, halfWidth), y: box.y + along(offsetY, halfHeight)}
+		: {x: box.x + along(offsetX, halfWidth), y: box.y + side(offsetY, halfHeight)}
 }
 
 export function intersectEllipse(ellCenter: Point, rx: number, ry: number, nodeCenter: Point, point: Point) {

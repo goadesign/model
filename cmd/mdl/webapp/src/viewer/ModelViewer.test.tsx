@@ -10,11 +10,18 @@
 
 import React, {act, createRef} from "react";
 import {createRoot, Root} from "react-dom/client";
-import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
+import {afterEach, beforeEach, describe, expect, it, type Mock, vi} from "vitest";
 
+import {defs} from "../graph-view/defs";
+import {createEdgePath} from "../graph-view/edge-utils";
+import {buildGraph} from "../graph-view/graph";
 import * as graphLayout from "../graph-view/layout";
+import {drawnBox, shapes} from "../graph-view/shapes";
+import {parseView} from "../parseModel";
 import {ModelViewer} from "./ModelViewer";
-import {ModelViewerHandle, ModelViewerProps} from "./types";
+import {DrawnItem, ModelViewerHandle, ModelViewerProps} from "./types";
+
+type DrawnItemsReport = NonNullable<ModelViewerProps["onDrawnItems"]>;
 
 vi.mock("../graph-view/svg-text", () => ({
 	measureSVGText: (text: string) => ({width: text.length * 8, height: 16}),
@@ -156,7 +163,8 @@ describe("repeated uses of a relationship", () => {
 
 	it("reports each use and accepts both specific and relationship-wide controls", async () => {
 		const onSelect = vi.fn();
-		const options = {modelJson: flow(), viewKey: "flow", onSelect};
+		const onDrawnItems = vi.fn<DrawnItemsReport>();
+		const options = {modelJson: flow(), viewKey: "flow", onSelect, onDrawnItems};
 		await mount({
 			...options, selectedKey: retry, highlightedKeys: new Set([first]),
 			diffMarks: {[retry]: "added", place: "changed"},
@@ -169,6 +177,11 @@ describe("repeated uses of a relationship", () => {
 		expect(end.classList.contains("mdl-diff-added")).toBe(true);
 		expect(end.classList.contains("mdl-selected")).toBe(true);
 		expect(result.classList.contains("mdl-selected")).toBe(false);
+		expect(latestDrawnItems(onDrawnItems).filter(item => item.kind === "relationship")).toMatchObject([
+			{key: first, tags: "Relationship", diffMark: "changed", highlighted: true},
+			{key: "r3", highlighted: false},
+			{key: retry, diffMark: "added", highlighted: false},
+		]);
 		click(start.querySelector("path.edge"));
 		click(end.querySelector("path.edge"));
 		expect(onSelect.mock.calls).toEqual([[first], [retry]]);
@@ -183,6 +196,11 @@ describe("repeated uses of a relationship", () => {
 			expect(edge.classList.contains("mdl-selected")).toBe(true);
 		}
 		expect(result.classList.contains("mdl-selected")).toBe(false);
+		expect(latestDrawnItems(onDrawnItems).filter(item => item.kind === "relationship")).toMatchObject([
+			{key: first, diffMark: "removed", highlighted: true},
+			{key: "r3", highlighted: false},
+			{key: retry, diffMark: "removed", highlighted: true},
+		]);
 	});
 
 	it("keeps matching bends without reassigning a stale or ambiguous bend", async () => {
@@ -201,10 +219,16 @@ describe("repeated uses of a relationship", () => {
 		act(() => { svg = ref.current.exportSVG(); });
 		const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
 		const saved = JSON.parse(doc.querySelector('script[type="application/json"]').textContent).layout;
+		const paths = () => [edges()[0], edges()[2]].map(edge => edge.querySelector("path.edge").getAttribute("d"));
+		const [start, end] = paths();
+		expect(start).not.toEqual(end);
+		expect(start.match(/ L/g)).toHaveLength(2);
 		expect(saved["e-" + retry]).toEqual([{x: 300, y: 100}]);
-		expect(saved["e-" + first][0]).toMatchObject({auto: true});
+		expect(saved).not.toHaveProperty("e-" + first);
 		expect(saved).not.toHaveProperty("e-step:place:7:1");
 		expect(saved).not.toHaveProperty("e-place");
+		await mount({modelJson: flow() + " ", viewKey: "flow", layoutJson: JSON.stringify({flow: saved})}, ref);
+		expect(paths()).toEqual([start, end]);
 	});
 });
 
@@ -494,6 +518,770 @@ describe("proposals", () => {
 	});
 });
 
+describe("a proposed element whose parent is drawn as a boundary", () => {
+	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
+	const proposing = (parentKey: string | undefined) => ({
+		elements: [{key: "notifier", name: "Notifier", kind: "Container", parentKey}], relationships: [] as never[],
+	});
+	/** members watches the automatic layouts and returns what the Shop boundary held in each. */
+	const members = () => {
+		const laidOut: string[][] = [];
+		const autoLayout = graphLayout.autoLayout;
+		vi.spyOn(graphLayout, "autoLayout").mockImplementation((graph, options) => {
+			laidOut.push(graph.groupsMap.get("s1").nodes.map(member => member.id));
+			return autoLayout(graph, options);
+		});
+		return laidOut;
+	};
+	/** height returns the height of the Shop outline. A proposal added to a saved view goes below it. */
+	const height = () => container.querySelector("g.group rect").getAttribute("height");
+	const drawn = ["gw2", "or2", "db"];
+	/** drag moves a node 60 to the right, which gives the view an arrangement of its own. */
+	const drag = (id: string) => act(() => {
+		for (const [target, type, clientX] of [
+			[node(id), "pointerdown", 0], [document, "pointermove", 60], [document, "pointerup", 60],
+		] as const) {
+			target.dispatchEvent(new PointerEvent(type, {
+				bubbles: true, cancelable: true, clientX, pointerId: 1, pointerType: "mouse", isPrimary: true,
+			}));
+		}
+	});
+
+	afterEach(() => { vi.restoreAllMocks(); });
+
+	it.each([
+		{parent: "key", parentKey: "shop", inside: ["proposed:notifier"]},
+		{parent: "ID", parentKey: "s1", inside: ["proposed:notifier"]},
+		{parent: "key of an element drawn as a node", parentKey: "orders", inside: []},
+		{parent: "key that is unknown", parentKey: "billing", inside: []},
+		{parent: "key left out", parentKey: undefined, inside: []},
+	])("is laid out inside it only when named by its $parent", async ({parentKey, inside}) => {
+		const laidOut = members();
+		await mount({proposed: proposing(parentKey)});
+		expect(laidOut).toEqual([[...drawn, ...inside]]);
+	});
+
+	it("is laid out inside it when no saved position matches the view", async () => {
+		const laidOut = members();
+		await mount({layoutJson: layout("containers", {retired: [0, 0]}), proposed: proposing("shop")});
+		expect(laidOut).toEqual([[...drawn, "proposed:notifier"]]);
+	});
+
+	it("leaves a saved arrangement and its outline as they are, until the view is laid out again", async () => {
+		const laidOut = members();
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: saved}, ref);
+		const before = height();
+		await mount({layoutJson: saved, proposed: proposing("shop")}, ref);
+		expect(height()).toBe(before);
+		expect(laidOut).toEqual([]);
+		// Resetting twice still counts the proposal once.
+		await act(async () => { await ref.current.resetLayout(); });
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(laidOut).toEqual(Array(2).fill([...drawn, "proposed:notifier"]));
+	});
+
+	/** edited returns the test model after change. */
+	const edited = (change: (
+		shop: ReturnType<typeof model>["model"]["softwareSystems"][0],
+		view: {elements: {id: string}[]; relationships: {id: string}[]},
+		styles: {tag: string; width?: number}[],
+	) => void) => {
+		const next = model();
+		change(next.model.softwareSystems[0], next.views.containerViews[0], next.views.styles.elements);
+		return JSON.stringify(next);
+	};
+	const grown = edited((shop, _, styles) => {
+		shop.containers[2].tags += ",Large";
+		styles.push({tag: "Large", width: 1200});
+	});
+	const renamed = edited(shop => { shop.name = "Store"; });
+
+	it.each<{when: string; props: Partial<ModelViewerProps>; outline?: "changes"}>([
+		{when: "the model changes", props: {modelJson: renamed}},
+		{when: "an element is added", outline: "changes", props: {modelJson: edited((shop, view) => {
+			shop.containers.push({id: "new", key: "new", name: "New", tags: "Element,Container", relationships: []});
+			view.elements.push({id: "new"});
+		})}},
+		{when: "an element is removed", outline: "changes", props: {modelJson: edited((_, view) => { view.elements.shift(); })}},
+		{when: "the fields of the proposal change order", props: {proposed: {relationships: [], elements: [
+			{parentKey: "shop", kind: "Container", name: "Notifier", key: "notifier"},
+		]}}},
+	])("stays where it is after a drag when $when", async ({props: next, outline}) => {
+		const onSaveLayout = vi.fn();
+		await mount({proposed: proposing("shop"), onSaveLayout});
+		drag("db");
+		const [arranged] = onSaveLayout.mock.lastCall.slice(1);
+		expect(Object.keys(arranged).join()).not.toContain("notifier");
+		const at = position("proposed:notifier");
+		const rect = container.querySelector("g.group rect").outerHTML;
+		const first = drawingNumber();
+		// The page gives the arrangement back, then the view is drawn again, twice.
+		const layoutJson = JSON.stringify({containers: arranged});
+		await mount({proposed: proposing("shop"), layoutJson, onSaveLayout});
+		expect(drawingNumber()).toBe(first);
+		await mount({proposed: proposing("shop"), layoutJson, onSaveLayout, ...next});
+		expect(drawingNumber()).toBeGreaterThan(first);
+		expect(position("proposed:notifier")).toEqual(at);
+		if (outline !== "changes") {
+			expect(container.querySelector("g.group rect").outerHTML).toBe(rect);
+		}
+		await mount({proposed: proposing("shop"), layoutJson, onSaveLayout});
+		expect(position("proposed:notifier")).toEqual(at);
+		expect(container.querySelector("g.group rect").outerHTML).toBe(rect);
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+	});
+
+	it("stays beside a new element of its boundary over a saved layout", async () => {
+		// The new element stretches the outline of the boundary around both.
+		await mount({layoutJson: saved, proposed: proposing("shop"), modelJson: edited((shop, view) => {
+			shop.containers.push({id: "new", key: "new", name: "New", tags: "Element,Container", relationships: []});
+			view.elements.push({id: "new"});
+		})});
+		expect(position("proposed:notifier")[1]).toBe(position("new")[1]);
+	});
+
+	describe("with a call", () => {
+		const proposed = {...proposing("shop"), relationships: [
+			// The caller is named by its ID, which another element can have in the next model.
+			{key: "notify", sourceKey: "gw2", destinationKey: "notifier", description: "Sends"},
+			{key: "audit", sourceKey: "gateway", destinationKey: "db", description: "Records"},
+		]};
+		const calls = (key = "notify") => [...container.querySelectorAll("g.edge")]
+			.filter(edge => edge.id.endsWith(key)).map(edge => edge.querySelector("path").getAttribute("d"));
+		/** bent matches a route through the bend automatic layout gave the call. */
+		const bent = /L600,300 /;
+		const removed = edited((_, view) => { view.elements.shift(); });
+
+		beforeEach(async () => {
+			const autoLayout = graphLayout.autoLayout;
+			vi.spyOn(graphLayout, "autoLayout").mockImplementation(async (graph, options) => ({
+				...await autoLayout(graph, options),
+				edges: graph.edges.map(edge => ({
+					id: edge.id, sections: [[{x: 140, y: 70}, {x: 600, y: 300}, {x: 1060, y: 70}]],
+				})) as never[],
+			}));
+			await mount({proposed});
+			drag("db");
+			expect(calls()).toEqual([expect.stringMatching(bent)]);
+			expect(calls("audit")).toEqual([expect.stringMatching(bent)]);
+		});
+
+		it("keeps its route each time the view is drawn again", async () => {
+			const [route] = calls();
+			// Drawing from the arrangement leaves it as it was, so it can be drawn from again.
+			for (const modelJson of [renamed, JSON.stringify(model()), renamed]) {
+				await mount({proposed, modelJson});
+				expect(container.querySelector(".mdl-error")).toBeNull();
+				expect(calls()).toEqual([route]);
+			}
+		});
+
+		it("is not drawn without its caller, and has its route again when the caller is back in place", async () => {
+			const [route] = calls();
+			await mount({proposed, modelJson: removed});
+			expect(container.querySelector(".mdl-error")).toBeNull();
+			expect(calls()).toEqual([]);
+			await mount({proposed});
+			expect(calls()).toEqual([route]);
+		});
+
+		it("loses its route when the user moves something while its caller is away", async () => {
+			await mount({proposed, modelJson: removed});
+			drag("db");
+			await mount({proposed});
+			expect(calls()).toEqual([expect.not.stringMatching(bent)]);
+		});
+
+		it.each<{when: string; modelJson: string; key?: string}>([
+			{when: "another element has the ID of its caller", modelJson: edited(shop => {
+				const [gateway, orders] = shop.containers;
+				[gateway.id, orders.id] = [orders.id, gateway.id];
+				gateway.relationships = [];
+				orders.relationships = [];
+			})},
+			{when: "what it calls is placed again", modelJson: grown},
+			{when: "its caller comes back under another key", modelJson: edited(shop => { shop.containers[0].key = "entrance"; })},
+			{when: "the model has its own element and call by those keys", modelJson: edited((shop, view) => {
+				shop.containers.push({id: "n1", key: "notifier", name: "Notifier", tags: "Element,Container", relationships: []});
+				shop.containers[0].relationships.push({
+					...shop.containers[0].relationships[0], id: "notify", key: "notify", destinationId: "n1",
+				});
+				view.elements.push({id: "n1"});
+				view.relationships.push({id: "notify"});
+			})},
+			{when: "the model has its own call by that key between the same elements", key: "audit", modelJson: edited((shop, view) => {
+				shop.containers[0].relationships.push({
+					...shop.containers[0].relationships[0], id: "audit", key: "audit", destinationId: "db",
+				});
+				view.relationships.push({id: "audit"});
+			})},
+		])("does not lend its route when $when", async ({modelJson, key}) => {
+			await mount({proposed, modelJson});
+			expect(container.querySelector(".mdl-error")).toBeNull();
+			expect(calls(key)).toEqual([expect.not.stringMatching(bent)]);
+		});
+
+		it("does not lend its route to a call to the element once that is in the model, at a saved place", async () => {
+			// The page stores where the element goes before the model has it.
+			const layoutJson = layout("containers", {
+				gateway: position("gw2"), orders: position("or2"), db: position("db"), notifier: [0, 900],
+			});
+			const arranged = JSON.parse(layoutJson).containers;
+			for (const name of ["place", "query", "r3"]) {
+				arranged["e-" + name] = [{x: 600, y: 300, auto: true}];
+			}
+			const first = drawingNumber();
+			await mount({proposed, layoutJson: JSON.stringify({containers: arranged})});
+			expect(drawingNumber()).toBe(first);
+			await mount({proposed, layoutJson: JSON.stringify({containers: arranged}), modelJson: edited((shop, view) => {
+				shop.containers.push({id: "n1", key: "notifier", name: "Notifier", tags: "Element,Container", relationships: []});
+				view.elements.push({id: "n1"});
+			})});
+			expect(position("n1")).toEqual([0, 900]);
+			expect(calls()).toEqual([expect.not.stringMatching(bent)]);
+		});
+	});
+
+	it("does not lend its place to an element of the model with its key", async () => {
+		await mount({proposed: proposing(undefined)});
+		drag("db");
+		const at = position("proposed:notifier");
+		await mount({proposed: proposing(undefined), modelJson: edited((shop, view) => {
+			shop.containers.push({id: "n1", key: "notifier", name: "Notifier", tags: "Element,Container", relationships: []});
+			view.elements.push({id: "n1"});
+		})});
+		expect(position("n1")).not.toEqual(at);
+	});
+
+	it("stays where the user drags it, and the page is not told", async () => {
+		const onSaveLayout = vi.fn();
+		await mount({proposed: proposing("shop"), onSaveLayout});
+		drag("proposed:notifier");
+		const at = position("proposed:notifier");
+		expect(at).not.toEqual([1200, 0]);
+		await mount({proposed: proposing("shop"), onSaveLayout, modelJson: renamed});
+		expect(position("proposed:notifier")).toEqual(at);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+	});
+
+	it("stays inside after a reset when the view is drawn again", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: saved, proposed: proposing("shop")}, ref);
+		await act(async () => { await ref.current.resetLayout(); });
+		const rect = container.querySelector("g.group rect").outerHTML;
+		await mount({layoutJson: saved, proposed: proposing("shop"), modelJson: renamed}, ref);
+		expect(position("proposed:notifier")).toEqual([1200, 0]);
+		expect(container.querySelector("g.group rect").outerHTML).toBe(rect);
+	});
+
+	it.each<{when: string; props: Partial<ModelViewerProps>; parentKey?: string}>([
+		{when: "the page gives another layout", props: {layoutJson: saved}},
+		{when: "the proposal changes", props: {proposed: {...proposing("shop"), elements: [
+			{key: "notifier", name: "Mailer", kind: "Container", parentKey: "shop"},
+		]}}},
+		{when: "a box it was clear of grows over it", props: {modelJson: grown}},
+		{when: "its parent is no longer drawn", props: {modelJson: edited(shop => { shop.key = "store"; })}},
+		{when: "another boundary has the ID of its parent", parentKey: "s1", props: {modelJson: edited(shop => { shop.key = "store"; })}},
+	])("is placed again after a drag when $when", async ({props: next, parentKey = "shop"}) => {
+		await mount({proposed: proposing(parentKey)});
+		drag("db");
+		const at = position("proposed:notifier");
+		await mount({proposed: proposing(parentKey), ...next});
+		expect(position("proposed:notifier")[1]).toBeGreaterThan(at[1]);
+	});
+
+	it("keeps the outline when laying the view out again fails", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		await mount({layoutJson: saved, proposed: proposing("shop")}, ref);
+		const before = height();
+		vi.spyOn(graphLayout, "autoLayout").mockRejectedValue(new Error("no room"));
+		await act(async () => { await expect(ref.current.resetLayout()).rejects.toThrow("no room"); });
+		// Moving a node draws the outline again from its members.
+		drag("db");
+		expect(position("db")[0]).not.toBe(500);
+		expect(height()).toBe(before);
+	});
+});
+
+describe("a proposal for a software system of a container view", () => {
+	/** warehouse returns the test model with a second system, which the gateway calls, in the container view. */
+	const warehouse = (change: (view: {elements: {id: string}[]; relationships: {id: string}[]}) => void = () => {}) => {
+		const next = model();
+		const [shop] = next.model.softwareSystems;
+		const [gateway] = shop.containers;
+		gateway.relationships.push({...gateway.relationships[0], id: "r4", key: "reserve", destinationId: "wh1", description: "Reserves"});
+		next.model.softwareSystems.push({
+			id: "wh1", key: "warehouse", name: "Warehouse", tags: "Element,Software System",
+			containers: [{id: "st1", key: "stock", name: "Stock", tags: "Element,Container", relationships: []}],
+		});
+		const [view] = next.views.containerViews;
+		view.elements.push({id: "wh1"});
+		view.relationships.push({id: "r4"});
+		change(view);
+		return JSON.stringify(next);
+	};
+	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], warehouse: [1000, 0]});
+	const base = {modelJson: warehouse(), layoutJson: saved};
+	const call = (key: string, sourceKey: string, destinationKey: string) => ({key, sourceKey, destinationKey, description: "Calls"});
+	const picker = {elements: [{key: "picker", name: "Picker", kind: "Container", parentKey: "warehouse"}], relationships: [] as never[]};
+	/** outlines returns the drawn boundaries by name, each with its outline. */
+	const outlines = () => Object.fromEntries([...container.querySelectorAll("g.group")].map(group => {
+		const [x, y, width, height] = ["x", "y", "width", "height"].map(name => Number(group.querySelector("rect").getAttribute(name)));
+		return [group.querySelector("text").textContent, {left: x, right: x + width, top: y, bottom: y + height}];
+	}));
+	/** route returns the first and last points of a drawn relationship. */
+	const route = (id: string) => {
+		const line = [...container.querySelectorAll("g.edge")].find(edge => edge.id.endsWith(id)).querySelector("path").getAttribute("d");
+		const points = [...line.matchAll(/([-\d.]+),([-\d.]+)/g)].map(([, x, y]) => ({x: Number(x), y: Number(y)}));
+		return {from: points[0], to: points[points.length - 1]};
+	};
+	/** right drags a node 60 to the right. */
+	const right = (id: string) => act(() => {
+		for (const [target, type, clientX] of [
+			[node(id), "pointerdown", 0], [document, "pointermove", 60], [document, "pointerup", 60],
+		] as const) {
+			target.dispatchEvent(new PointerEvent(type, {
+				bubbles: true, cancelable: true, clientX, pointerId: 1, pointerType: "mouse", isPrimary: true,
+			}));
+		}
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		Reflect.deleteProperty(SVGElement.prototype, "getScreenCTM");
+	});
+
+	it("ends a proposed call on the outline of a system named by its key or ID", async () => {
+		const modelJson = warehouse(view => { view.elements.pop(); view.elements.push({id: "st1"}); });
+		const onDrawnItems = vi.fn<DrawnItemsReport>();
+		const relationships = [call("by-key", "orders", "warehouse"), call("by-id", "wh1", "gateway"),
+			call("place", "gateway", "orders"), call("lost", "orders", "billing")];
+		await mount({
+			modelJson, onDrawnItems, layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], stock: [1500, 0]}),
+			proposed: {
+				// The system is in the view already, as an outline.
+				elements: [{key: "warehouse", name: "Warehouse", kind: "Software System"}],
+				relationships,
+			},
+		});
+		expect(container.querySelector(".mdl-error")).toBeNull();
+		expect([...container.querySelectorAll(".mdl-proposed")].map(item => item.id.replace(/^g\d+-/, "")))
+			.toEqual(["proposed:by-key", "proposed:by-id"]);
+		const {left} = outlines().Warehouse;
+		expect(route("by-key").to.x).toBeCloseTo(left);
+		expect(route("by-id").from.x).toBeCloseTo(left);
+		const items = latestDrawnItems(onDrawnItems);
+		expect(items.find(item => item.key === "warehouse")).toMatchObject({kind: "boundary", tags: "Element,Software System"});
+		const calls = new Map(items.filter(item => item.kind === "relationship").map(item => [item.key, item.proposed]));
+		expect(calls.get("place")).toBe(false);
+		expect(calls.get("by-key")).toBe(true);
+		expect(calls.get("by-id")).toBe(true);
+		expect(relationships.filter(rel => !calls.has(rel.key)).map(rel => rel.key)).toEqual(["lost"]);
+	});
+
+	it("draws the system around the first container proposed in it, where the system was", async () => {
+		const onDrawnItems = vi.fn<DrawnItemsReport>();
+		await mount({...base, onDrawnItems});
+		expect(outlines()).not.toHaveProperty("Warehouse");
+		expect(latestDrawnItems(onDrawnItems).find(item => item.key === "warehouse")).toMatchObject({kind: "node"});
+		await mount({...base, onDrawnItems, proposed: {...picker, relationships: [call("pick", "warehouse", "db")]}});
+		expect(container.querySelector(".mdl-error")).toBeNull();
+		const items = latestDrawnItems(onDrawnItems);
+		expect(items.filter(item => item.key === "warehouse")).toMatchObject([
+			{kind: "boundary", tags: "Element,Software System", proposed: false},
+		]);
+		expect(items.find(item => item.key === "picker")).toMatchObject({kind: "node", tags: "Element,Container", proposed: true});
+		expect([...container.querySelectorAll("g.node")].map(item => item.id.replace(/^g\d+-/, "")))
+			.toEqual(["gw2", "or2", "db", "proposed:picker"]);
+		expect(position("proposed:picker")).toEqual([1000, 0]);
+		const {left, right: end, top, bottom} = outlines().Warehouse;
+		expect([left < 1000, end > 1000, top < 0, bottom > 0]).toEqual([true, true, true, true]);
+		// The calls of the system end on its outline, in the model and proposed.
+		expect(route("r4").to.x).toBeCloseTo(left);
+		expect(route("proposed:pick").from.x).toBeCloseTo(left);
+	});
+
+	it("keeps the saved arrangement, and gives it back when the proposal is gone", async () => {
+		const onSaveLayout = vi.fn();
+		await mount({...base, onSaveLayout});
+		const places = () => ["gw2", "or2", "db", "wh1"].map(position);
+		const [before, line] = [places(), route("r4")];
+		await mount({...base, onSaveLayout, proposed: picker});
+		await mount({...base, onSaveLayout});
+		expect([places(), route("r4")]).toEqual([before, line]);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{when: "it has room there", db: [500, 400], at: [1000, 0]},
+		// Db is 40 below the box: on the outline, which is 55 lower. Below everything is the outline of Shop, at 545.
+		{when: "it has no room there", db: [1000, 220], at: [1000, 740]},
+	])("keeps the saved place of the system while its proposal is moved, when $when", async ({db, at}) => {
+		const onSaveLayout = vi.fn();
+		const places = {gateway: [0, 0], orders: [0, 400], db, warehouse: [1000, 0]};
+		const given = {...base, layoutJson: layout("containers", places), onSaveLayout};
+		await mount({...given, proposed: picker});
+		expect(position("proposed:picker")).toEqual(at);
+		right("proposed:picker");
+		const moved = position("proposed:picker");
+		expect(moved[0]).toBeGreaterThan(at[0]);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+
+		// Moving an element of the model saves the layout, without the proposal.
+		right("or2");
+		const arranged = onSaveLayout.mock.lastCall[1];
+		expect(arranged).toMatchObject({warehouse: {x: 1000, y: 0}});
+		expect(Object.keys(arranged).sort()).toEqual(["db", "gateway", "orders", "warehouse"]);
+		const reopened = {...given, layoutJson: JSON.stringify({containers: arranged})};
+		await mount({...reopened, proposed: picker, modelJson: warehouse() + " "});
+		expect(position("proposed:picker")).toEqual(moved);
+		await mount(reopened);
+		expect([position("wh1"), position("db")]).toEqual([[1000, 0], db]);
+	});
+
+	it("leaves the proposals of a system where the user puts them, over another element too", async () => {
+		const given = {
+			layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400], warehouse: [-340, 0]}),
+			onSaveLayout: vi.fn(),
+			proposed: {...picker, elements: [...picker.elements, {key: "packer", name: "Packer", kind: "Container", parentKey: "wh1"}]},
+		};
+		const places = () => ["proposed:picker", "proposed:packer"].map(position);
+		await mount({...given, modelJson: warehouse()});
+		expect(places()).toEqual([[-340, -130], [-340, 130]]);
+		right("proposed:packer");
+		const moved = places();
+		// The outline now reaches the gateway. Drawing the view again changes nothing.
+		expect(outlines().Warehouse.right).toBeGreaterThan(-140);
+		await mount({...given, modelJson: warehouse() + " "});
+		expect(places()).toEqual(moved);
+	});
+
+	it.each([
+		{proposed: ["picker"], at: [[1200, 0]]},
+		// Its name takes 392: the outline then starts where the automatic layout put it, at 1000.
+		{proposed: ["picker"], name: "Warehouse and distribution of the northern region", at: [[1221, 0]]},
+		// The automatic layout puts them beside each other, and a saved one puts them one above another.
+		{proposed: ["picker", "packer"], at: [[1400, -130], [1400, 130]]},
+	])("keeps the place of $proposed when the layout is reset and opened again, in $name", async ({proposed: keys, name = "Warehouse", at}) => {
+		const ref = createRef<ModelViewerHandle>();
+		const onSaveLayout = vi.fn();
+		const autoLayout = graphLayout.autoLayout;
+		vi.spyOn(graphLayout, "autoLayout").mockImplementation(async (graph, options) => ({
+			...await autoLayout(graph, options),
+			// The room it leaves around the elements is not the same on every side.
+			groups: [{id: "wh1", bounds: {x: 1000, y: -200, width: 900, height: 330}, titleBounds: {x: 1025, y: -190, width: 90, height: 20}}],
+		}));
+		const proposed = {...picker, elements: keys.map(key => ({key, name: key, kind: "Container", parentKey: "warehouse"}))};
+		const places = () => keys.map(key => position("proposed:" + key));
+		const modelJson = base.modelJson.replace('"name":"Warehouse"', JSON.stringify({name}).slice(1, -1));
+		await mount({...base, modelJson, onSaveLayout, proposed}, ref);
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(places()).toEqual(keys.map((_, index) => [1200 + index * 400, 0]));
+		const layoutJson = JSON.stringify({containers: onSaveLayout.mock.lastCall[1]});
+		act(() => root.render(null));
+		await mount({...base, modelJson, onSaveLayout, layoutJson, proposed});
+		expect(places()).toEqual(at);
+		expect(outlines()[name].left).toBeGreaterThanOrEqual(1000);
+		await mount({...base, modelJson, onSaveLayout, layoutJson});
+		expect(position("wh1")).toEqual([at[0][0], 0]);
+	});
+
+	it.each(Object.keys(shapes))("holds a %s and its own name in its outline", async shape => {
+		const next = JSON.parse(base.modelJson);
+		next.model.softwareSystems[1].name = "Warehouse and distribution of the northern region";
+		next.views.styles = {elements: [{tag: "Shaped", shape}]};
+		await mount({...base, modelJson: JSON.stringify(next), proposed: {
+			...picker, elements: [{...picker.elements[0], tags: ["Shaped"]}],
+		}});
+		const {left, right: end, top, bottom} = outlines()[next.model.softwareSystems[1].name];
+		const drawn = drawnBox({width: 280, height: 180, style: {shape}}, {x: 1000, y: 0});
+		const [x, y] = position("proposed:picker");
+		const box = {left: drawn.x + x - 1000, top: drawn.y + y, right: drawn.x + drawn.width + x - 1000, bottom: drawn.y + drawn.height + y};
+		expect([box.left - left, end - box.right, box.top - top].every(room => room >= 25 - 1e-6)).toBe(true);
+		const name = [...container.querySelectorAll("g.group text")].find(text => text.textContent.startsWith("Warehouse"));
+		// The name is below the shape, between the sides of the outline.
+		expect(Number(name.getAttribute("y"))).toBeGreaterThan(box.bottom);
+		expect(Number(name.getAttribute("y"))).toBeLessThan(bottom);
+		expect(Number(name.getAttribute("x"))).toBeGreaterThanOrEqual(left);
+		expect(Number(name.getAttribute("x")) + name.textContent.length * 8).toBeLessThanOrEqual(end);
+	});
+
+	it("lays out every container proposed in the system inside its outline", async () => {
+		const laidOut: string[][] = [];
+		const autoLayout = graphLayout.autoLayout;
+		vi.spyOn(graphLayout, "autoLayout").mockImplementation((graph, options) => {
+			laidOut.push(graph.groupsMap.get("wh1").nodes.map(member => member.id));
+			return autoLayout(graph, options);
+		});
+		await mount({modelJson: warehouse(), proposed: {...picker, elements: [
+			...picker.elements, {key: "packer", name: "Packer", kind: "Container", parentKey: "wh1"},
+		]}});
+		expect(laidOut).toEqual([["proposed:picker", "proposed:packer"]]);
+	});
+
+	it("keeps the system a box in a view of systems", async () => {
+		await mount({viewKey: "context", layoutJson: layout("context", {customer: [0, 0], shop: [0, 400]}), proposed: {
+			elements: [{key: "picker", name: "Picker", kind: "Container", parentKey: "shop"}], relationships: [],
+		}});
+		expect(position("s1")).toEqual([0, 400]);
+	});
+
+	it.each([
+		{place: "saved", layoutJson: saved, warehouse: [1000, 0]},
+		{place: "new", layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})},
+	])("exports the model without the proposal when the system's place is $place", async ({layoutJson, warehouse}) => {
+		const ref = createRef<ModelViewerHandle>();
+		const onSaveLayout = vi.fn();
+		await mount({...base, layoutJson, onSaveLayout, proposed: picker}, ref);
+		expect(container.querySelector(".mdl-error")).toBeNull();
+		const drawn = container.querySelector("svg").outerHTML;
+		const [x, y] = warehouse ?? position("proposed:picker");
+		const exported = new DOMParser().parseFromString(ref.current.exportSVG(), "image/svg+xml");
+		expect(exported.querySelector("#wh1.node")?.textContent).toContain("Warehouse");
+		expect(exported.querySelector("g.nodes")?.textContent).not.toContain("Picker");
+		const metadata = JSON.parse(exported.querySelector('script[type="application/json"]').textContent);
+		expect(metadata.layout).toMatchObject({...JSON.parse(layoutJson).containers, warehouse: {x, y}});
+		expect(container.querySelector("svg").outerHTML).toBe(drawn);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+
+		await mount({...base, layoutJson: JSON.stringify({containers: metadata.layout}), onSaveLayout}, ref);
+		expect(container.querySelector(".mdl-error")).toBeNull();
+		expect(position("wh1")).toEqual([x, y]);
+	});
+
+	/** parallelWarehouse adds a second call between the same boxes. */
+	const parallelWarehouse = () => {
+		const twice = JSON.parse(warehouse(view => { view.relationships.push({id: "r5"}); }));
+		const calls = twice.model.softwareSystems[0].containers[0].relationships;
+		calls.push({...calls[calls.length - 1], id: "r5", key: "release", description: "Releases"});
+		return twice;
+	};
+
+	it("exports separated routes and derives their untouched bends again after reopening", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		const modelJson = JSON.stringify(parallelWarehouse());
+		const exported = () => {
+			const doc = new DOMParser().parseFromString(ref.current.exportSVG(), "image/svg+xml");
+			const saved = JSON.parse(doc.querySelector('script[type="application/json"]').textContent).layout;
+			const paths = ["r4", "r5"].map(id => doc.querySelector(`#${id} path.edge`).getAttribute("d"));
+			return {saved, paths};
+		};
+		await mount({...base, modelJson}, ref);
+		const alone = exported();
+		expect(new Set(alone.paths).size).toBe(2);
+		expect(alone.saved).not.toHaveProperty("e-reserve");
+		expect(alone.saved).not.toHaveProperty("e-release");
+		await mount({...base, modelJson, proposed: {...picker, relationships: [call("pick", "gateway", "warehouse")]}}, ref);
+		expect(exported()).toEqual(alone);
+		await mount({modelJson, layoutJson: JSON.stringify({containers: alone.saved}), onSaveLayout: vi.fn()}, ref);
+		expect(exported()).toEqual(alone);
+		right("wh1");
+		const moved = exported();
+		expect(moved.paths).not.toEqual(alone.paths);
+		expect(moved.saved).not.toHaveProperty("e-reserve");
+		expect(moved.saved).not.toHaveProperty("e-release");
+	});
+
+	it("restores derived lanes on undo and keeps a user-moved bend fixed", async () => {
+		const graph = parseView(parallelWarehouse(), JSON.parse(saved), "containers");
+		container.append(buildGraph(graph, () => {}, "pan").svg);
+		const edge = graph.edges.find(edge => edge.id === "r4");
+		const original = edge.vertices[0].x;
+		const finished = () => new Promise(resolve => setTimeout(resolve, 320));
+		await finished();
+		await graph.autoLayout();
+		await finished();
+
+		graph.undo();
+		graph.moveNode(graph.nodesMap.get("wh1"), 1100, 0);
+		const moved = edge.vertices[0];
+		expect(moved.x).not.toBe(original);
+		expect(graph.exportLayout()).not.toHaveProperty("e-r4");
+
+		graph.moveEdgeVertex(moved, moved.x, moved.y - 20);
+		const authored = {x: moved.x, y: moved.y, auto: false};
+		graph.moveNode(graph.nodesMap.get("wh1"), 1200, 0);
+		expect(graph.exportLayout()["e-r4"]).toEqual([authored]);
+		await finished();
+
+		graph.deleteEdgeVertex(moved);
+		expect(graph.exportLayout()).not.toHaveProperty("e-r4");
+		expect(graph.exportLayout()["e-r4-deleted"]).toBe(true);
+		await finished();
+		graph.undo();
+		expect(graph.exportLayout()).not.toHaveProperty("e-r4-deleted");
+		expect(graph.exportLayout()["e-r4"]).toEqual([authored]);
+	});
+
+	it("exports the retained calls inside their boundary and reopens their arrangement", async () => {
+		const sample = model();
+		const view = sample.views.containerViews[0];
+		view.elements = [{id: "gw2"}, {id: "or2"}];
+		view.relationships = [{id: "r1"}, {id: "r2"}];
+		const modelJson = JSON.stringify(sample);
+		const ref = createRef<ModelViewerHandle>();
+		const bend = {x: 240, y: 300, auto: true};
+		const layoutJson = JSON.stringify({containers: {
+			gateway: {x: 0, y: 0}, orders: {x: 0, y: 600}, "e-place": [bend],
+		}});
+		const proposed: ModelViewerProps["proposed"] = {elements: [], relationships: [call("notify", "gateway", "orders")]};
+		await mount({modelJson, layoutJson, proposed}, ref);
+		const drawnEdges = () => [...container.querySelectorAll("g.edge path.edge")]
+			.map(path => path.getAttribute("d"));
+		const before = drawnEdges();
+		const svg = new DOMParser().parseFromString(ref.current.exportSVG(), "image/svg+xml");
+		const boundary = svg.querySelector("#s1 > rect");
+		const right = Number(boundary.getAttribute("x")) + Number(boundary.getAttribute("width"));
+		expect(right).toBeGreaterThan(bend.x);
+		expect([...svg.querySelectorAll("g.edge")].map(edge => edge.id)).toEqual(["r1", "r2"]);
+		expect(drawnEdges()).toEqual(before);
+		const saved = JSON.parse(svg.querySelector('script[type="application/json"]').textContent).layout;
+		expect(saved).toMatchObject({gateway: {x: 0, y: 0}, orders: {x: 0, y: 600}, "e-place": [bend]});
+		await mount({modelJson, layoutJson: JSON.stringify({containers: saved})}, ref);
+		expect(drawnEdges()).toEqual([...svg.querySelectorAll("g.edge path.edge")].map(path => path.getAttribute("d")));
+	});
+
+	/** implied is the warehouse with its stock beside it, where Model implied the call of the gateway from one to the stock. */
+	const implied = (members: string[]) => {
+		const design = JSON.parse(warehouse(view => {
+			view.elements.push(...members.map(id => ({id})));
+			view.relationships.push(...members.map(() => ({id: "r5"})));
+		}));
+		const calls = design.model.softwareSystems[0].containers[0].relationships;
+		const reserve = calls[calls.length - 1];
+		calls.push({...reserve, id: "r5", key: "reserve-stock", destinationId: "st1"});
+		Object.assign(reserve, {key: undefined, impliedBy: ["r5"]});
+		return JSON.stringify(design);
+	};
+	const drawn = (root: ParentNode = container) =>
+		[...root.querySelectorAll("g.edge")].map(edge => edge.id.replace(/^g\d+-/, "")).sort();
+
+	it("draws the same calls after a reset, a save, a reopening and an export, and saves the bend of one it leaves out", async () => {
+		const ref = createRef<ModelViewerHandle>();
+		const onSaveLayout = vi.fn();
+		const onDrawnItems = vi.fn<DrawnItemsReport>();
+		const exported = () => {
+			const svg = new DOMParser().parseFromString(ref.current.exportSVG(), "image/svg+xml");
+			return {drawn: drawn(svg), layout: JSON.parse(svg.querySelector("script").textContent).layout};
+		};
+		const stored = () => onSaveLayout.mock.lastCall[1];
+		const reopen = (extra: Partial<ModelViewerProps> = {}) =>
+			mount({modelJson: implied(["st1"]), layoutJson: JSON.stringify({containers: stored()}), onSaveLayout, ...extra}, ref);
+		const calls = ["r1", "r2", "r3", "r5"];
+
+		const bend = [{x: 700, y: -300}];
+		const positions = {gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400}, stock: {x: 1500, y: 0}};
+		await mount({modelJson: implied(["st1"]), layoutJson: JSON.stringify({containers: {...positions, "e-r4": bend}}), onSaveLayout, onDrawnItems}, ref);
+		expect(drawn()).toEqual(calls);
+		expect(latestDrawnItems(onDrawnItems).filter(item => item.kind === "relationship").map(item => item.key))
+			.toEqual(["place", "query", "r3", "reserve-stock"]);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+		right("db");
+		expect(stored()["e-r4"]).toEqual(bend);
+		expect(exported()).toMatchObject({drawn: calls, layout: {"e-r4": bend}});
+		// The page passes back what it was given: nothing is drawn again.
+		const svg = container.querySelector("svg");
+		await reopen();
+		expect(container.querySelector("svg")).toBe(svg);
+		// An export beside a proposal draws the model again, from the layout on screen.
+		await reopen({proposed: picker});
+		expect(exported()).toMatchObject({drawn: calls, layout: {"e-r4": bend}});
+
+		await reopen();
+		await act(async () => { await ref.current.resetLayout(); });
+		expect(stored()).not.toHaveProperty("e-r4");
+		expect([drawn(), exported().drawn]).toEqual([calls, calls]);
+		await reopen({modelJson: implied(["st1"]).replace(/$/, " ")});
+		expect([drawn(), exported().drawn]).toEqual([calls, calls]);
+		await reopen({proposed: picker});
+		expect([drawn(), exported().drawn]).toEqual([calls, calls]);
+	});
+
+	it("puts back the bend of a call the editor leaves out when an automatic layout is undone", async () => {
+		const bend = [{x: 700, y: -300}];
+		const graph = parseView(JSON.parse(implied(["st1"])), {containers: {
+			gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400}, stock: {x: 1500, y: 0}, "e-r4": bend,
+		}} as never, "containers");
+		container.append(buildGraph(graph, () => {}, "pan").svg);
+		// The editor takes a change as finished after 300 ms.
+		const finished = () => new Promise(resolve => setTimeout(resolve, 320));
+		await finished();
+		expect(graph.exportLayout()).toMatchObject({"e-r4": bend});
+		await graph.autoLayout();
+		await finished();
+		expect(graph.exportLayout()).not.toHaveProperty("e-r4");
+		graph.undo();
+		expect(graph.exportLayout()).toMatchObject({"e-r4": bend});
+		expect(drawn()).toEqual(["r1", "r2", "r3", "r5"]);
+	});
+
+	it("draws an implied call again, with its bend, when its system is a box again", async () => {
+		const onSaveLayout = vi.fn();
+		const bend = [{x: 700, y: -300}];
+		const at = (positions: object) => JSON.stringify({containers: {...JSON.parse(saved).containers, "e-r4": bend, ...positions}});
+		const box = {modelJson: implied([]), layoutJson: at({}), onSaveLayout};
+		await mount(box);
+		const bends = () => [...container.querySelectorAll("g.edge")].find(edge => edge.id.endsWith("r4"))
+			?.querySelector("path").getAttribute("d").includes("700,-300");
+		expect(bends()).toBe(true);
+		await mount({...box, modelJson: implied(["st1"]).replace('{"id":"wh1"},', ""), layoutJson: at({stock: {x: 1500, y: 0}})});
+		expect(bends()).toBeUndefined();
+		right("db");
+		await mount({...box, layoutJson: JSON.stringify({containers: onSaveLayout.mock.lastCall[1]})});
+		expect(bends()).toBe(true);
+	});
+
+	it("keeps the selection, marks, menu and clicks of the system while a proposal turns it into an outline", async () => {
+		Object.defineProperty(SVGElement.prototype, "getScreenCTM", {configurable: true, value: () => ({c: 0, d: 1})});
+		const onSelect = vi.fn();
+		const contextActions = vi.fn(() => []);
+		const laid = {
+			...base, onSelect, contextActions, diffMarks: {warehouse: "changed" as const}, badges: {warehouse: {label: "Late", tone: "warning" as const}},
+			highlightedKeys: new Set(["warehouse"]), selectedKey: "warehouse", minimumMarkedStrokeWidth: 1.5,
+		};
+		const outline = () => [...container.querySelectorAll("g.group")].find(group => group.querySelector("text").textContent === "Warehouse");
+		const styled = (element: Element) => ({
+			marks: ["mdl-highlighted", "mdl-diff-changed"].filter(name => element.classList.contains(name)),
+			selected: element.matches(".selected, .mdl-selected"),
+			calls: edgeClasses("r4").includes("selected"),
+			pills: [...container.querySelectorAll(".mdl-overlays g[data-node]")].map(pill => pill.textContent),
+			painted: element.querySelectorAll(".mdl-marked-outline").length,
+		});
+		const edgeClasses = (id: string) => [...[...container.querySelectorAll("g.edge")].find(edge => edge.id.endsWith(id)).classList];
+		const press = (target: Element, type = "click") =>
+			act(() => { target.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true})); });
+
+		await mount(laid);
+		const before = styled(node("wh1"));
+		expect(before).toMatchObject({marks: ["mdl-highlighted", "mdl-diff-changed"], selected: true, calls: true, painted: 1});
+		expect(before.pills).toHaveLength(2);
+		await mount({...laid, proposed: picker});
+		expect(styled(outline())).toEqual(before);
+		// Moving a member draws the outline again.
+		right("proposed:picker");
+		expect(styled(outline())).toEqual(before);
+
+		// The outline and its name answer for the system, a member for itself and the space between for nothing.
+		for (const [target, key] of [
+			[outline().querySelector("text"), "warehouse"], [outline().querySelector("rect"), "warehouse"],
+			[node("proposed:picker"), "picker"], [container.querySelector("svg"), null],
+		] as const) {
+			press(target);
+			expect(onSelect).toHaveBeenLastCalledWith(key);
+		}
+		expect(outline().querySelector("rect").getAttribute("fill")).toBe("none");
+		press(outline().querySelector("text"), "contextmenu");
+		expect(contextActions).toHaveBeenLastCalledWith({kind: "element", key: "warehouse"});
+
+		await mount(laid);
+		expect(styled(node("wh1"))).toEqual(before);
+		// An outline of the model was never a box here: it still stands for nothing.
+		press([...container.querySelectorAll("g.group")].find(group => group.querySelector("text").textContent === "Shop").querySelector("text"));
+		expect(onSelect).toHaveBeenLastCalledWith(null);
+	});
+});
+
 describe("the icons of element styles", () => {
 	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
 	const images = () => [...container.querySelectorAll("g.node image")].map(image => image.getAttribute("href"));
@@ -526,33 +1314,50 @@ describe("a model whose IDs look like the viewer's own", () => {
 });
 
 describe("the size of the viewer", () => {
-	it("refits a drawing the user has not zoomed, and keeps one they have", async () => {
-		// The simulated page has no layout: the test says how large the
-		// viewer is and when it changed.
-		const resized: Array<() => void> = [];
+	const resized: Array<() => void> = [];
+	const saved = layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]});
+	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
+	const drawing = () => container.querySelector("g.zoom");
+	// The simulated page supplies the viewport size and the resize notification.
+	beforeEach(() => {
+		resized.length = 0;
 		vi.stubGlobal("ResizeObserver", class {
 			constructor(callback: () => void) { resized.push(callback); }
 			observe() {}
 			disconnect() {}
 		});
-		await mount({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
-		const viewer = container.querySelector<HTMLElement>(".mdl-viewer");
-		const resize = (width: number, height: number) => {
-			Object.defineProperty(viewer, "clientWidth", {configurable: true, value: width});
-			Object.defineProperty(viewer, "clientHeight", {configurable: true, value: height});
-			act(() => resized.forEach(callback => callback()));
-			return container.querySelector("g.zoom").getAttribute("transform");
-		};
+	});
+	afterEach(() => { vi.unstubAllGlobals(); });
+	/** resize gives the observer the latest visible dimensions and reads the resulting viewport. */
+	const resize = (width: number, height: number) => {
+		Object.defineProperty(viewer(), "clientWidth", {configurable: true, value: width});
+		Object.defineProperty(viewer(), "clientHeight", {configurable: true, value: height});
+		act(() => resized.forEach(callback => callback()));
+		return drawing().getAttribute("transform");
+	};
+
+	it("refits an untouched drawing and keeps the reader's zoom after it becomes visible", async () => {
+		await mount({layoutJson: saved});
+		const hidden = drawing().getAttribute("transform");
 		const narrow = resize(620, 600);
+		expect(narrow).not.toBe(hidden);
 		const wide = resize(1400, 600);
 		expect(wide).not.toBe(narrow); // shown whole again in the larger viewer
 		expect(resize(620, 600)).toBe(narrow);
 
-		key(viewer, "+"); // the user zooms in
-		const zoomed = container.querySelector("g.zoom").getAttribute("transform");
+		key(viewer(), "+"); // the user zooms in
+		const zoomed = drawing().getAttribute("transform");
 		expect(zoomed).not.toBe(narrow);
 		expect(resize(1400, 600)).toBe(zoomed);
-		vi.unstubAllGlobals();
+		resize(0, 0);
+		expect(resize(620, 600)).toBe(zoomed);
+	});
+
+	it("keeps the page's position when the drawing first gets a real size", async () => {
+		await mount({layoutJson: saved});
+		const positioned = "translate(37, 49) scale(1.25)";
+		drawing().setAttribute("transform", positioned);
+		expect(resize(620, 600)).toBe(positioned);
 	});
 });
 
@@ -953,6 +1758,7 @@ describe("zoom", () => {
 		key(viewer(), "0");
 		const whole = shown().zoom;
 		expect(whole).toBeLessThan(readable);
+		resize(0, 0);
 		resize(width, height);
 		expect(shown().zoom).toBeLessThan(whole);
 	});
@@ -1103,8 +1909,10 @@ describe("highlight focus", () => {
 		click(node("db"));
 		expect(onSelect).toHaveBeenLastCalledWith("db");
 		expect(node("db").classList.contains("selected")).toBe(true);
+		const interactive = svg.outerHTML;
 		act(() => {
 			expect(ref.current.exportSVG()).not.toContain("mdl-dim-unhighlighted");
+			expect(svg.outerHTML).toBe(interactive);
 		});
 		expect(svg.classList.contains("mdl-dim-unhighlighted")).toBe(true);
 
@@ -1117,8 +1925,26 @@ describe("highlight focus", () => {
 describe("moving nodes with the pointer", () => {
 	const saved = {gateway: [0, 0], orders: [0, 400], db: [500, 400]};
 	const viewer = () => container.querySelector<HTMLElement>(".mdl-viewer");
-	const mouse = (target: EventTarget, type: string, x: number, y: number, shiftKey = false) =>
-		target.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, shiftKey}));
+	const selectedIDs = (selector: string) => [...container.querySelectorAll(selector)].map(g => g.id.replace(/^g\d+-/, ""));
+	/** selectedNodes reads the highlighted selection from the drawing. */
+	const selectedNodes = () => selectedIDs("g.node.selected");
+	/** selectedEdges reads which relationships are highlighted with the element selected at one of their ends. */
+	const selectedEdges = () => selectedIDs("g.edge.selected").sort();
+	/**
+	 * pointer dispatches a pointer event as the browser sends it: from the
+	 * mouse unless init says otherwise.
+	 */
+	const pointer = (target: EventTarget, type: string, x: number, y: number, init: PointerEventInit = {}) => {
+		const event = new PointerEvent(type, {
+			bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y,
+			pointerId: 1, pointerType: "mouse", isPrimary: true, ...init,
+		});
+		target.dispatchEvent(event);
+		return event;
+	};
+	/** finger dispatches a pointer event of the given finger; the first one down is the primary. */
+	const finger = (target: EventTarget, type: string, x: number, y: number, id = 1, isPrimary = true) =>
+		pointer(target, type, x, y, {pointerId: id, pointerType: "touch", isPrimary});
 	/** classes returns what the page laid over the relationship with the given model ID. */
 	const classes = (id: string) => {
 		const edge = [...container.querySelectorAll("g.edge")].find(g => g.id.replace(/^g\d+-/, "") === id);
@@ -1126,33 +1952,164 @@ describe("moving nodes with the pointer", () => {
 	};
 	const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); });
 
-	it("reports a move that ends outside the viewer, and keeps relationships styled while it lasts", async () => {
+	it("reports a move that ends outside the viewer and keeps the selected box and relationship styles", async () => {
 		const onSaveLayout = vi.fn();
-		await mount({layoutJson: layout("containers", saved), onSaveLayout, highlightedKeys: new Set(["place"]), diffMarks: {query: "added"}});
-		// The browser sends pointer events to the page and mouse events to
-		// the editor, which follows the drag over the whole document.
+		const onSelect = vi.fn();
+		await mount({
+			layoutJson: layout("containers", saved), selectedKey: "orders", onSelect, onSaveLayout,
+			highlightedKeys: new Set(["place"]), diffMarks: {query: "added"},
+		});
+		// The editor follows the drag over the whole document.
 		act(() => {
-			viewer().dispatchEvent(new Event("pointerdown", {bubbles: true}));
-			mouse(node("gw2"), "mousedown", 10, 10);
-			mouse(document, "mousemove", 60, 40);
-			mouse(document, "mousemove", 110, 70);
-			document.body.dispatchEvent(new Event("pointermove", {bubbles: true}));
+			pointer(node("gw2"), "pointerdown", 10, 10);
+			pointer(document, "pointermove", 60, 40);
+			pointer(document, "pointermove", 110, 70);
 		});
 		await settle();
 		// Still held: the relationships of the moving node were drawn again.
 		expect(position("gw2")).not.toEqual([0, 0]);
+		expect(selectedNodes()).toEqual(["or2"]);
 		expect({place: classes("r1"), query: classes("r2")}).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"]});
 		expect(onSaveLayout).not.toHaveBeenCalled();
 		// Released over the page, outside the viewer.
 		act(() => {
-			mouse(document, "mouseup", 110, 70);
-			document.body.dispatchEvent(new Event("pointerup", {bubbles: true}));
+			pointer(document, "pointerup", 110, 70);
 		});
 		await settle();
-		expect(onSaveLayout).toHaveBeenCalledTimes(1);
 		const [x, y] = position("gw2");
-		expect(onSaveLayout.mock.calls[0][1].gateway).toEqual({x, y});
+		expect(onSaveLayout.mock.calls).toEqual([["containers", {
+			gateway: {x, y}, orders: {x: 0, y: 400}, db: {x: 500, y: 400},
+		}]]);
+		expect(onSelect).not.toHaveBeenCalled();
+		expect(selectedNodes()).toEqual(["or2"]);
 		expect({place: classes("r1"), query: classes("r2")}).toEqual({place: ["mdl-highlighted"], query: ["mdl-diff-added"]});
+	});
+
+	describe("with a layout from the page while the user holds a drag", () => {
+		const context = {shop: {x: 700, y: 800}, customer: {x: 700, y: 1200}};
+		const onDrawnItems = vi.fn();
+		const layouts = {
+			containers: {gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400}, "e-query": [{x: 300, y: 650}]},
+			context,
+		};
+		const onSaveLayout = vi.fn();
+		/** moved is the layout the page got for a first move, which it stores while the user goes on. */
+		let moved: Record<string, unknown>;
+		/** first counts the drawings up to the held drag. */
+		let first: number;
+		const give = (given: object, props: Partial<ModelViewerProps> = {}) =>
+			mount({layoutJson: JSON.stringify({...layouts, ...given}), onSaveLayout, onDrawnItems, ...props});
+		const bend = () => container.querySelector('[id*="-v-r2-"]');
+		/** together selects every element with a box around them, from no selection, and returns one of them. */
+		const together = () => {
+			const svg = container.querySelector("svg");
+			act(() => {
+				svg.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true}));
+				pointer(svg, "pointerdown", -5000, -5000, {shiftKey: true});
+				pointer(document, "pointermove", 5000, 5000, {shiftKey: true});
+				pointer(document, "pointerup", 5000, 5000, {shiftKey: true});
+			});
+			return node("db");
+		};
+		const hold = (target: Element) => act(() => {
+			pointer(target, "pointerdown", 500, 400);
+			pointer(document, "pointermove", 560, 440);
+		});
+		const release = async () => {
+			act(() => {
+				pointer(document, "pointermove", 600, 480);
+				pointer(document, "pointerup", 600, 480);
+			});
+			await settle();
+		};
+
+		beforeEach(async () => {
+			onSaveLayout.mockClear();
+			onDrawnItems.mockClear();
+			await give({});
+			hold(node("gw2"));
+			await release();
+			moved = onSaveLayout.mock.calls[0][1];
+			first = drawingNumber();
+		});
+
+		it.each([
+			{held: "an element", target: () => node("db"), changed: ["db"]},
+			{held: "elements selected together", target: together, changed: ["db", "e-place", "e-query", "gateway", "orders"]},
+			{held: "a bend", target: bend, changed: ["e-query"], selectedKey: "orders"},
+		])("keeps the drag of $held when the page stores the move before it, or another view", async ({target, changed, selectedKey}) => {
+			const props = {selectedKey};
+			await give({}, props);
+			const item = target();
+			const selected = selectedNodes();
+			const highlighted = selectedEdges();
+			hold(item);
+			expect(selectedEdges()).toEqual(highlighted);
+			await give({containers: moved}, props);
+			await give({containers: moved, context: {...context, shop: {x: 900, y: 800}}}, props);
+			await release();
+			expect(drawingNumber()).toBe(first);
+			expect(selectedNodes()).toEqual(selected);
+			expect(selectedEdges()).toEqual(highlighted);
+			expect(onDrawnItems).toHaveBeenCalledTimes(1);
+			expect(onSaveLayout).toHaveBeenCalledTimes(2);
+			const layout = onSaveLayout.mock.calls[1][1];
+			expect(Object.keys(layout).filter(name => JSON.stringify(layout[name]) !== JSON.stringify(moved[name])).sort()).toEqual(changed);
+		});
+
+		it("keeps the drag and the move before it when another view changes before the page stores that move", async () => {
+			hold(node("db"));
+			await give({context: {...context, shop: {x: 900, y: 800}}});
+			await release();
+			expect(drawingNumber()).toBe(first);
+			expect(onSaveLayout).toHaveBeenCalledTimes(2);
+			const layout = onSaveLayout.mock.calls[1][1];
+			expect(layout.gateway).toEqual(moved.gateway);
+			expect(layout.db).not.toEqual(moved.db);
+			// Stored, then taken back by the page: its first layout is drawn again.
+			await give({containers: layout});
+			expect(drawingNumber()).toBe(first);
+			await give({});
+			expect(drawingNumber()).toBe(first + 1);
+			expect([position("gw2"), position("db")]).toEqual([[0, 0], [500, 400]]);
+		});
+
+		it.each<{end: string; given: () => object; props?: Partial<ModelViewerProps>; shown: () => unknown; at: unknown}>([
+			{
+				end: "another place for an element of the view",
+				given: () => ({containers: {...moved, db: {x: 900, y: 900}}}), shown: () => position("db"), at: [900, 900],
+			},
+			{end: "no layout for the view", given: () => ({containers: undefined}), shown: () => position("gw2"), at: [0, 0]},
+			{end: "another view", given: () => ({containers: moved}), props: {viewKey: "context"}, shown: () => position("s1"), at: [700, 800]},
+		])("draws $end instead of the drag", async ({given, props, shown, at}) => {
+			hold(node("db"));
+			await give(given(), props);
+			await release();
+			expect(drawingNumber()).toBe(first + 1);
+			expect(shown()).toEqual(at);
+			expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		});
+
+		it("puts everything back when the drag is taken away, also a proposal when the view is drawn again", async () => {
+			const proposed = {elements: [{key: "notifier", name: "Notifier", kind: "container" as const}], relationships: [] as never[]};
+			await give({containers: moved}, {proposed});
+			const places = () => ["db", "proposed:notifier"].map(position);
+			const before = places();
+			for (const id of ["db", "proposed:notifier"]) {
+				hold(node(id));
+				// A new text for the layout that is drawn: the same names in another order.
+				moved = Object.fromEntries(Object.entries(moved).reverse());
+				await give({containers: moved}, {proposed});
+				act(() => { pointer(document, "pointercancel", 560, 440); });
+				await settle();
+				expect(places()).toEqual(before);
+			}
+			const renamed = model();
+			renamed.model.softwareSystems[0].name = "Store";
+			await give({containers: moved}, {proposed, modelJson: JSON.stringify(renamed)});
+			expect(places()).toEqual(before);
+			expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	it("keeps the nodes the user selected together selected when the pointer is released", async () => {
@@ -1160,16 +2117,317 @@ describe("moving nodes with the pointer", () => {
 		const svg = container.querySelector("svg");
 		// Shift and a drag over empty space select every node under the box.
 		act(() => {
-			viewer().dispatchEvent(new Event("pointerdown", {bubbles: true}));
-			mouse(svg, "mousedown", -5000, -5000, true);
-			mouse(document, "mousemove", 0, 0, true);
-			mouse(document, "mousemove", 5000, 5000, true);
-			mouse(document, "mouseup", 5000, 5000, true);
-			document.body.dispatchEvent(new Event("pointerup", {bubbles: true}));
+			pointer(svg, "pointerdown", -5000, -5000, {shiftKey: true});
+			pointer(document, "pointermove", 0, 0, {shiftKey: true});
+			pointer(document, "pointermove", 5000, 5000, {shiftKey: true});
+			pointer(document, "pointerup", 5000, 5000, {shiftKey: true});
 		});
 		await settle();
-		const selected = [...container.querySelectorAll("g.node.selected")].map(g => g.id.replace(/^g\d+-/, ""));
-		expect(selected.sort()).toEqual(["db", "gw2", "or2"]);
+		expect(selectedNodes().sort()).toEqual(["db", "gw2", "or2"]);
+	});
+
+	it.each([
+		{first: "nothing else happened", dragged: []},
+		{first: "an element outside the selection moved", dragged: ["db"]},
+	])("moves only the element the page selects after a click on a bend, when $first", async ({dragged}) => {
+		const start = {gateway: {x: 0, y: 0}, orders: {x: 0, y: 400}, db: {x: 500, y: 400}, "e-query": [{x: 300, y: 650}]};
+		const onSaveLayout = vi.fn();
+		const show = (selectedKey: string) =>
+			mount({layoutJson: JSON.stringify({containers: start}), selectedKey, onSaveLayout});
+		const drag = (target: Element) => {
+			pointer(target, "pointerdown", 10, 10);
+			pointer(document, "pointermove", 60, 40);
+		};
+		// The page already shows the relationship, so the click changes nothing there.
+		await show("query");
+		act(() => {
+			const bend = container.querySelector('[id*="-v-r2-"]');
+			pointer(bend, "pointerdown", 300, 650);
+			pointer(document, "pointerup", 300, 650);
+			pointer(bend, "click", 300, 650);
+		});
+		for (const id of dragged) {
+			act(() => {
+				drag(node(id));
+				pointer(document, "pointerup", 60, 40);
+			});
+			expect(onSaveLayout.mock.lastCall[1]["e-query"]).toEqual(start["e-query"]);
+		}
+		await show("gateway");
+		const before = onSaveLayout.mock.lastCall?.[1] ?? start;
+		const saves = onSaveLayout.mock.calls.length;
+		// A second pointer takes the drag back, and the next one moves the same element.
+		act(() => {
+			drag(node("gw2"));
+			pointer(document, "pointerdown", 200, 200, {pointerId: 2, isPrimary: false});
+		});
+		expect(position("gw2")).toEqual([0, 0]);
+		expect(onSaveLayout).toHaveBeenCalledTimes(saves);
+		act(() => {
+			drag(node("gw2"));
+			pointer(document, "pointerup", 60, 40);
+		});
+		const [x, y] = position("gw2");
+		expect([x, y]).not.toEqual([0, 0]);
+		expect(onSaveLayout).toHaveBeenCalledTimes(saves + 1);
+		expect(onSaveLayout.mock.lastCall[1]).toEqual({...before, gateway: {x, y}});
+	});
+
+	it("leaves a finger to the page, which scrolls with it, while the page does not save the layout", async () => {
+		await mount({layoutJson: layout("containers", saved)});
+		expect(viewer().classList.contains("mdl-arranging")).toBe(false);
+		let pressed: PointerEvent;
+		act(() => {
+			pressed = finger(node("gw2"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 60, 40);
+			finger(document, "pointerup", 60, 40);
+		});
+		await settle();
+		expect(pressed.defaultPrevented).toBe(false);
+		expect(position("gw2")).toEqual([0, 0]);
+	});
+
+	it("lets a finger move nodes once the page saves the layout, and not after, without drawing again", async () => {
+		const onSaveLayout = vi.fn();
+		const drag = () => act(() => {
+			finger(node("gw2"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 60, 40);
+			finger(document, "pointerup", 60, 40);
+		});
+		await mount({layoutJson: layout("containers", saved)});
+		const first = drawingNumber();
+		await mount({layoutJson: layout("containers", saved), onSaveLayout});
+		expect(viewer().classList.contains("mdl-arranging")).toBe(true);
+		drag();
+		await settle();
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		const moved = position("gw2");
+		expect(moved).not.toEqual([0, 0]);
+		// The page stores the layout and stops saving it.
+		await mount({layoutJson: JSON.stringify({containers: onSaveLayout.mock.calls[0][1]})});
+		expect(viewer().classList.contains("mdl-arranging")).toBe(false);
+		drag();
+		await settle();
+		expect(position("gw2")).toEqual(moved);
+		expect(drawingNumber()).toBe(first);
+	});
+
+	// Each interruption takes the pointer from a finger that is dragging
+	// the gateway: a second finger, which zooms the page, or the browser.
+	const interruptions: Record<string, () => void> = {
+		"a second finger outside the diagram": () => {
+			finger(document.body, "pointerdown", 300, 300, 2, false);
+			finger(document, "pointermove", 160, 100);
+			finger(document, "pointerup", 160, 100);
+			finger(document, "pointerup", 300, 300, 2, false);
+		},
+		"a second finger on a node": () => {
+			finger(node("or2"), "pointerdown", 300, 300, 2, false);
+			finger(document, "pointermove", 350, 350, 2, false);
+			finger(document, "pointermove", 160, 100);
+			finger(document, "pointerup", 160, 100);
+			finger(document, "pointerup", 350, 350, 2, false);
+		},
+		"the browser": () => {
+			finger(document, "pointercancel", 110, 70);
+			finger(document, "pointermove", 160, 100);
+		},
+	};
+	for (const [by, interrupt] of Object.entries(interruptions)) {
+		it(`puts back a drag of one finger taken over by ${by}, and moves with the next finger`, async () => {
+			const onSaveLayout = vi.fn();
+			const onSelect = vi.fn();
+			// The automatic layout also places the routes, the labels and the
+			// group boxes, which a move clears.
+			const layOut = graphLayout.autoLayout;
+			const placing = vi.spyOn(graphLayout, "autoLayout").mockImplementationOnce(async (graph, options) => ({
+				...await layOut(graph, options),
+				groups: [...graph.groupsMap.keys()].map(id => ({
+					id,
+					bounds: {x: -150, y: -120, width: 1150, height: 240},
+					titleBounds: {x: -140, y: -110, width: 40, height: 16},
+				})),
+				edges: [{
+					id: "r1",
+					sections: [[{x: 50, y: 0}, {x: 200, y: -60}, {x: 350, y: 0}]],
+					labelBounds: {x: 180, y: -90, width: 40, height: 16},
+				}],
+			}));
+			await mount({
+				onSaveLayout, onSelect, selectedKey: "orders", highlightedKeys: new Set(["place"]),
+				badges: {gateway: {label: "Checked", tone: "success"}},
+			});
+			placing.mockRestore();
+			const drawn = container.querySelector("svg").innerHTML;
+			const start = position("gw2");
+			act(() => {
+				finger(node("gw2"), "pointerdown", 10, 10);
+				finger(document, "pointermove", 60, 40);
+				finger(document, "pointermove", 110, 70);
+			});
+			// The badge of the gateway followed it.
+			await settle();
+			expect(position("gw2")).not.toEqual(start);
+			expect(selectedNodes()).toEqual(["or2"]);
+			act(interrupt);
+			expect(container.querySelector("svg").innerHTML).toBe(drawn);
+			expect(classes("r1")).toEqual(["mdl-highlighted"]);
+			await settle();
+			expect(onSaveLayout).not.toHaveBeenCalled();
+			// Once every finger is lifted, the next one drags again.
+			act(() => {
+				finger(node("gw2"), "pointerdown", 10, 10, 3);
+				finger(document, "pointermove", 60, 40, 3);
+				finger(document, "pointerup", 60, 40, 3);
+			});
+			await settle();
+			expect(onSaveLayout).toHaveBeenCalledTimes(1);
+			expect(onSelect).not.toHaveBeenCalled();
+			expect(selectedNodes()).toEqual(["or2"]);
+			const [x, y] = position("gw2");
+			expect(onSaveLayout.mock.calls[0][1].gateway).toEqual({x, y});
+		});
+	}
+
+	// A sequence and a view of names only have no layout to save.
+	const unsaved: Record<string, Partial<ModelViewerProps>> = {
+		"a sequence": {viewKey: "flow", presentation: "sequence"},
+		"a view of names only": {nameOnly: true},
+	};
+	for (const [what, options] of Object.entries(unsaved)) {
+		it(`leaves a finger to the page over ${what}, which stays as drawn when a pan of the mouse is taken back`, async () => {
+			const sample = model();
+			// Both containers of the flow belong to the shop, which groups them.
+			sample.views.dynamicViews.push({
+				...sample.views.containerViews[0], key: "flow",
+				relationships: [{id: "r1", order: "1", description: "Starts work"}, {id: "r3", order: "2"}],
+			});
+			const failures: string[] = [];
+			const failed = (event: ErrorEvent) => { failures.push(event.message); };
+			window.addEventListener("error", failed);
+			await mount({modelJson: JSON.stringify(sample), onSaveLayout: vi.fn(), ...options});
+			expect(viewer().classList.contains("mdl-arranging")).toBe(false);
+			const svg = container.querySelector("svg");
+			const drawn = svg.innerHTML;
+			let pressed: PointerEvent;
+			act(() => {
+				pressed = finger(svg, "pointerdown", 10, 10, 5);
+				finger(document, "pointerup", 10, 10, 5);
+				pointer(svg, "pointerdown", 10, 10);
+				pointer(document, "pointermove", 60, 40);
+				finger(document.body, "pointerdown", 300, 300, 6);
+			});
+			window.removeEventListener("error", failed);
+			expect(pressed.defaultPrevented).toBe(false);
+			expect(failures).toEqual([]);
+			expect(svg.innerHTML).toBe(drawn);
+		});
+	}
+
+	it("lets a pen move nodes as the mouse does, whether or not the page saves the layout", async () => {
+		await mount({layoutJson: layout("containers", saved)});
+		const pen = {pointerId: 4, pointerType: "pen"};
+		act(() => {
+			pointer(node("gw2"), "pointerdown", 10, 10, pen);
+			pointer(document, "pointermove", 60, 40, pen);
+			pointer(document, "pointerup", 60, 40, pen);
+		});
+		expect(position("gw2")).not.toEqual([0, 0]);
+		expect(selectedNodes()).toEqual([]);
+	});
+
+	it("reports a tap once and the click that ends a drag not at all, and keeps the selection shown while it pans", async () => {
+		const onSelect = vi.fn();
+		await mount({layoutJson: layout("containers", saved), selectedKey: "orders", onSelect});
+		act(() => {
+			finger(node("gw2"), "pointerdown", 10, 10, 5);
+			finger(document, "pointerup", 10, 10, 5);
+			node("gw2").dispatchEvent(new PointerEvent("click", {bubbles: true, cancelable: true, detail: 1, pointerId: 5}));
+		});
+		expect(onSelect.mock.calls).toEqual([["gateway"]]);
+		// The keys of the viewer work from here on.
+		expect(document.activeElement).toBe(viewer());
+		await mount({layoutJson: layout("containers", saved), selectedKey: "gateway", onSelect});
+		const svg = container.querySelector("svg");
+		act(() => {
+			pointer(svg, "pointerdown", 10, 10);
+			pointer(document, "pointermove", 60, 40);
+			pointer(document, "pointerup", 60, 40);
+			svg.dispatchEvent(new PointerEvent("click", {bubbles: true, cancelable: true, detail: 1, pointerId: 1}));
+		});
+		expect(onSelect).toHaveBeenCalledTimes(1);
+		expect(node("gw2").classList.contains("selected")).toBe(true);
+	});
+
+	it("takes a drag back when the page changes the view, and tells nothing about it then or later", async () => {
+		const onSaveLayout = vi.fn();
+		const options = {layoutJson: layout("containers", saved), onSaveLayout};
+		await mount(options);
+		// The user panned the view: it is shown there again later.
+		act(() => {
+			finger(container.querySelector("svg"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 70, 45);
+			finger(document, "pointerup", 70, 45);
+		});
+		const start = shown();
+		act(() => {
+			finger(node("gw2"), "pointerdown", 10, 10, 2);
+			finger(document, "pointermove", 60, 40, 2);
+			finger(document, "pointermove", 110, 70, 2);
+		});
+		expect(position("gw2")).not.toEqual([0, 0]);
+		await mount({...options, viewKey: "context"});
+		act(() => {
+			finger(document, "pointermove", 160, 100, 2);
+			finger(document, "pointerup", 160, 100, 2);
+		});
+		await mount(options);
+		await settle();
+		expect(position("gw2")).toEqual([0, 0]);
+		expect(shown()).toEqual(start);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+	});
+
+	it("puts back a pan of one finger taken over by the browser", async () => {
+		await mount({layoutJson: layout("containers", saved), onSaveLayout: vi.fn()});
+		const start = shown();
+		act(() => {
+			finger(container.querySelector("svg"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 60, 40);
+		});
+		expect(shown()).toEqual({...start, left: start.left + 50, top: start.top + 30});
+		act(() => {
+			finger(document, "pointercancel", 60, 40);
+		});
+		expect(shown()).toEqual(start);
+	});
+
+	it("follows only the pointer that pressed, and reports where that one drops the node", async () => {
+		const onSaveLayout = vi.fn();
+		await mount({layoutJson: layout("containers", saved), onSaveLayout});
+		act(() => {
+			finger(node("gw2"), "pointerdown", 10, 10);
+			finger(document, "pointermove", 60, 40);
+		});
+		const dragged = position("gw2");
+		// A mouse and a pen pressed elsewhere before the finger was.
+		act(() => {
+			pointer(document, "pointermove", 400, 400, {pointerId: 8});
+			pointer(document, "pointerup", 400, 400, {pointerId: 8});
+			pointer(document, "pointercancel", 400, 400, {pointerId: 9, pointerType: "pen"});
+		});
+		await settle();
+		expect(position("gw2")).toEqual(dragged);
+		expect(onSaveLayout).not.toHaveBeenCalled();
+		act(() => {
+			finger(document, "pointermove", 110, 70);
+			finger(document, "pointerup", 110, 70);
+		});
+		await settle();
+		const [x, y] = position("gw2");
+		expect([x, y]).not.toEqual(dragged);
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		expect(onSaveLayout.mock.calls[0][1].gateway).toEqual({x, y});
 	});
 });
 
@@ -1264,6 +2522,61 @@ describe("the viewer's ref", () => {
 });
 
 describe("drawing lifecycle", () => {
+	it("reports only changed items to a page that stores the result and passes inline overlays", async () => {
+		const onReport = vi.fn();
+		const ref = createRef<ModelViewerHandle>();
+		const options = props({layoutJson: layout("containers", {gateway: [0, 0], orders: [0, 400], db: [500, 400]})});
+		function Page({mark}: {mark: "added" | "changed"}) {
+			const [items, setItems] = React.useState<readonly DrawnItem[] | null>(null);
+			return <>
+				<output>{items?.find(item => item.key === "place")?.diffMark}</output>
+				<ModelViewer {...options} ref={ref} diffMarks={{place: mark}} highlightedKeys={new Set(["place"])}
+					onDrawnItems={items => {
+						onReport(items);
+						// Bound the test if saving the report triggers another identical report.
+						if (onReport.mock.calls.length < 6) {
+							setItems(items);
+						}
+					}} />
+			</>;
+		}
+		const render = (mark: "added" | "changed") => act(async () => { root.render(<Page mark={mark} />); });
+		await render("added");
+		expect(container.querySelector("output").textContent).toBe("added");
+		expect(onReport).toHaveBeenCalledTimes(1);
+		const saved = onReport.mock.lastCall[0];
+		expect(Object.isFrozen(saved)).toBe(true);
+		expect(saved.every(Object.isFrozen)).toBe(true);
+		await render("added");
+		expect(onReport).toHaveBeenCalledTimes(1);
+		act(() => { ref.current.exportSVG(); });
+		expect(onReport).toHaveBeenCalledTimes(1);
+		await render("changed");
+		expect(container.querySelector("output").textContent).toBe("changed");
+		expect(onReport).toHaveBeenCalledTimes(2);
+		expect(saved).toContainEqual(expect.objectContaining({key: "place", diffMark: "added"}));
+	});
+
+	it("clears a removed drawing and reports only the latest replacement even under the same key", async () => {
+		const onDrawnItems = vi.fn<DrawnItemsReport>();
+		await mount({onDrawnItems});
+		const original = latestDrawnItems(onDrawnItems);
+		expect(original).toContainEqual(expect.objectContaining({key: "gateway", kind: "node"}));
+		const fonts = pauseDrawing();
+		Object.defineProperty(document, "fonts", {configurable: true, value: {ready: fonts.ready}});
+		await mount({onDrawnItems, nameOnly: true});
+		expect(onDrawnItems.mock.calls).toEqual([[original], [null]]);
+		await mount({onDrawnItems, modelJson: "{"});
+		expect(container.querySelector('[role="alert"]')).not.toBeNull();
+		expect(onDrawnItems.mock.calls).toEqual([[original], [null]]);
+		await mount({onDrawnItems});
+		const replacement = latestDrawnItems(onDrawnItems);
+		expect(replacement).toEqual(original);
+		expect(replacement).not.toBe(original);
+		await act(async () => { fonts.release(); await fonts.ready; });
+		expect(onDrawnItems.mock.calls).toEqual([[original], [null], [replacement]]);
+	});
+
 	it.each(["sequence", "name-only"] as const)("keeps the detailed view when a superseded %s draw finishes waiting for fonts", async (mode) => {
 		const fonts = pauseDrawing();
 		Object.defineProperty(document, "fonts", {configurable: true, value: {ready: fonts.ready}});
@@ -1402,6 +2715,23 @@ describe("relationship arrowheads", () => {
 		expect(container.querySelector("g.edges > g.mdl-diff-changed")).not.toBeNull();
 		arrowheads().forEach((marker, index) => expect(marker).toBe(ordinary[index]));
 	});
+
+	it("keep a valid position for every width of line", () => {
+		const positions = [...defs("", [0, 2, 42]).matchAll(/refX="([^"]*)"/g)].map(([, position]) => position);
+		expect(positions).toEqual(["9", "9", "9"]);
+	});
+
+	// Chrome turns an arrowhead to the right when its line ends in two equal points.
+	it.each([
+		{end: "with a bend at the same point", points: [{x: 0, y: 0}, {x: 0, y: 400}, {x: 0, y: 400}], path: "M0,0 L0,400"},
+		{end: "with a bend a rounding error away", points: [{x: 0.3, y: 0}, {x: 0.1 + 0.2, y: 400}, {x: 0.3, y: 400}], path: "M0.3,0 L0.3,400"},
+		{end: "just after a bend", points: [{x: 0, y: 0}, {x: 0, y: 400}, {x: 0.01, y: 400}], path: "M0,0 L0,400 L0.01,400"},
+		{end: "just after a bend and far from where it starts", points: [{x: 1e8, y: 0}, {x: 0, y: -50}, {x: 0, y: 0}, {x: 5, y: 0}], path: "M100000000,0 L0,-50 L0,0 L5,0"},
+		{end: "after repeating an earlier bend", points: [{x: 0, y: 0}, {x: 0, y: 9}, {x: 0, y: 9}, {x: 0, y: 400}], path: "M0,0 L0,9 L0,9 L0,400"},
+		{end: "where it starts", points: [{x: 0, y: 400}, {x: 0, y: 400}], path: "M0,400 L0,400"},
+	])("follow a line that ends $end", ({points, path}) => {
+		expect(createEdgePath(points)).toBe(path);
+	});
 });
 
 describe("sequence presentation", () => {
@@ -1503,7 +2833,8 @@ describe("sequence presentation", () => {
 		const onSelect = vi.fn();
 		const ref = createRef<ModelViewerHandle>();
 		const noteKey = "note:customer:2:1";
-		const props = {modelJson: JSON.stringify(sample), viewKey: "flow", onSelect};
+		const onDrawnItems = vi.fn<DrawnItemsReport>();
+		const props = {modelJson: JSON.stringify(sample), viewKey: "flow", onSelect, onDrawnItems};
 		await mount({...props, presentation: "sequence", highlightedKeys: new Set([noteKey]),
 			diffMarks: {[noteKey]: "changed"}}, ref);
 		const note = container.querySelector("g.sequence-note");
@@ -1514,6 +2845,9 @@ describe("sequence presentation", () => {
 		expect(note.getAttribute("aria-label")).toBe("2 Checks the confirmation");
 		expect(note.classList.contains("mdl-highlighted")).toBe(true);
 		expect(note.classList.contains("mdl-diff-changed")).toBe(true);
+		expect(latestDrawnItems(onDrawnItems).find(item => item.key === noteKey)).toMatchObject({
+			kind: "note", diffMark: "changed", highlighted: true,
+		});
 		expect(note.querySelector("path")).toBeNull();
 		expect(container.querySelector("g.sequence-band text").textContent).toBe("2 · At the same time");
 		click(note.querySelector(".sequence-step-badge rect"));
@@ -1663,6 +2997,15 @@ describe("sequence presentation", () => {
 		}
 	});
 });
+
+/** latestDrawnItems returns the list the page was most recently given. */
+function latestDrawnItems(report: Mock<DrawnItemsReport>): readonly DrawnItem[] {
+	const items = report.mock.lastCall?.[0];
+	if (!items) {
+		throw new Error("The page has no report of drawn items.");
+	}
+	return items;
+}
 
 /** pauseDrawing lets a test resolve a pending font wait or layout explicitly. */
 function pauseDrawing(): {ready: Promise<void>; release: () => void} {

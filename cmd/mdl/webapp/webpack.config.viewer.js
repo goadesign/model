@@ -3,9 +3,10 @@
 
 // This configuration builds the embeddable model viewer (src/viewer) as one
 // ES module, dist-viewer/model-viewer.js, for pages outside the mdl tool. The
-// page provides React. Beside the module it writes its type declarations and
-// the license of the layout engine it contains. "mdl viewer-bundle" copies
-// these files out of the mdl binary.
+// page provides React. A second module, model-viewer-font.js, carries the font
+// a page can turn on for its diagrams, so that other pages do not load it.
+// Beside the modules it writes their type declarations and the license of the
+// layout engine. "mdl viewer-bundle" copies these files out of the mdl binary.
 
 const fs = require('fs');
 const path = require('path');
@@ -26,6 +27,21 @@ import type {ForwardRefExoticComponent, RefAttributes} from "react";
 export declare const ModelViewer: ForwardRefExoticComponent<ModelViewerProps & RefAttributes<ModelViewerHandle>>;
 `;
 
+// fontDeclarations is the text of model-viewer-font.d.ts.
+const fontDeclarations = `/**
+ * enableBundledFont makes every diagram of the page use the Inter font that
+ * "mdl" uses, and makes the SVG files they export carry it. Call it once,
+ * before the page shows its first diagram.
+ */
+export declare function enableBundledFont(): void;
+`;
+
+// fontNotice names the license of the font, whose text is inside the module.
+const fontNotice = `/*!
+ * Inter font for the diagrams of the model viewer, from goa.design/model.
+ * Copyright 2016 The Inter Project Authors, SIL Open Font License 1.1.
+ */`;
+
 // notice names the licenses of what the module contains and where the
 // source of the layout engine is, as its license requires.
 const notice = `/*!
@@ -44,6 +60,7 @@ class ViewerFiles {
 				() => {
 					const {RawSource} = webpack.sources;
 					compilation.emitAsset('model-viewer.d.ts', new RawSource(declarations()));
+					compilation.emitAsset('model-viewer-font.d.ts', new RawSource(fontDeclarations));
 					compilation.emitAsset('LICENSE.elk.txt', new RawSource(
 						fs.readFileSync(path.resolve(__dirname, 'node_modules/elkjs/LICENSE.md')),
 					));
@@ -55,29 +72,39 @@ class ViewerFiles {
 
 module.exports = {
 	mode: 'production',
-	entry: './src/viewer/index.ts',
+	entry: {
+		'model-viewer': './src/viewer/index.ts',
+		'model-viewer-font': './src/viewer/bundled-font.ts',
+	},
 	devtool: false,
 	resolve: base.resolve,
 	module: base.module,
 	experiments: {outputModule: true},
 	externalsType: 'module',
-	externals: {
-		react: 'react',
-		'react/jsx-runtime': 'react/jsx-runtime',
-	},
+	externals: [
+		{
+			react: 'react',
+			'react/jsx-runtime': 'react/jsx-runtime',
+		},
+		// The font module turns the font on in the viewer module beside it.
+		({request, contextInfo}, done) => {
+			const fromFont = contextInfo.issuer === path.resolve(__dirname, 'src/viewer/bundled-font.ts');
+			done(null, fromFont && request === './diagram-font' ? './model-viewer.js' : undefined);
+		},
+	],
 	output: {
 		path: path.resolve(__dirname, 'dist-viewer/'),
-		filename: 'model-viewer.js',
+		filename: '[name].js',
 		library: {type: 'module'},
 		clean: true,
 	},
 	optimization: {
-		// The page loads one file: the layout engine is not split out.
+		// The page loads the viewer as one file: the layout engine is not split out.
 		splitChunks: false,
 		runtimeChunk: false,
 	},
 	plugins: [
-		new webpack.optimize.LimitChunkCountPlugin({maxChunks: 1}),
+		new webpack.optimize.LimitChunkCountPlugin({maxChunks: 2}),
 		new ViewerFiles(),
 		// The notice is added after the module is minified so that it stays
 		// in the file, and starts with "/*!" so that a page that bundles the
@@ -87,6 +114,12 @@ module.exports = {
 			raw: true,
 			stage: webpack.Compilation.PROCESS_ASSETS_STAGE_REPORT,
 			include: /model-viewer\.js$/,
+		}),
+		new webpack.BannerPlugin({
+			banner: fontNotice,
+			raw: true,
+			stage: webpack.Compilation.PROCESS_ASSETS_STAGE_REPORT,
+			include: /model-viewer-font\.js$/,
 		}),
 	],
 	performance: {hints: false},

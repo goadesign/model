@@ -7,12 +7,14 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -174,7 +176,11 @@ func TestSVGEndToEnd(t *testing.T) {
 }
 
 // TestManualEditAfterAutoLayout proves editor changes enter the complete manual
-// contract instead of mixing changed nodes with stale automatic geometry.
+// contract instead of mixing changed nodes with stale automatic geometry. It
+// first checks that drawing the view, which measures its text, gives the page
+// no room to scroll down: a page that embeds the viewer shares that code. It
+// ends with a finger moving a node, which only a real browser can prove: the
+// style sheet must keep the browser from taking the touch over to scroll.
 func TestManualEditAfterAutoLayout(t *testing.T) {
 	if !hasChrome() {
 		t.Skip("skipping: Chrome/Chromium not available in PATH")
@@ -230,11 +236,16 @@ func TestManualEditAfterAutoLayout(t *testing.T) {
 			expectedHeight: graph.validatedLayout.bounds.height + 100,
 		};
 	})()`
+	// The editor's toolbar alone is wider than the default window, so only
+	// the vertical scroll range belongs to the drawn view.
+	const scrollRangeScript = `document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight`
+	var scrollRange float64
 	var dimensions exportDimensions
 	if err := chromedp.Run(
 		testContext,
 		chromedp.Navigate(pageURL),
 		chromedp.Poll(editorDrawnScript, nil),
+		chromedp.Evaluate(scrollRangeScript, &scrollRange),
 		chromedp.Evaluate(
 			script,
 			&dimensions,
@@ -245,6 +256,9 @@ func TestManualEditAfterAutoLayout(t *testing.T) {
 	); err != nil {
 		t.Fatalf("auto layout, edit, and export: %v", err)
 	}
+	if scrollRange != 0 {
+		t.Errorf("drawing the view let the page scroll %.0f px down", scrollRange)
+	}
 	if dimensions.Width != dimensions.ExpectedWidth || dimensions.Height != dimensions.ExpectedHeight {
 		t.Fatalf(
 			"exported dimensions %.1fx%.1f do not match validated dimensions %.1fx%.1f",
@@ -253,6 +267,34 @@ func TestManualEditAfterAutoLayout(t *testing.T) {
 			dimensions.ExpectedWidth,
 			dimensions.ExpectedHeight,
 		)
+	}
+
+	const nodeMiddleScript = `(() => {
+		const box = ` + editorGraphScript + `.nodes()[0].ref.getBoundingClientRect();
+		return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+	})()`
+	const dragged = 100.0
+	var pressed, dropped pagePoint
+	if err := chromedp.Run(testContext, chromedp.Evaluate(nodeMiddleScript, &pressed)); err != nil {
+		t.Fatalf("find node: %v", err)
+	}
+	finger := func(kind input.TouchType, down float64) chromedp.Action {
+		return input.DispatchTouchEvent(kind, []*input.TouchPoint{{X: pressed.X, Y: pressed.Y + down}})
+	}
+	drag := chromedp.Tasks{finger(input.TouchStart, 0)}
+	for down := 10.0; down <= dragged; down += 10 {
+		drag = append(drag, finger(input.TouchMove, down))
+	}
+	drag = append(drag,
+		input.DispatchTouchEvent(input.TouchEnd, []*input.TouchPoint{}),
+		chromedp.Evaluate(nodeMiddleScript, &dropped),
+	)
+	if err := chromedp.Run(testContext, drag); err != nil {
+		t.Fatalf("drag node with a finger: %v", err)
+	}
+	// The node lands on the closest line of the editor's 25px grid.
+	if moved := dropped.Y - pressed.Y; math.Abs(moved-dragged) > 25 {
+		t.Errorf("a finger dragging the node %.0f px down moved it %.0f px", dragged, moved)
 	}
 }
 
@@ -410,6 +452,51 @@ func TestSVGFromModelJSON(t *testing.T) {
 	}
 }
 
+// TestSVGLandscapeWithoutEnterprise exports a system landscape view of a
+// design that declares no enterprise: its people and systems are drawn as
+// elements, with no enterprise boundary around them.
+func TestSVGLandscapeWithoutEnterprise(t *testing.T) {
+	if !hasChrome() {
+		t.Skip("skipping: Chrome/Chromium not available in PATH")
+	}
+	design := &mdl.Design{
+		Name: "Dispatch",
+		Model: &mdl.Model{
+			People: []*mdl.Person{{ID: "technician", Name: "Technician", Tags: "Element,Person"}},
+			Systems: []*mdl.SoftwareSystem{
+				{ID: "dispatch", Name: "Dispatch", Tags: "Element,Software System"},
+				{ID: "supplier", Name: "Parts Supplier", Tags: "Element,Software System", Location: mdl.LocationExternal},
+			},
+		},
+		Views: &mdl.Views{LandscapeViews: []*mdl.LandscapeView{{ViewProps: &mdl.ViewProps{
+			Key:          "landscape",
+			ElementViews: []*mdl.ElementView{{ID: "technician"}, {ID: "dispatch"}, {ID: "supplier"}},
+		}}}},
+	}
+	modelBytes, err := json.Marshal(design)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	source := filepath.Join(dir, "design.json")
+	if err := os.WriteFile(source, modelBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config{dir: dir, modelJSON: source, views: SliceFlag{"landscape"}, timeout: 30 * time.Second}
+	if err := runSVG("", cfg); err != nil {
+		t.Fatalf("export the landscape view: %v", err)
+	}
+	svg, err := os.ReadFile(filepath.Join(dir, "landscape.svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := bytes.Count(svg, []byte(`class="node"`))
+	groups := bytes.Count(svg, []byte(`class="group"`))
+	if nodes != 3 || groups != 0 {
+		t.Fatalf("expected 3 elements and no boundary, got %d elements and %d boundaries", nodes, groups)
+	}
+}
+
 // TestSVGUsesSavedLayout reads a moved node, a bent route, and a newly placed
 // node back from the SVG produced by the CLI.
 func TestSVGUsesSavedLayout(t *testing.T) {
@@ -461,6 +548,89 @@ func TestSVGUsesSavedLayout(t *testing.T) {
 	point, ok := route[0].(map[string]any)
 	if !ok || point["x"] != bend["x"] || point["y"] != bend["y"] {
 		t.Errorf("relationship %s has bend %v instead of %v", edge, point, bend)
+	}
+}
+
+// TestSVGImpliedRelationshipRoutes exports a view that shows two calls of a
+// container and the relationships Model implied from them for its system, which
+// the view draws as an outline. The one the design routes is drawn that way
+// beside the saved positions. The other repeats a call: it is not drawn, and
+// the bend it was saved with stays in the exported layout.
+func TestSVGImpliedRelationshipRoutes(t *testing.T) {
+	if !hasChrome() {
+		t.Skip("skipping: Chrome/Chromium not available in PATH")
+	}
+	const (
+		view   = "Order Containers"
+		layout = `{"Order Containers": {
+			"api": {"x": 0, "y": 0}, "billing": {"x": 1200, "y": 0},
+			"e-charge-api": [{"x": 600, "y": -400}], "e-refund": [{"x": 700, "y": -150}]
+		}}`
+	)
+	call := func(id, source string, impliedBy ...string) *mdl.Relationship {
+		return &mdl.Relationship{
+			ID: id, SourceID: source, DestinationID: "billing", Description: "Sends orders",
+			Tags: "Relationship", ImpliedBy: impliedBy,
+		}
+	}
+	design, err := json.Marshal(&mdl.Design{
+		Name: "Store",
+		Model: &mdl.Model{Systems: []*mdl.SoftwareSystem{
+			{ID: "billing", Name: "Billing", Tags: "Software System"},
+			{
+				ID: "orders", Name: "Orders", Tags: "Software System",
+				Relationships: []*mdl.Relationship{
+					call("charge", "orders", "charge-api"), call("refund", "orders", "refund-api"),
+				},
+				Containers: []*mdl.Container{{
+					ID: "api", Name: "API", Tags: "Container",
+					Relationships: []*mdl.Relationship{call("charge-api", "api"), call("refund-api", "api")},
+				}},
+			},
+		}},
+		Views: &mdl.Views{Styles: &mdl.Styles{}, ContainerViews: []*mdl.ContainerView{{SoftwareSystemID: "orders", ViewProps: &mdl.ViewProps{
+			Key: view, ElementViews: []*mdl.ElementView{{ID: "orders"}, {ID: "api"}, {ID: "billing"}},
+			RelationshipViews: []*mdl.RelationshipView{
+				{ID: "charge", Vertices: []*mdl.Vertex{{X: 700, Y: 140}}}, {ID: "charge-api"}, {ID: "refund"}, {ID: "refund-api"},
+			},
+		}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	designPath, layoutPath := filepath.Join(dir, "design.json"), filepath.Join(dir, "saved.json")
+	for path, content := range map[string][]byte{designPath: design, layoutPath: []byte(layout)} {
+		if err := os.WriteFile(path, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config{
+		dir: dir, modelJSON: designPath, views: SliceFlag{view}, layout: layoutPath, timeout: 30 * time.Second,
+	}
+	if err := runSVG("", cfg); err != nil {
+		t.Fatalf("export saved arrangement: %v", err)
+	}
+	saved := make(map[string]Layout)
+	if err := (&Server{outDir: dir}).loadLayoutFromSVG(view+".svg", saved); err != nil {
+		t.Fatalf("read arrangement from exported SVG: %v", err)
+	}
+	for entry, want := range map[string]any{
+		"e-charge": []any{map[string]any{"x": 700.0, "y": 140.0}},
+		"e-refund": []any{map[string]any{"x": 700.0, "y": -150.0}},
+	} {
+		if got := saved[view][entry]; !reflect.DeepEqual(got, want) {
+			t.Errorf("the layout entry %s is %v instead of %v", entry, got, want)
+		}
+	}
+	svg, err := os.ReadFile(filepath.Join(dir, view+".svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, drawn := range map[string]bool{"charge": true, "charge-api": true, "refund": false, "refund-api": true} {
+		if got := bytes.Contains(svg, []byte(`id="`+id+`"`)); got != drawn {
+			t.Errorf("the relationship %s is drawn: %t instead of %t", id, got, drawn)
+		}
 	}
 }
 

@@ -10,13 +10,18 @@ The webapp provides intuitive mouse interactions for navigating and editing diag
 
 #### Mouse Interactions
 
-- **Pan View**: Drag on empty space to pan around the diagram
+- **Pan View**: Drag on empty space to pan around the diagram; the selection stays
 - **Zoom**: Use scroll wheel to zoom in/out at cursor position
-- **Select Elements**: Click on nodes or edges to select them
+- **Select Elements**: Click a node or a bend of a relationship to select it; click empty space to clear the selection
 - **Multi-Selection**: Shift+click to add/remove elements from selection
 - **Box Selection**: Shift+drag on empty space to select multiple elements
 - **Move Elements**: Drag selected elements to reposition them
+- **Open Links**: Click an element that has a link to open it, or press Enter while the keyboard is on the link
 - **Undo/Redo**: All changes are tracked for easy reversal
+
+On a touch screen, one finger does what the mouse does and two fingers zoom
+the page. A second finger during a drag, or the browser taking the touch over,
+puts back what the drag had moved and leaves nothing to undo.
 
 #### Toolbar Features
 
@@ -170,12 +175,13 @@ mdl viewer-bundle -out vendor/model-viewer
 | --- | --- |
 | `model-viewer.js` | One ES module exporting `ModelViewer`. It imports `react` and `react/jsx-runtime` from the page. |
 | `model-viewer.d.ts` | Type declarations of the component, its props and its ref. |
-| `LICENSE.elk.txt` | License of the ELK layout engine the module contains. |
-| `manifest.json` | `modelVersion`, the `goa.design/model` version the viewer was built from, and `sha256`, the digest of `model-viewer.js`. |
+| `model-viewer-font.js`, `model-viewer-font.d.ts` | Optional. The Inter font for the diagrams, and the type of the function that turns it on (see "Font" below). |
+| `LICENSE.elk.txt` | License of the ELK layout engine `model-viewer.js` contains. |
+| `manifest.json` | `modelVersion`, the `goa.design/model` version the viewer was built from, and `sha256` and `fontSha256`, the digests of `model-viewer.js` and `model-viewer-font.js`. |
 
 Run the `mdl` of the `goa.design/model` version your project depends on (for
 example `go run goa.design/model/cmd/mdl viewer-bundle -out DIR`) so that the
-viewer reads the JSON that version produces. `modelVersion` and `sha256` let
+viewer reads the JSON that version produces. The version and digests let
 a build check that the copy it keeps is the one that version wrote.
 
 Regenerate the model JSON to apply a view's `RankSeparation`,
@@ -204,6 +210,14 @@ the DSL), or its ID when it has no key.
 The viewer is made to sit among other content. A click selects: it never
 follows the link of an element. It handles the keyboard only while the
 keyboard is on it, and leaves every key it has no use for to the page.
+On a touch screen, one finger scrolls the page over the viewer and a tap
+selects, so a diagram never traps the page. While the page passes
+`onSaveLayout`, one finger on the diagram moves nodes and pans it as the
+mouse does instead, and the page scrolls from outside the diagram. That needs
+a layout to save, so one finger still scrolls the page over a sequence or a
+view of names only. Two fingers zoom the page either way, and a pen always
+does what the mouse does. A second finger during a drag, or the browser
+taking the touch over, puts back what the drag had moved and reports nothing.
 
 - **Layout.** `layoutJson` holds the saved layout of each view by view key:
   the position of each node and the routes of relationships, shaped by the
@@ -211,29 +225,91 @@ keyboard is on it, and leaves every key it has no use for to the page.
   Nodes with a saved position are drawn there and never move by themselves;
   nodes without one are placed just outside them; with no saved position the
   whole view is laid out automatically. Relationships between the same two
-  nodes are bent apart; these bend points follow the nodes and are not saved
-  until the user moves them. `onSaveLayout` receives the layout of the view
-  each time the user changes it or it is reset: store it as given and hand
-  it back under the view key. A layout from the page is drawn when it
-  differs from what the viewer shows. It is the layout the `mdl` editor
+  elements are bent apart, and so is one that stops at a boundary from those
+  that continue to a member of it; these bend points follow the nodes and are
+  not saved until the user moves them. `onSaveLayout` receives the layout of
+  the view each time the user changes it or it is reset: store it as given and
+  hand it back under the view key. A layout from the page is drawn when it
+  differs from the one the page gave before and from what the viewer shows. A
+  drag in progress does not count, so a page can take its time to store a move
+  and hand it back while the user makes the next one. Once the user has finished
+  that one, hand back the newer layout: the older one would be drawn in its
+  place. It is the layout the `mdl` editor
   keeps in the SVG files it saves, which `mdl serve` also answers at
   `/data/layout.json`, so a layout made in the editor can be given to the
-  viewer. A position saved under a key survives renames of that element;
-  what was saved under IDs is found again after a rename declared with
+  viewer. A standalone SVG contains the separated relationship paths. The
+  v1.17.5 `mdl serve` editor can draw them on top of one another when it
+  reopens the layout for editing. The current editor derives them from the
+  saved node positions. Saving under an element key preserves its position
+  when it is renamed. Positions saved under IDs also survive renames declared with
   `PreviousNames`.
+- **Implied relationships.** A design with `AddImpliedRelationships` also
+  relates the parents of two related elements. When a view draws such a parent
+  as a boundary, the calls of its members already cross the outline, so the
+  relationship of the parent is left out if every relationship in its
+  `impliedBy` is drawn. It stays when one of them is not in the view, when the
+  parent is a box, or when the view itself gives it a route, a routing, a label
+  position or an order. The saved layout decides where relationships run, never
+  which ones are drawn: the bends of one that is left out are saved unchanged
+  for when it is drawn again, until the layout is reset. Every relationship is
+  drawn for a model written before `impliedBy` existed.
 - **Overlays.** `badges` draws a short label on an element, `diffMarks` marks
   elements and relationships as added, changed or removed, `highlightedKeys`
   emphasizes them, and `dimUnhighlighted` fades the surrounding diagram while
   there is a highlight in the view. Selecting or hovering over a faded item
   brings it into focus. `proposed` draws elements and relationships that are
   not in the model as dashed proposals. A proposed element that names a
-  `parentKey` is drawn inside that element's boundary when the view shows it.
+  `parentKey` belongs inside that element's boundary when the view shows it.
+  Automatic layout and `resetLayout` draw it there. Once the user has moved
+  something, it stays where it is as they move other things and as the model
+  changes. It is placed again when an element now covers it, when its boundary
+  is no longer drawn, or when the page gives another layout. **Known
+  limitation:** a proposal placed again this way, or given over a layout that
+  was saved or that the user changed, goes past the other elements. That is
+  usually outside its boundary, when the boundary also shows elements of the
+  model. Its shape is then clear of the outlines of other boundaries. A later
+  change to the model or the arrangement can stretch one over it. Switching
+  the view or its presentation and back has the same effect once the page has
+  saved the layout. A relationship with it can then run behind another
+  element, and its description can be hidden there: dragging that element
+  aside shows it. `resetLayout` replaces the saved arrangement and draws the
+  proposal inside again.
+  A container view draws a software system as a box until it shows one of its
+  containers. The containers proposed in such a system are drawn together
+  inside it, one above another over a saved layout, and the system becomes the
+  boundary around them: a new Notifier in Orders is drawn inside Orders, where
+  Orders was. The outline has room for the name of Orders and for the whole
+  shape of everything proposed in it, so it is larger than the box. When it
+  would reach another element or boundary there, all of it goes past the others
+  instead. The outline of Orders keeps the badge, mark, emphasis and selection
+  of the box, and a click on its name selects Orders. Other boundaries cannot
+  be selected. Moving what is proposed in Orders does not change where the
+  saved layout has Orders: the box is back there when the proposal is gone,
+  over anything the user put there meanwhile. A bend saved for a relationship
+  of Orders also stays where it is. `resetLayout` saves the middle of what is
+  proposed in Orders as the place of Orders, so Notifier is still there when
+  the saved layout is opened again. Several elements are one above another
+  there. When the name of Orders is longer than Notifier is wide, the saved
+  place can be further to one side, so that the outline fits where it was. Once
+  the design has a container of Orders in the view, Orders is a boundary like
+  any other: over a saved layout, some shapes, such as a circle, are drawn past
+  its outline and over its name.
+  A proposed relationship can name an element that the view draws as a
+  boundary. It then ends on the outline.
   Proposed elements use the model's `Element` style, the style for their
   `kind`, and any additional `tags` in order; proposed relationships use the
   model's `Relationship` style. A proposal with
   `kind: "Container", tags: ["Database"]` can combine the Container colors
   with the Database shape. With tags alone, the last tag is the subtitle.
   Proposals are not part of the saved layout or of the exported SVG.
+- **Drawn items.** Use `onDrawnItems` to build a diagram key or check whether
+  a requested item appears. The callback gives the page a read-only list of
+  drawn nodes, boundaries, relationship uses and notes with their keys, style
+  tags and applied marks. The page can store the list as given. To check for
+  a requested call, look for a relationship with its key. A call may already
+  be drawn from the model with `proposed` set to `false`. A proposed call can
+  reach a system drawn as an outline even when the view lists only its
+  children. The viewer passes `null` when it removes a reported drawing.
 - **Menu.** `contextActions` returns the entries of the menu opened with the
   secondary button on an element or relationship, or with Enter, the Menu
   key or Shift+F10 on the selection.
@@ -323,12 +399,28 @@ What the viewer needs from the page:
   gives. A page that must not load images from other sites passes
   `icons={false}`; the viewer then loads nothing from outside the page.
 - **Font.** Diagram text asks for Inter and falls back to the system
-  sans-serif font. Unlike the editor, the viewer does not carry Inter: load
-  it in the page, before the viewer is shown, for diagrams that look like
-  the ones `mdl` writes. The size of a text is measured once per page, so a
-  font that arrives after the first diagram is drawn changes the size of
-  nothing, in that diagram or in later ones. The SVG `exportSVG()` returns
-  names Inter without embedding it.
+  sans-serif font. `model-viewer.js` does not carry Inter. For diagrams that
+  look like the ones `mdl` writes, turn on the font in `model-viewer-font.js`
+  once, before the page shows its first diagram:
+
+  ```ts
+  import {enableBundledFont} from "./vendor/model-viewer/model-viewer-font.js";
+
+  enableBundledFont();
+  ```
+
+  Every diagram of the page then waits for the font, uses it, and embeds it
+  with its license in the SVG `exportSVG()` returns. The page makes no
+  request for the font, and its security policy needs no font source. The
+  font is named "Model Inter" in the page, so the page's own text does not
+  change. It has the Latin characters; the system sans-serif font draws the
+  others. A second call, or a call after a diagram has started drawing,
+  throws. If the font cannot be loaded, each diagram shows an error.
+
+  Without that call, the size of a text is measured once per page, so a font
+  that arrives after the first diagram is drawn changes the size of nothing,
+  in that diagram or in later ones. The SVG `exportSVG()` returns names Inter
+  without embedding it.
 - **Links.** The viewer does not follow the URL of an element. The page
   learns what was selected from `onSelect` and can open the URL it finds in
   the model, or offer it in the menu through `contextActions`.

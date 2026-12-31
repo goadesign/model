@@ -58,6 +58,99 @@ describe("component view boundaries", () => {
 	});
 });
 
+describe("container view boundaries", () => {
+	it("ends a relationship with a system on its outline when the view shows its containers", () => {
+		const model = landscapeModel();
+		const [technician] = model.model.people;
+		const [dispatch, supplier] = model.model.softwareSystems;
+		const [view] = model.views.containerViews;
+		technician.relationships = [relation("asks", "technician", "dispatch")];
+		dispatch.relationships = [relation("orders", "dispatch", "supplier")];
+		supplier.relationships = [relation("delivers", "supplier", "api"), relation("bills", "supplier", "hidden")];
+		view.relationships = [...technician.relationships, ...dispatch.relationships, ...supplier.relationships]
+			.map(({id}) => ({id, vertices: [] as {x: number; y: number}[], routing: ""}));
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const graph = parseView(model, {containers: {
+			technician: {x: 0, y: 0}, api: {x: 0, y: 400}, supplier: {x: 500, y: 400}, "e-asks": [{x: 200, y: 200}],
+		}} as never, "containers");
+		const outline = graph.groupsMap.get("dispatch");
+		expect([...graph.nodesMap.keys()]).toEqual(["technician", "api", "supplier"]);
+		expect(graph.edges.map(edge => [edge.id, edge.from.id, edge.to.id]))
+			.toEqual([["asks", "technician", "dispatch"], ["orders", "dispatch", "supplier"], ["delivers", "supplier", "api"]]);
+		expect([graph.edges[0].to, graph.edges[1].from]).toEqual([outline, outline]);
+		expect(graph.edges[0].vertices.some(({x, y}) => x === 200 && y === 200)).toBe(true);
+		// An end that is nowhere in the view still leaves the relationship out.
+		expect(warn.mock.calls).toEqual([["Element not found: ", "hidden"]]);
+		warn.mockRestore();
+	});
+
+	// Model creates "asks" and "checks" for the system from the calls to its API.
+	const calls = ["asks API", "checks API"];
+	it.each([
+		{when: "every call they come from is drawn", drawn: calls},
+		{when: "one of the calls is not in the view", listed: ["asks API", "asks", "checks"], drawn: ["asks API", "checks"]},
+		{when: "the design does not record their calls", older: true, drawn: [...calls, "asks", "checks"]},
+		{when: "their system is a box beside its API", section: "componentViews" as const, drawn: [...calls, "asks", "checks"]},
+		{when: "the view routes one", asks: {vertices: [{x: 200, y: 200}]}, drawn: [...calls, "asks"]},
+		{when: "the view sets the routing of one", asks: {routing: "Direct"}, drawn: [...calls, "asks"]},
+		{when: "the view puts the label of one at its start", asks: {position: 0}, drawn: [...calls, "asks"]},
+		{when: "one is a step of the view", section: "dynamicViews" as const, asks: {order: "1"}, drawn: [...calls, "asks"]},
+	])("draws the implied relationships of a system or leaves them out when $when", ({listed, older, section, asks, drawn}) => {
+		const model = landscapeModel();
+		const [technician] = model.model.people;
+		const [view] = model.views.containerViews;
+		technician.relationships = [
+			relation("asks API", "technician", "api"), relation("checks API", "technician", "api"),
+			{...relation("asks", "technician", "dispatch"), impliedBy: older ? undefined : ["asks API"]},
+			{...relation("checks", "technician", "dispatch"), impliedBy: older ? undefined : calls},
+		];
+		view.relationships = (listed ?? [...calls, "asks", "checks"])
+			.map(id => ({id, vertices: [] as {x: number; y: number}[], routing: "", ...(id === "asks" ? asks : {})}));
+		if (section) {
+			if (section === "componentViews") {
+				view.elements.push({id: "dispatch"});
+			}
+			model.views[section] = model.views.containerViews.splice(0);
+		}
+		const edges = (saved?: object) => parseView(model, saved ? {containers: saved} as never : {}, "containers").edges;
+		expect(edges().map(edge => edge.id)).toEqual(drawn);
+		// A saved layout, and resetting it, change where a relationship runs, never whether it is drawn.
+		const placed = {technician: {x: 0, y: 0}, api: {x: 0, y: 400}, supplier: {x: 500, y: 400}, dispatch: {x: 900, y: 0}};
+		const {dispatch: _, ...members} = placed;
+		const bent = edges({...(section === "componentViews" ? placed : members), "e-asks": [{x: 300, y: 200}]});
+		expect(bent.map(edge => edge.id)).toEqual(drawn);
+		if (asks?.vertices) {
+			expect(edges().find(edge => edge.id === "asks").vertices.map(({x, y}) => [x, y])).toEqual([[200, 200]]);
+		}
+	});
+});
+
+describe("system landscape enterprise boundary", () => {
+	it("draws no boundary when the design declares no enterprise", () => {
+		const graph = parseView(landscapeModel(), {}, "landscape");
+		expect(graph.groupsMap.size).toBe(0);
+		expect([...graph.nodesMap.keys()]).toEqual(["technician", "dispatch", "supplier"]);
+	});
+
+	it("encloses the internal people and systems in the declared enterprise", () => {
+		const graph = parseView(landscapeModel("Field Services"), {}, "landscape");
+		expect([...graph.groupsMap.values()].map(group => [group.id, group.name, group.nodes.map(node => node.id)]))
+			.toEqual([["__enterprise__", "Field Services", ["technician", "dispatch"]]]);
+		expect([...graph.nodesMap.keys()]).toEqual(["technician", "dispatch", "supplier"]);
+	});
+
+	// The editor parses every view it opens from the same model object.
+	it("leaves the model unchanged for the views parsed after it", () => {
+		const model = landscapeModel("Field Services");
+		parseView(model, {}, "landscape");
+		const graph = parseView(model, {}, "containers");
+		expect([...graph.groupsMap.keys()]).toEqual(["dispatch"]);
+		expect(graph.groupsMap.get("dispatch").nodes.map(node => node.id)).toEqual(["api"]);
+		expect([...graph.nodesMap.keys()]).toEqual(["technician", "api", "supplier"]);
+	});
+});
+
 describe("authored visual styles", () => {
 	it("keeps tag colors separate when the authored values are equal", () => {
 		const model = componentModel();
@@ -270,6 +363,39 @@ function componentModel(): Parameters<typeof parseView>[0] {
 			}],
 		},
 	};
+}
+
+// landscapeModel holds a person and a software system that belong to the
+// enterprise, when the design names one, and an external supplier. Its
+// container view shows the person and the supplier beside the system's API.
+function landscapeModel(enterprise?: string): Parameters<typeof parseView>[0] {
+	const model: Parameters<typeof parseView>[0] = {
+		name: "Dispatch", description: "", version: "1",
+		model: {
+			people: [{id: "technician", name: "Technician", tags: "Element,Person"}],
+			softwareSystems: [
+				{id: "dispatch", name: "Dispatch", tags: "Element,Software System", containers: [
+					{id: "api", name: "API", tags: "Element,Container"},
+				]},
+				{id: "supplier", name: "Parts Supplier", tags: "Element,Software System", location: "External"},
+			],
+			deploymentNodes: [],
+		},
+		views: {
+			systemLandscapeViews: [{
+				key: "landscape", title: "Landscape", description: "",
+				elements: ["technician", "dispatch", "supplier"].map(id => ({id})), relationships: [],
+			}],
+			containerViews: [{
+				key: "containers", title: "Containers", description: "", softwareSystemId: "dispatch",
+				elements: ["technician", "api", "supplier"].map(id => ({id})), relationships: [],
+			}],
+			componentViews: [], dynamicViews: [], deploymentViews: [],
+			styles: {elements: [], relationships: []},
+		},
+	};
+	if (enterprise) model.model.enterprise = {name: enterprise};
+	return model;
 }
 
 function relation(id: string, sourceId: string, destinationId: string) {

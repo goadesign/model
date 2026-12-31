@@ -341,6 +341,9 @@ func (m *Model) AddDeploymentNode(d *DeploymentNode) *DeploymentNode {
 // the properties of existing. It only adds a relationship if one doesn't
 // already exist with the same description and key. It also does not add
 // relationships between elements that belong to the same lineage.
+//
+// An added relationship records in ImpliedBy the declared relationships it
+// comes from. Several of them can have the same summary, which then names each.
 func addImpliedRelationships(src ElementHolder, destElem *Element, existing *Relationship) {
 	var (
 		srcElem = src.GetElement()
@@ -362,18 +365,17 @@ func addImpliedRelationships(src ElementHolder, destElem *Element, existing *Rel
 	}
 
 	// Make sure there isn't an existing relationship.
-	exists := false
-	for _, r := range srcElem.Relationships {
-		if r.Destination.ID == destElem.ID && r.Description == existing.Description &&
-			r.identityKey() == existing.identityKey() {
-			exists = true
-			break
-		}
-	}
-
-	if !exists {
+	i := slices.IndexFunc(srcElem.Relationships, func(r *Relationship) bool {
+		return r.Destination.ID == destElem.ID && r.Description == existing.Description &&
+			r.identityKey() == existing.identityKey()
+	})
+	if i < 0 {
 		r := existing.Dup(srcElem, destElem)
+		r.ImpliedBy = []string{existing.ID}
 		srcElem.Relationships = append(srcElem.Relationships, r)
+	} else if r := srcElem.Relationships[i]; len(r.ImpliedBy) > 0 && !slices.Contains(r.ImpliedBy, existing.ID) {
+		r.ImpliedBy = append(r.ImpliedBy, existing.ID)
+		slices.Sort(r.ImpliedBy)
 	}
 
 	// Add relationships to destination parents as well.

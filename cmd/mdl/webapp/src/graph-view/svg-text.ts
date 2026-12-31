@@ -92,14 +92,23 @@ export function svgTextWrap(
 	return {lines, maxW};
 }
 
-/** getMeasurementSVG creates the single hidden SVG used for text measurement. */
+/**
+ * getMeasurementSVG creates the single hidden SVG used for text measurement.
+ * It has no size and stays fixed at the window's top-left corner, so it never
+ * gives the page that hosts a diagram room to scroll. Positioned anywhere in
+ * the page's flow, its default 300x150 box would sit below the page's content
+ * and let the whole document scroll.
+ */
 function getMeasurementSVG(): SVGSVGElement {
 	if (measurementSVG?.isConnected) {
 		return measurementSVG;
 	}
 	measurementSVG = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 	measurementSVG.setAttribute("aria-hidden", "true");
-	measurementSVG.style.position = "absolute";
+	measurementSVG.setAttribute("width", "0");
+	measurementSVG.setAttribute("height", "0");
+	measurementSVG.style.position = "fixed";
+	measurementSVG.style.inset = "0 auto auto 0";
 	measurementSVG.style.visibility = "hidden";
 	measurementSVG.style.pointerEvents = "none";
 	document.body.appendChild(measurementSVG);

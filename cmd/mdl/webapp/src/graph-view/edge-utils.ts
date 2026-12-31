@@ -24,6 +24,13 @@ interface Node extends Point {
 	style: NodeStyle;
 }
 
+/** Boundary is an element drawn as an outline around its members. */
+interface Boundary extends Point {
+	id: string;
+	nodes: unknown[];
+	intersect: (p: Point) => Point;
+}
+
 interface EdgeVertex extends Point {
 	id: string;
 	selected?: boolean;
@@ -43,8 +50,8 @@ interface EdgeStyle {
 interface Edge {
 	id: string;
 	label: string;
-	from: Node;
-	to: Node;
+	from: Node | Boundary;
+	to: Node | Boundary;
 	vertices?: EdgeVertex[];
 	ref?: SVGGElement;
 	style: EdgeStyle;
@@ -59,7 +66,10 @@ export interface EdgeLabelPlacement extends Point {
 }
 
 /**
- * Calculate edge vertices, handling multi-edge scenarios and auto-vertices
+ * calculateEdgeVertices returns the points an edge is drawn through: a point
+ * on the border of each end, and its bends between them. The line points at the
+ * center of a node. The center of a boundary is among its members, so the line
+ * goes to the closest point of its outline instead.
  */
 export function calculateEdgeVertices(edge: Edge): Point[] {
 	const n1 = edge.from, n2 = edge.to;
@@ -73,20 +83,15 @@ export function calculateEdgeVertices(edge: Edge): Point[] {
 	vertices.unshift(n1)
 	vertices.push(n2)
 
-	const interior = vertices.slice(1, -1) as EdgeVertex[];
-	const firstRoutingVertex = interior.find(vertex => !vertex.label) ?? n2;
-	let lastRoutingVertex: Point = n1;
-	for (let index = interior.length - 1; index >= 0; index--) {
-		if (!interior[index].label) {
-			lastRoutingVertex = interior[index];
-			break;
-		}
-	}
+	const bends = (vertices.slice(1, -1) as EdgeVertex[]).filter(vertex => !vertex.label);
 	if (!n1.intersect || !n2.intersect) {
 		throw new Error(`edge ${edge.id} nodes must be drawn before routing`);
 	}
-	vertices[0] = n1.intersect(firstRoutingVertex);
-	vertices[vertices.length - 1] = n2.intersect(lastRoutingVertex);
+	const target = (end: Node | Boundary, from: Point): Point => "nodes" in end ? end.intersect(from) : end;
+	const last = bends[bends.length - 1] ?? target(n1, n2);
+	const first = bends[0] ?? target(n2, last);
+	vertices[0] = n1.intersect(first);
+	vertices[vertices.length - 1] = n2.intersect(last);
 	
 	return vertices;
 }
@@ -159,13 +164,32 @@ export function calculateLabelPlacement(
 	};
 }
 
+/**
+ * drawnTogether tells whether a browser draws two points of a path as one. It
+ * keeps their coordinates in single precision.
+ */
+function drawnTogether(first: Point, second: Point): boolean {
+	return Math.fround(first.x) === Math.fround(second.x) && Math.fround(first.y) === Math.fround(second.y);
+}
+
+/**
+ * drawnPoints returns the points of a route without any that repeat its end, such
+ * as a bend on the boundary where the route ends. Chrome turns an arrowhead
+ * sideways when it draws the last points of its line as one. A route without any
+ * length keeps two points, and its arrowhead points to the right.
+ */
+export function drawnPoints(route: readonly Point[]): Point[] {
+	const end = route[route.length - 1];
+	let last = route.length - 2;
+	while (last >= 0 && drawnTogether(route[last], end)) last--;
+	return last < 0 ? [end, end] : [...route.slice(0, last + 1), end];
+}
+
 /** createEdgePath draws the given points without cutting or moving the route. */
 export function createEdgePath(vertices: Point[]): string {
 	if (vertices.length < 2) {
 		throw new Error("edge route must contain at least two points");
 	}
-	return vertices.slice(1).reduce(
-		(path, point) => `${path} L${point.x},${point.y}`,
-		`M${vertices[0].x},${vertices[0].y}`,
-	);
+	const [start, ...others] = drawnPoints(vertices);
+	return others.reduce((path, point) => `${path} L${point.x},${point.y}`, `M${start.x},${start.y}`);
 }

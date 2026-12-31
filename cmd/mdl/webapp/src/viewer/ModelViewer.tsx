@@ -3,7 +3,8 @@
 // zoom, select and move nodes, and reports selection, layout changes and
 // menu choices to the page. It never navigates and handles the keyboard only
 // while the keyboard is on it: the page around it keeps working as before.
-// It loads no font or script; the only thing it loads from outside the page
+// It loads no script, and a font only when model-viewer-font.js supplies one
+// from memory; the only thing it loads from outside the page
 // is the icons of element styles, which the icons prop turns off.
 
 import React, {
@@ -18,19 +19,22 @@ import React, {
 } from "react";
 
 import graphStyles from "../graph-view/graph.css?inline";
-import {buildGraph, buildGraphView, getZoom, GraphData, limitViewerZoom, setZoomCentered} from "../graph-view/graph";
+import {
+	buildGraph, buildGraphView, getZoom, GraphData, Group, isGroup, limitViewerZoom, Node as GraphNode, setZoomCentered,
+} from "../graph-view/graph";
 import {
 	markedOutline, markedStrokeAttribute, markedStrokeSource, watchViewportPresentation,
 } from "../graph-view/viewport-presentation";
 import {sequenceStepID} from "../graph-view/sequence";
-import {applySavedLayout, bendsApart} from "../graph-view/saved-layout";
+import {boxesOverlap} from "../graph-view/intersect";
+import {applySavedLayout, drawnParts, ProposedLayout} from "../graph-view/saved-layout";
 import {elementStyle, parseView, relationshipStyle} from "../parseModel";
+import {diagramFontLoading} from "./diagram-font";
 import {
 	Identities,
 	isPosition,
 	layoutForView,
 	loadSavedLayout,
-	ownBends,
 	Position,
 	SavedLayout,
 	tokenLayout,
@@ -41,13 +45,13 @@ import {
 	applyDiffMarks,
 	applyHighlights,
 	applySelection,
+	clearViewerOverlays,
 	markProposed,
 	RelationshipStyles,
 	styleRelationshipsAndNotes,
 	positionOverlays,
-	removeOverlayLayer,
 } from "./overlays";
-import {MenuAction, ModelViewerHandle, ModelViewerProps, ViewerTarget} from "./types";
+import {DrawnItem, MenuAction, ModelViewerHandle, ModelViewerProps, ViewerTarget} from "./types";
 
 /** Model is the parsed JSON model a view is drawn from. */
 type Model = Parameters<typeof parseView>[0];
@@ -111,6 +115,10 @@ const viewerStyles = `
 
 	&:focus-visible { outline: 2px solid ${color.accent}; outline-offset: -2px; }
 	& > svg { position: absolute; inset: 0; user-select: none; }
+	/* While the page saves the layout, one finger on the drawing moves and
+	   pans it, and two fingers still zoom the page. Otherwise the browser
+	   scrolls the page with touches. */
+	&.mdl-arranging > svg { touch-action: pinch-zoom; }
 
 	.mdl-overlays { cursor: default; }
 	.mdl-badge rect, .mdl-diff-mark rect { stroke: ${color.surface}; stroke-width: 2; }
@@ -126,19 +134,24 @@ const viewerStyles = `
 	.mdl-diff-mark-changed rect { fill: ${color.warning}; }
 	.mdl-diff-mark-removed rect { fill: ${color.danger}; }
 
+	.group.mdl-diff-added > rect,
 	.node.mdl-diff-added .nodeBorder { stroke: ${color.success}; stroke-width: 4; }
+	.group.mdl-diff-changed > rect,
 	.node.mdl-diff-changed .nodeBorder { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
+	.group.mdl-diff-removed > rect,
 	.node.mdl-diff-removed .nodeBorder { stroke: ${color.danger}; stroke-width: 4; stroke-dasharray: 3 5; }
 	.edge.mdl-diff-added path.edge { stroke: ${color.success}; stroke-width: 4; }
 	.edge.mdl-diff-changed path.edge { stroke: ${color.warning}; stroke-width: 4; stroke-dasharray: 12 4; }
 	.edge.mdl-diff-removed path.edge { stroke: ${color.danger}; stroke-width: 3; stroke-dasharray: 3 5; }
 
+	.group.mdl-highlighted > rect,
 	.node.mdl-highlighted .nodeBorder { stroke: ${color.accent}; stroke-width: 6; }
 	.edge.mdl-highlighted path.edge { stroke: ${color.accent}; stroke-width: 5; }
 
 	.node.mdl-proposed .nodeBorder { stroke-dasharray: 10 6; }
 	.edge.mdl-proposed path.edge { stroke-dasharray: 10 6; }
 
+	.group.mdl-selected > rect,
 	.node.selected .nodeBorder { stroke: ${color.selection}; stroke-width: 5; }
 	.edge.selected path, .edge.selected > rect { stroke: ${color.selection}; }
 	.edge.mdl-selected path.edge { stroke: ${color.selection}; stroke-width: 5; }
@@ -190,7 +203,7 @@ const viewerStyles = `
 			stroke-dasharray: max(10px, calc(var(--mdl-outline-floor) * 3))
 				max(6px, calc(var(--mdl-outline-floor) * 1.5));
 		}
-		.node.selected .${markedOutline}, :is(.edge, .sequence-note).mdl-selected .${markedOutline} {
+		.node.selected .${markedOutline}, :is(.edge, .sequence-note, .group).mdl-selected .${markedOutline} {
 			stroke: ${color.selection};
 			--mdl-outline-width: 5px;
 			--mdl-outline-floor: calc(var(--mdl-stroke-floor) * 5 / 3);
@@ -290,10 +303,13 @@ const viewerStyles = `
 
 /** Drawing is one view drawn in the page, with the names of its nodes and edges. */
 interface Drawing {
+	/** modelJson and icons identify the Model and styles that produced this drawing. */
+	modelJson: string;
+	icons: boolean;
 	/** viewKey is the key of the view that is drawn. */
 	viewKey: string;
 	graph: GraphData;
-	/** identities names the nodes and edges of the model; proposals are not in it. */
+	/** identities names the nodes and edges of the model. Proposals are not in it. */
 	identities: Identities;
 	/** ids gives the graph ID of a node or edge from its key (or ID). */
 	ids: Map<string, string>;
@@ -301,17 +317,20 @@ interface Drawing {
 	relationshipUses: Map<string, string[]>;
 	/** tokens gives the key (or ID) of a node or edge from its graph ID. */
 	tokens: Map<string, string>;
+	/** proposal is the content of the proposals, as proposalText returns it. */
+	proposal: string;
 	/** proposedIDs lists the graph IDs of the proposed nodes and edges. */
 	proposedIDs: Set<string>;
-	/**
-	 * bent lists the graph IDs of the relationships the viewer gave a bend
-	 * point so that they do not hide a relationship between the same two
-	 * nodes. Such a bend follows the nodes and is not saved, until the user
-	 * moves it.
-	 */
-	bent: Set<string>;
+	/** reportedItems is the immutable list last given to the page for this drawing. */
+	reportedItems?: readonly DrawnItem[];
+	/** boundaries holds the boundary each proposed node belongs to, for those whose parent is drawn as one. */
+	boundaries: ReadonlyMap<GraphNode, Group>;
 	/** saved is the last layout reported to the page, as JSON. */
 	saved: string;
+	/** arrangement is the last layout drawn, proposals included, as JSON. It leaves out a drag under way. */
+	arrangement: string;
+	/** proposals is where arrangement has the proposals, if the drawing has any and a layout to save. */
+	proposals?: DrawnProposals;
 	/**
 	 * fitted is how the drawing was last fitted to the viewer and the zoom
 	 * and position that gave it. While it still has them the user has not
@@ -342,6 +361,20 @@ interface ShownView {
 }
 
 /**
+ * DrawnProposals is where a drawing shows its proposals. Everything is named
+ * by the key (or ID) the page knows it by: another drawing may number it
+ * differently.
+ */
+interface DrawnProposals {
+	/** proposal is their content, as proposalText returns it. */
+	proposal: string;
+	/** nodes gives each element its position, the boundary it is inside and what the part it is drawn with covers. */
+	nodes: Map<string, Position & {inside?: string; covers: string[]}>;
+	/** routes gives each relationship the nodes it connects, as endName returns them, and its layout entries by suffix. */
+	routes: Map<string, {ends: string[]; entries: Array<[suffix: string, value: unknown]>}>;
+}
+
+/**
  * LayoutSource is the layout the next drawing of a view starts from: what the
  * page gave, then what the user changed since.
  */
@@ -352,6 +385,8 @@ interface LayoutSource {
 	incoming: SavedLayout | undefined;
 	/** layout is the layout to draw from. */
 	layout: SavedLayout | undefined;
+	/** proposals is the part of the drawn layout the page never gets. It goes with layout. */
+	proposals?: DrawnProposals;
 	/** revision changes each time the view must be drawn again from layout. */
 	revision: number;
 }
@@ -370,10 +405,11 @@ interface OpenMenu {
 export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(function ModelViewer(props, ref) {
 	const {
 		modelJson, layoutJson, viewKey, badges, diffMarks, proposed, highlightedKeys,
-		dimUnhighlighted, selectedKey, minimumTextSize, minimumMarkedStrokeWidth, nameOnly, presentation,
+		dimUnhighlighted, selectedKey, minimumTextSize, minimumMarkedStrokeWidth,
 	} = props;
-	const mode = presentation === "sequence" ? "sequence" : nameOnly ? "name-only" : undefined;
+	const mode = presentationOf(props);
 	const icons = props.icons !== false;
+	const reportsItems = props.onDrawnItems !== undefined;
 	const host = useRef<HTMLDivElement>(null);
 	const drawing = useRef<Drawing | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -406,18 +442,26 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	// layoutJson. Drawing again what is already on screen would restart the
 	// user's work for nothing, so a layout from the page only causes a new
 	// drawing when it differs from what is drawn, be it by one route. A
-	// layout taken away does: the view is then laid out again.
+	// layout taken away does: the view is then laid out again. The layout the
+	// page gave before, given again because another view changed, says nothing
+	// new: the page may not have stored yet what the user moved since.
 	const source = useRef<LayoutSource>({viewKey, presentation: mode, incoming, layout: incoming, revision: 0});
 	if (source.current.viewKey !== viewKey || source.current.presentation !== mode) {
 		source.current = {viewKey, presentation: mode, incoming, layout: incoming, revision: source.current.revision + 1};
 	} else if (source.current.incoming !== incoming) {
+		const given = source.current.incoming;
 		source.current.incoming = incoming;
-		// The layout from the page is the one the next drawing uses: it may
-		// place nodes the drawing does not have yet.
-		source.current.layout = incoming;
-		const current = drawing.current;
-		if (!(current && current.viewKey === viewKey && drawnAs(incoming, current))) {
-			source.current.revision += 1;
+		if (canonical(incoming) !== canonical(given)) {
+			// The layout from the page is the one the next drawing uses: it
+			// may place nodes the drawing does not have yet.
+			source.current.layout = incoming;
+			const current = drawing.current;
+			if (current && current.viewKey === viewKey && drawnAs(incoming, current)) {
+				source.current.proposals = current.proposals;
+			} else {
+				source.current.proposals = undefined;
+				source.current.revision += 1;
+			}
 		}
 	}
 	const revision = source.current.revision;
@@ -440,7 +484,6 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		if (!current || current.graph.sequence) {
 			return;
 		}
-		rebend(current);
 		// Moving a node or laying the view out draws its relationships
 		// again, without what the page laid over them.
 		restyle();
@@ -449,15 +492,46 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		}
 		const layout = savedLayout(current);
 		const serialized = JSON.stringify(layout);
+		// The next drawing starts from what is on screen, proposals included.
+		// The page only gets the part of it that belongs to the model.
+		const arrangement = JSON.stringify(current.graph.exportLayout());
+		if (arrangement !== current.arrangement) {
+			current.arrangement = arrangement;
+			current.proposals = drawnProposals(current);
+			if (source.current.viewKey === current.viewKey) {
+				source.current.layout = layout;
+				source.current.proposals = current.proposals;
+			}
+		}
 		if (serialized === current.saved) {
 			return;
 		}
 		current.saved = serialized;
-		if (source.current.viewKey === current.viewKey) {
-			source.current.layout = layout;
-		}
 		latest.current.onSaveLayout?.(current.viewKey, layout);
 	}, [restyle]);
+
+	/**
+	 * arranged follows the user moving nodes and bends in the drawing: badges
+	 * and marks stay on their node, and the relationships of a moving node,
+	 * which the editor draws again at each step, keep what the page laid over
+	 * them. The page gets the layout once the drawing settled.
+	 */
+	const followFrame = useRef(0);
+	const arranged = useCallback((settled: boolean) => {
+		cancelAnimationFrame(followFrame.current);
+		const follow = () => {
+			if (drawing.current) {
+				positionOverlays(drawing.current.graph);
+				restyle();
+			}
+		};
+		if (!settled) {
+			followFrame.current = requestAnimationFrame(follow);
+			return;
+		}
+		follow();
+		reportLayout();
+	}, [reportLayout, restyle]);
 
 	/** select makes key the selection and tells the page. */
 	const select = useCallback((key: string | null) => {
@@ -499,8 +573,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		let dispose = () => {};
 		const presentationKey = JSON.stringify([viewKey, mode]);
 		void draw(
-			container, modelJson, viewKey, source.current.layout, JSON.parse(proposedKey) ?? undefined, icons, mode,
-			controller.signal,
+			container, modelJson, viewKey, source.current.layout, source.current.proposals,
+			JSON.parse(proposedKey) ?? undefined, icons, mode,
+			() => arranges(latest.current), arranged, controller.signal,
 		).then(
 			result => {
 				if (controller.signal.aborted) {
@@ -528,12 +603,14 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				);
 				drawing.current = result.drawing;
 				dispose = () => {
+					// A drag in progress is taken back first: the view is
+					// remembered as it is without it.
+					result.drawing.stopViewportPresentation?.();
+					result.dispose();
 					const transform = transformOf(graph);
 					if (transform) {
 						shown.current.set(presentationKey, {placement: placement(graph), transform, fitted: result.drawing.fitted});
 					}
-					result.drawing.stopViewportPresentation?.();
-					result.dispose();
 				};
 				setError(null);
 				setZoomable(graph.nodes().length > 0);
@@ -549,11 +626,15 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		);
 		return () => {
 			controller.abort();
+			const hadReport = drawing.current?.reportedItems !== undefined;
 			drawing.current = null;
 			setMenu(null);
 			dispose();
+			if (hadReport) {
+				latest.current.onDrawnItems?.(null);
+			}
 		};
-	}, [modelJson, viewKey, revision, proposedKey, layoutError, icons, mode]);
+	}, [modelJson, viewKey, revision, proposedKey, layoutError, icons, mode, arranged]);
 
 	useEffect(() => {
 		if (drawing.current) {
@@ -567,12 +648,6 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		if (!current) {
 			return;
 		}
-		markProposed(current.graph, current.proposedIDs);
-		applyBadges(current.graph, byID(current, badges));
-		applyDiffMarks(current.graph, byID(current, diffMarks));
-		applyHighlights(current.graph, new Set(
-			[...(highlightedKeys ?? [])].flatMap(key => matchingIDs(current, key)),
-		), dimUnhighlighted);
 		if (selectedKey !== undefined) {
 			// The page may name the selection by ID; the viewer speaks of
 			// it by key when it has one.
@@ -580,10 +655,26 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				? null
 				: current.tokens.get(current.ids.get(selectedKey) ?? "") ?? selectedKey;
 		}
+		const styles = relationshipStyles(current, latest.current, selection.current);
+		markProposed(current.graph, styles.proposed);
+		applyBadges(current.graph, byID(current, badges));
+		applyDiffMarks(current.graph, styles.marks);
+		applyHighlights(current.graph, styles.highlighted, dimUnhighlighted);
 		applySelection(current.graph, selection.current === null ? undefined : current.ids.get(selection.current));
-		restyle();
-	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey,
-		minimumTextSize, minimumMarkedStrokeWidth, restyle]);
+		styleRelationshipsAndNotes(current.graph, styles);
+		const report = latest.current.onDrawnItems;
+		if (report) {
+			const items = drawnItems(current, styles);
+			if (!sameDrawnItems(current.reportedItems, items)) {
+				items.forEach(item => Object.freeze(item));
+				current.reportedItems = Object.freeze(items);
+				report(current.reportedItems);
+			}
+		} else {
+			current.reportedItems = undefined;
+		}
+	}, [version, badges, diffMarks, highlightedKeys, dimUnhighlighted, selectedKey, reportsItems,
+		minimumTextSize, minimumMarkedStrokeWidth]);
 
 	// The drawing follows the size of the viewer.
 	useEffect(() => {
@@ -591,41 +682,32 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		if (!container || typeof ResizeObserver === "undefined") {
 			return;
 		}
-		let size = {width: container.clientWidth, height: container.clientHeight};
 		const observer = new ResizeObserver(() => {
 			const current = drawing.current;
-			const next = {width: container.clientWidth, height: container.clientHeight};
-			if (current && next.width > 0 && next.height > 0) {
-				// A drawing made while the viewer had no size could not be
-				// fitted, and one the user has not zoomed or moved since it
-				// was fitted should fill the new size: fit it the way it
-				// was. Otherwise keep the user's zoom and position.
-				if (size.width === 0 || size.height === 0 || transformOf(current.graph) === current.fitted?.transform) {
-					fit(current, current.fitted?.fit ?? "readable");
-				} else {
-					current.graph.resize();
-				}
+			if (!current || container.clientWidth === 0 || container.clientHeight === 0) {
+				return;
 			}
-			size = next;
+			// Fit an untouched view the same way, including when its last fit
+			// used provisional dimensions. Keep a position set since then.
+			const fitted = current.fitted;
+			if (fitted && transformOf(current.graph) === fitted.transform) {
+				fit(current, fitted.fit);
+			} else {
+				current.graph.resize();
+			}
 		});
 		observer.observe(container);
 		return () => observer.disconnect();
 	}, []);
 
-	// Selection, the menu, the keyboard and layout changes are read from
-	// events on the viewer itself, never from the page around it.
+	// Selection, the menu and the keyboard are read from events on the viewer
+	// itself, never from the page around it.
 	useEffect(() => {
 		const container = host.current;
 		if (!container) {
 			return;
 		}
-		// A press that moved is a drag or a pan, not a selection. It is
-		// held until the pointer is released, wherever that happens.
-		let pressed: {x: number; y: number} | undefined;
-		let held = false;
 		const onPointerDown = (event: PointerEvent) => {
-			pressed = {x: event.clientX, y: event.clientY};
-			held = true;
 			// The editor keeps the browser from moving the keyboard to what
 			// is pressed; the viewer takes it so that its keys work.
 			if (event.target instanceof Element && event.target.closest("svg")) {
@@ -638,7 +720,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				return;
 			}
 			setMenu(null);
-			if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4) {
+			// The editor prevents the default of a click that ends a drag, a
+			// pan or a cancelled press: it selects nothing.
+			if (event.defaultPrevented) {
 				return;
 			}
 			const target = targetOf(drawing.current, event.target);
@@ -677,7 +761,8 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				case "ArrowUp": {
 					const {graph} = current;
 					const steps = graph.sequence?.map(sequenceStepID) ?? graph.edges.map(edge => edge.id);
-					const order = [...graph.nodes().map(node => node.id), ...steps].map(id => current.tokens.get(id));
+					const order = [...graph.nodes().map(node => node.id), ...graph.groupsMap.keys(), ...steps]
+						.map(id => current.tokens.get(id)).filter(key => key !== undefined);
 					if (order.length === 0) {
 						return;
 					}
@@ -695,7 +780,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 					}
 					const key = selection.current;
 					const id = key === null ? undefined : current.ids.get(key);
-					const node = id === undefined ? undefined : current.graph.nodesMap.get(id);
+					const node = id === undefined ? undefined : current.graph.end(id);
 					const element = node?.ref ?? current.graph.edges.find(edge => edge.id === id)?.ref;
 					if (!element) {
 						return;
@@ -734,35 +819,6 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			// Only a key the viewer acted on is kept from the page.
 			event.preventDefault();
 		};
-		// Badges and marks follow their node while it moves, and the
-		// relationships of a moving node, which the editor draws again at
-		// each step, keep what the page laid over them.
-		let frame = 0;
-		const follow = () => {
-			if (!held) {
-				return;
-			}
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(() => {
-				if (drawing.current) {
-					positionOverlays(drawing.current.graph);
-					restyle();
-				}
-			});
-		};
-		// A move ends with the pointer released. The editor finishes the
-		// move while handling the same event, so the positions are read
-		// once it is done.
-		let pending = 0;
-		const moved = () => {
-			if (!held) {
-				return;
-			}
-			follow();
-			held = false;
-			clearTimeout(pending);
-			pending = window.setTimeout(reportLayout, 0);
-		};
 		// Scrolling zooms the drawing under an open menu.
 		const closeMenu = () => setMenu(null);
 		container.addEventListener("pointerdown", onPointerDown);
@@ -770,25 +826,14 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		container.addEventListener("contextmenu", onContextMenu);
 		container.addEventListener("keydown", onKeyDown);
 		container.addEventListener("wheel", closeMenu, {passive: true});
-		// The editor follows a drag over the whole document, so a node can
-		// be dropped outside the viewer: the move and the release of a press
-		// that started on the viewer are heard wherever they happen.
-		window.addEventListener("pointermove", follow, true);
-		window.addEventListener("pointerup", moved, true);
-		window.addEventListener("pointercancel", moved, true);
 		return () => {
-			cancelAnimationFrame(frame);
-			clearTimeout(pending);
 			container.removeEventListener("pointerdown", onPointerDown);
 			container.removeEventListener("click", onClick);
 			container.removeEventListener("contextmenu", onContextMenu);
 			container.removeEventListener("keydown", onKeyDown);
 			container.removeEventListener("wheel", closeMenu);
-			window.removeEventListener("pointermove", follow, true);
-			window.removeEventListener("pointerup", moved, true);
-			window.removeEventListener("pointercancel", moved, true);
 		};
-	}, [openMenu, reportLayout, restyle, select]);
+	}, [openMenu, select]);
 
 	useImperativeHandle(ref, () => ({
 		exportSVG() {
@@ -796,31 +841,9 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			if (!current) {
 				throw new Error("the viewer has no diagram to export");
 			}
-			let svg: string;
-			if (current.proposedIDs.size > 0) {
-				// The copy is drawn as the model is on screen, with the
-				// bends the viewer added.
-				const drawn = tokenLayout(modelLayout(current), current.identities);
-				svg = exportDiagram(
-					latest.current.modelJson, current.viewKey, drawn, latest.current.icons !== false, current.graph.nameOnly,
-				);
-			} else {
-				// The drawing shows the model alone: export it as it is,
-				// without what the page laid over it. The overlays are
-				// drawn again right after.
-				applyBadges(current.graph, new Map());
-				applyDiffMarks(current.graph, new Map());
-				applyHighlights(current.graph, new Set());
-				applySelection(current.graph, undefined);
-				styleRelationshipsAndNotes(current.graph, {proposed: new Set(), marks: new Map(), highlighted: new Set()});
-				removeOverlayLayer(current.graph);
-				try {
-					svg = current.graph.exportSVG();
-				} finally {
-					setVersion(count => count + 1);
-				}
-			}
-			return svg;
+			return current.proposedIDs.size > 0
+				? exportDiagram(current)
+				: current.graph.exportSVG(clearViewerOverlays);
 		},
 		async resetLayout() {
 			const current = drawing.current;
@@ -831,14 +854,11 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 				fit(current, "whole");
 				return;
 			}
-			await current.graph.autoLayout();
+			await layOut(current.graph, current.boundaries);
 			// The view may have been drawn again while the layout ran.
 			if (drawing.current !== current) {
 				return;
 			}
-			// The automatic layout routed every relationship: none follows
-			// a bend of the viewer any more.
-			current.bent.clear();
 			// Every node moved: the view is shown as when first drawn.
 			fit(current, "readable");
 			positionOverlays(current.graph);
@@ -852,7 +872,13 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	}), [reportLayout]);
 
 	return (
-		<div className="mdl-viewer" ref={host} tabIndex={0} role="group" aria-label={`Diagram ${viewKey}`}>
+		<div
+			className={arranges(props) ? "mdl-viewer mdl-arranging" : "mdl-viewer"}
+			ref={host}
+			tabIndex={0}
+			role="group"
+			aria-label={`Diagram ${viewKey}`}
+		>
 			{error && <p className="mdl-error" role="alert">{error}</p>}
 			{zoomable && (
 				<ZoomControls
@@ -1011,19 +1037,29 @@ function ZoomControls({onZoom, onShowWhole}: {
  * draw parses the model, adds the proposals, positions every node and draws
  * the view into container. Nodes with a saved position get it; the others go
  * outside them; with no saved position the whole view is laid out
- * automatically. Cancellation removes this draw's provisional SVG and its
- * listeners while layout is pending. The caller owns disposal after success.
+ * automatically. touchDrags tells, at each press of a finger, whether it
+ * drags on the drawing, and arranged is told what the user moves there, as
+ * the drawing's arrangeListener is. Cancellation removes this draw's
+ * provisional SVG and its listeners while layout is pending. The caller owns
+ * disposal after success.
  */
 async function draw(
 	container: HTMLElement,
 	modelJson: string,
 	viewKey: string,
 	saved: SavedLayout | undefined,
+	drawn: DrawnProposals | undefined,
 	proposal: ModelViewerProps["proposed"],
 	icons: boolean,
 	presentation: Presentation,
+	touchDrags: () => boolean,
+	arranged: (settled: boolean) => void,
 	signal: AbortSignal,
 ): Promise<{drawing: Drawing; dispose: () => void}> {
+	const font = diagramFontLoading();
+	if (font) {
+		await font;
+	}
 	if (presentation !== undefined) {
 		await document.fonts.ready;
 	}
@@ -1035,9 +1071,13 @@ async function draw(
 	}
 	// The page receives every layout change as it happens, so nothing is
 	// ever left unsaved in the drawing; it handles the keyboard on the
-	// viewer itself; and a click selects, it never follows a link.
+	// viewer itself; a click selects, it never follows a link; and a touch
+	// drags on the drawing only while the page saves the layout.
 	graph.confirmLeave = false;
 	graph.pageShortcuts = false;
+	graph.selectOnDrag = false;
+	graph.touchDrags = touchDrags;
+	graph.arrangeListener = arranged;
 	for (const node of graph.nodes()) {
 		node.link = undefined;
 	}
@@ -1073,9 +1113,12 @@ async function draw(
 		ids.set(step.id, step.id);
 		tokens.set(step.id, step.id);
 	}
-	const proposedIDs = addProposed(graph, model, proposal, ids, tokens);
-	const restored = applySavedLayout(graph, saved);
-	const bent = restored ?? new Set<string>();
+	const {proposedIDs, boundaries} = addProposed(graph, model, proposal, ids, tokens);
+	const text = proposalText(proposal);
+	const restored = applySavedLayout(
+		graph, saved, undefined, drawn?.proposal === text ? proposedLayout(drawn, {graph, ids, tokens, proposedIDs, boundaries}) : undefined,
+		boundaries,
+	);
 
 	const view = buildGraph(graph, () => {}, "pan", (current, direction) =>
 		limitViewerZoom(graph, current * zoomStep ** -direction, current),
@@ -1089,13 +1132,17 @@ async function draw(
 		container.prepend(view.svg);
 		markProposed(graph, proposedIDs);
 		if (!graph.sequence && restored === undefined && graph.nodes().length > 0) {
-			await graph.autoLayout();
+			await layOut(graph, boundaries);
 			signal.throwIfAborted();
 		}
 
-		const drawing: Drawing = {viewKey, graph, identities, ids, relationshipUses, tokens, proposedIDs, bent, saved: ""};
+		const drawing: Drawing = {
+			modelJson, icons, viewKey, graph, identities, ids, relationshipUses, tokens, proposal: text, proposedIDs, boundaries,
+			saved: "", arrangement: JSON.stringify(graph.exportLayout()),
+		};
 		if (!graph.nameOnly) {
 			drawing.saved = JSON.stringify(savedLayout(drawing));
+			drawing.proposals = drawnProposals(drawing);
 		}
 		return {drawing, dispose};
 	} catch (failure) {
@@ -1106,6 +1153,128 @@ async function draw(
 	} finally {
 		signal.removeEventListener("abort", dispose);
 	}
+}
+
+/**
+ * layOut positions every node automatically, with each proposed node inside
+ * the boundary it belongs to. Nodes restored from a saved layout keep the
+ * outlines they were saved with, so proposals first join a boundary only here.
+ * When the layout fails the drawing stays as it was, without them.
+ */
+async function layOut(graph: GraphData, boundaries: ReadonlyMap<GraphNode, Group>): Promise<void> {
+	const joining = [...boundaries].filter(([node, boundary]) => !boundary.nodes.includes(node));
+	for (const [node, boundary] of joining) {
+		boundary.nodes.push(node);
+	}
+	try {
+		await graph.autoLayout();
+	} catch (failure) {
+		for (const [node, boundary] of joining) {
+			boundary.nodes = boundary.nodes.filter(member => member !== node);
+		}
+		throw failure;
+	}
+}
+
+/** proposalText returns the content of a proposal, the same whatever the order of its items and fields. */
+function proposalText(proposal: ModelViewerProps["proposed"]): string {
+	const byKey = (items: Array<{key: string}>) => Object.fromEntries(items.map(item => [item.key, item]));
+	return canonical({elements: byKey(proposal?.elements ?? []), relationships: byKey(proposal?.relationships ?? [])});
+}
+
+/** boundaryName returns the key of a boundary, or its ID when it has none. */
+function boundaryName(boundary: Group): string {
+	return boundary.key || boundary.id;
+}
+
+/**
+ * endName names an end of a proposed relationship. A proposed element, one of
+ * the model and a boundary never have the same name.
+ */
+function endName(end: GraphNode | Group, {tokens, proposedIDs}: Pick<Drawing, "tokens" | "proposedIDs">): string {
+	if (isGroup(end)) {
+		return "boundary " + boundaryName(end);
+	}
+	return (proposedIDs.has(end.id) ? "proposed " : "drawn ") + tokens.get(end.id);
+}
+
+/**
+ * drawnProposals returns where the drawing shows its proposals, if it has any,
+ * without the bends the viewer computes itself.
+ */
+function drawnProposals(drawing: Drawing): DrawnProposals | undefined {
+	const {graph, tokens, proposal, proposedIDs, boundaries} = drawing;
+	if (proposedIDs.size === 0) {
+		return undefined;
+	}
+	const layout = graph.exportLayout() as SavedLayout;
+	const nodes: DrawnProposals["nodes"] = new Map();
+	const parts = drawnParts(graph);
+	for (const part of parts) {
+		for (const node of part.members.filter(member => proposedIDs.has(member.id))) {
+			const boundary = boundaries.get(node);
+			nodes.set(tokens.get(node.id), {
+				x: node.x, y: node.y,
+				inside: boundary?.nodes.includes(node) ? boundaryName(boundary) : undefined,
+				covers: parts.filter(other => other !== part && boxesOverlap(other.area, part.area))
+					.map(other => tokens.get(other.id)),
+			});
+		}
+	}
+	const routes: DrawnProposals["routes"] = new Map();
+	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id))) {
+		routes.set(tokens.get(edge.id), {
+			ends: [endName(edge.from, drawing), endName(edge.to, drawing)],
+			entries: ["", "-deleted"].filter(suffix => "e-" + edge.id + suffix in layout)
+				.map(suffix => [suffix, layout["e-" + edge.id + suffix]]),
+		});
+	}
+	return {proposal, nodes, routes};
+}
+
+/**
+ * proposedLayout returns what of the drawn proposals still holds in a new
+ * graph with the same proposal. What is now in the model is no longer
+ * proposed. An element drawn inside a boundary needs to belong to it still,
+ * and a relationship needs to connect the same two nodes.
+ */
+function proposedLayout(
+	drawn: DrawnProposals,
+	next: Pick<Drawing, "graph" | "ids" | "tokens" | "proposedIDs" | "boundaries">,
+): ProposedLayout {
+	const {graph, ids, tokens, proposedIDs, boundaries} = next;
+	const nodes: ProposedLayout["nodes"] = new Map();
+	for (const [key, {x, y, inside, covers}] of drawn.nodes) {
+		const id = ids.get(key);
+		const boundary = boundaries.get(graph.nodesMap.get(id));
+		if (proposedIDs.has(id) && (inside === undefined || boundary && boundaryName(boundary) === inside)) {
+			nodes.set(id, {
+				x, y, boundary: inside === undefined ? undefined : boundary, covers: new Set(covers.map(token => ids.get(token))),
+			});
+		}
+	}
+	const routes: ProposedLayout["routes"] = new Map();
+	for (const edge of graph.edges.filter(candidate => proposedIDs.has(candidate.id))) {
+		const route = drawn.routes.get(tokens.get(edge.id));
+		if (route?.ends[0] === endName(edge.from, next) && route.ends[1] === endName(edge.to, next)) {
+			routes.set(edge.id, Object.fromEntries(route.entries.map(([suffix, value]) => ["e-" + edge.id + suffix, value])));
+		}
+	}
+	return {nodes, routes};
+}
+
+/** presentationOf returns how the page asks to show the view. */
+function presentationOf({presentation, nameOnly}: ModelViewerProps): Presentation {
+	return presentation === "sequence" ? "sequence" : nameOnly ? "name-only" : undefined;
+}
+
+/**
+ * arranges tells whether the user arranges the view with one finger, which
+ * otherwise scrolls the page: the page saves the layout, and the view has one
+ * to save, which a sequence and a view of names only do not.
+ */
+function arranges(props: ModelViewerProps): boolean {
+	return props.onSaveLayout !== undefined && presentationOf(props) === undefined;
 }
 
 /**
@@ -1135,10 +1304,9 @@ function readModel(modelJson: string, icons: boolean): Model {
  * export it fails when the layout breaks the rules a saved diagram must
  * follow, for example a relationship crossing a label.
  */
-function exportDiagram(
-	modelJson: string, viewKey: string, layout: SavedLayout, icons: boolean, nameOnly: boolean,
-): string {
-	const graph = parseView(readModel(modelJson, icons), {[viewKey]: layout}, viewKey, nameOnly ? "name-only" : undefined);
+function exportDiagram({modelJson, viewKey, icons, graph: drawn}: Drawing): string {
+	const graph = parseView(readModel(modelJson, icons), {}, viewKey, drawn.nameOnly ? "name-only" : undefined);
+	graph.placeModelFrom(drawn);
 	// A diagram must be in the page for its text to be measured.
 	const stage = document.createElement("div");
 	stage.style.cssText = "position:absolute;left:-100000px;top:0;width:10px;height:10px;overflow:hidden;visibility:hidden";
@@ -1152,10 +1320,14 @@ function exportDiagram(
 }
 
 /**
- * addProposed adds the proposed elements and relationships to the graph and
- * returns their graph IDs. A proposed element whose parent is drawn as a
- * boundary is drawn inside it. A proposed relationship whose source or
- * destination is unknown is left out.
+ * addProposed adds the proposed elements and relationships to the graph. It
+ * returns their graph IDs, and the boundary of each proposed element whose
+ * parent is drawn as one. A proposed relationship whose source or destination
+ * is unknown is left out.
+ *
+ * A container view draws a software system as a box until it shows one of its
+ * containers. The containers proposed in such a system are drawn inside a
+ * boundary that replaces the box.
  */
 function addProposed(
 	graph: GraphData,
@@ -1163,8 +1335,15 @@ function addProposed(
 	overlay: ModelViewerProps["proposed"],
 	ids: Map<string, string>,
 	tokens: Map<string, string>,
-): Set<string> {
+): {proposedIDs: Set<string>; boundaries: Map<GraphNode, Group>} {
 	const added = new Set<string>();
+	const boundaries = new Map<GraphNode, Group>();
+	const systems = model.views.containerViews?.some(view => view.key === graph.id) ? model.model.softwareSystems ?? [] : [];
+	// A key wins over an ID, as it does for the nodes and relationships in ids.
+	const boundaryNamed = (name: string | undefined) => !name ? undefined :
+		[...graph.groupsMap.values()].find(group => group.key === name) ??
+			graph.groupsMap.get(ids.get(name) ?? name);
+	const endNamed = (name: string) => graph.nodesMap.get(ids.get(name)) ?? boundaryNamed(name);
 	// Proposals get IDs no node or edge of the model has.
 	const taken = [...graph.nodesMap.keys(), ...graph.edges.map(edge => edge.id)];
 	let prefix = proposedPrefix;
@@ -1172,7 +1351,7 @@ function addProposed(
 		prefix += "_";
 	}
 	for (const element of overlay?.elements ?? []) {
-		if (ids.has(element.key)) {
+		if (ids.has(element.key) || boundaryNamed(element.key)) {
 			continue; // already in the model
 		}
 		const id = prefix + element.key;
@@ -1181,28 +1360,38 @@ function addProposed(
 		const subtitle = [kind, element.technology].filter(Boolean).join(": ");
 		const tags = ["Element", ...(element.kind ? [element.kind] : []), ...roleTags];
 		const style = elementStyle(model, tags);
-		graph.addNode(id, element.name, subtitle, element.description ?? "", style);
-		const boundary = element.parentKey === undefined ? undefined : graph.groupsMap.get(ids.get(element.parentKey));
-		boundary?.nodes.push(graph.nodesMap.get(id));
+		graph.addNode(id, element.name, subtitle, element.description ?? "", style, undefined, tags.join(","));
+		let boundary = boundaryNamed(element.parentKey);
+		const box = graph.nodesMap.get(ids.get(element.parentKey));
+		if (!boundary && box && systems.some(system => system.id === box.id)) {
+			boundary = graph.drawAsBoundary(box, tokens.get(box.id));
+		}
+		if (boundary) {
+			const node = graph.nodesMap.get(id);
+			boundaries.set(node, boundary);
+			if (boundary.box) {
+				boundary.nodes.push(node);
+			}
+		}
 		ids.set(element.key, id);
 		tokens.set(id, element.key);
 		added.add(id);
 	}
 	for (const relationship of overlay?.relationships ?? []) {
-		const source = ids.get(relationship.sourceKey);
-		const destination = ids.get(relationship.destinationKey);
-		if (ids.has(relationship.key) || !graph.nodesMap.has(source) || !graph.nodesMap.has(destination)) {
+		const source = endNamed(relationship.sourceKey);
+		const destination = endNamed(relationship.destinationKey);
+		if (ids.has(relationship.key) || !source || !destination) {
 			continue;
 		}
 		const id = prefix + relationship.key;
 		const description = relationship.description ?? "";
 		const label = relationship.technology ? `${description}\n[${relationship.technology}]` : description;
-		graph.addEdge(id, source, destination, label, undefined, relationshipStyle(model, ["Relationship"]));
+		graph.addEdge(id, source.id, destination.id, label, undefined, relationshipStyle(model, ["Relationship"]), "Relationship");
 		ids.set(relationship.key, id);
 		tokens.set(id, relationship.key);
 		added.add(id);
 	}
-	return added;
+	return {proposedIDs: added, boundaries};
 }
 
 /** placement lists the nodes of the graph with their positions, as text to compare. */
@@ -1213,22 +1402,25 @@ function placement(graph: GraphData): string {
 /**
  * drawnAs reports whether the saved layout says what the drawing shows: the
  * same place for every node of the model and the same route for every
- * relationship. Entries for nodes the drawing does not have do not count. A
- * drawing without nodes, or no saved layout, is never the same: there is
- * nothing to compare.
+ * relationship. Entries for nodes the drawing does not have do not count, and
+ * neither does a drag under way: the page may hand back the move before it, and
+ * drawing again would take the drag from the user. A drawing without nodes, or
+ * no saved layout, is never the same: there is nothing to compare.
  */
 function drawnAs(saved: SavedLayout | undefined, drawing: Drawing): boolean {
 	if (!saved || drawing.identities.nodes.length === 0) {
 		return false;
 	}
-	return canonical(loadSavedLayout(saved, drawing.identities).layout) === canonical(storedLayout(drawing));
+	const layout = (value: SavedLayout) => canonical(loadSavedLayout(value, drawing.identities).layout);
+	return drawing.saved !== "" && layout(saved) === layout(JSON.parse(drawing.saved));
 }
 
 /**
  * canonical returns the JSON text of value with the names of each object in
- * order, so that two values holding the same data give the same text.
+ * order, so that two values holding the same data give the same text. No
+ * value gives no text.
  */
-function canonical(value: unknown): string {
+function canonical(value: unknown): string | undefined {
 	return JSON.stringify(value, (_, item) => item && typeof item === "object" && !Array.isArray(item)
 		? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
 		: item);
@@ -1246,6 +1438,44 @@ function relationshipStyles(drawing: Drawing, props: ModelViewerProps, selected:
 		highlighted: new Set([...(props.highlightedKeys ?? [])].flatMap(key => matchingIDs(drawing, key))),
 		selected: selected === null ? undefined : new Set(matchingIDs(drawing, selected)),
 	};
+}
+
+/** drawnItems reads the rendered graph and the same resolved overlays that painted it. */
+function drawnItems(drawing: Drawing, styles: RelationshipStyles): DrawnItem[] {
+	const {graph, tokens} = drawing;
+	const items: DrawnItem[] = [];
+	const add = (kind: DrawnItem["kind"], id: string, tags = "", key = tokens.get(id) ?? id) => items.push({
+		kind, key, tags,
+		proposed: styles.proposed.has(id),
+		diffMark: styles.marks.get(id),
+		highlighted: styles.highlighted.has(id),
+	});
+	for (const node of graph.nodesMap.values()) {
+		add("node", node.id, node.tags);
+	}
+	for (const group of graph.groupsMap.values()) {
+		if (group.ref) {
+			add("boundary", group.id, group.tags, boundaryName(group));
+		}
+	}
+	for (const edge of graph.edges) {
+		add("relationship", edge.id, edge.tags);
+	}
+	for (const step of graph.sequence ?? []) {
+		if (step.kind === "note") {
+			add("note", step.id);
+		}
+	}
+	return items;
+}
+
+/** sameDrawnItems compares what the page sees so equivalent overlay props do not send another report. */
+function sameDrawnItems(previous: readonly DrawnItem[] | undefined, items: readonly DrawnItem[]): boolean {
+	return previous?.length === items.length && items.every((item, index) => {
+		const before = previous[index];
+		return item.key === before.key && item.kind === before.kind && item.tags === before.tags &&
+			item.proposed === before.proposed && item.diffMark === before.diffMark && item.highlighted === before.highlighted;
+	});
 }
 
 /** transformOf returns the zoom and position of the drawing of the graph. */
@@ -1287,24 +1517,10 @@ function savedLayout(drawing: Drawing): SavedLayout {
 }
 
 /**
- * storedLayout returns, by graph ID, the part of the drawn layout that is
- * stored: the layout of the model without the bends the viewer itself put
- * between parallel relationships, which it computes again each time it
- * draws.
+ * storedLayout returns, by graph ID, the part of the saved layout that
+ * belongs to the current model.
  */
 function storedLayout(drawing: Drawing): SavedLayout {
-	const layout = modelLayout(drawing);
-	for (const id of ownBends(layout, drawing.bent)) {
-		delete layout["e-" + id];
-	}
-	return layout;
-}
-
-/**
- * modelLayout returns the layout of the model as it is drawn, by graph ID:
- * every node and relationship of the drawing except the proposals.
- */
-function modelLayout(drawing: Drawing): SavedLayout {
 	const layout = drawing.graph.exportLayout() as SavedLayout;
 	for (const id of drawing.proposedIDs) {
 		delete layout[id];
@@ -1315,49 +1531,23 @@ function modelLayout(drawing: Drawing): SavedLayout {
 }
 
 /**
- * rebend moves the bends the viewer put between parallel relationships to
- * where their nodes now are. Without it a relationship would keep bending
- * around the place a node was dragged from.
- */
-function rebend(drawing: Drawing): void {
-	const graph = drawing.graph;
-	const layout = graph.exportLayout() as SavedLayout;
-	const own = ownBends(layout, drawing.bent);
-	if (own.length === 0) {
-		return;
-	}
-	const centers = new Map(graph.nodes().map(node => [node.id, {x: node.x, y: node.y}]));
-	const bends = bendsApart(graph, centers);
-	let moved = false;
-	for (const id of own) {
-		const bend = bends.get(id);
-		const [current] = layout["e-" + id] as Position[];
-		if (bend && (current.x !== bend.x || current.y !== bend.y)) {
-			layout["e-" + id] = [{...bend, auto: true}];
-			moved = true;
-		}
-	}
-	if (moved) {
-		graph.importLayout(layout as Parameters<GraphData["importLayout"]>[0], true);
-	}
-}
-
-/**
  * targetOf returns the element, relationship, or note under the event.
- * A badge or mark stands for the element it is drawn on.
+ * A badge or mark stands for the element it is drawn on. The outline of a
+ * system that was a box until an element was proposed in it still stands for
+ * the system; the other outlines stand for nothing.
  */
 function targetOf(drawing: Drawing | null, target: EventTarget | null): SelectionTarget | undefined {
 	if (!drawing || !(target instanceof Element)) {
 		return undefined;
 	}
 	const pill = target.closest<SVGGElement>("g[data-node]");
-	const group = pill ? null : target.closest("g.node, g.edge, g.sequence-note");
+	const group = pill ? null : target.closest("g.node, g.group, g.edge, g.sequence-note");
 	const id = pill ? pill.dataset.node : group?.id.slice(drawing.graph.idPrefix.length);
 	const key = id === undefined ? undefined : drawing.tokens.get(id);
 	if (key === undefined) {
 		return undefined;
 	}
-	if (pill || group.classList.contains("node")) {
+	if (pill || group.matches(".node, .group")) {
 		return {kind: "element", key};
 	}
 	return {kind: group.classList.contains("sequence-note") ? "note" : "relationship", key};

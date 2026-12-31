@@ -4,10 +4,13 @@
 // "mdl viewer-bundle"; the page provides React.
 
 export {ModelViewer} from "./ModelViewer";
+// Only model-viewer-font.js uses this. The published types leave it out.
+export {registerBundledFont} from "./diagram-font";
 export type {
 	Badge,
 	BadgeTone,
 	DiffMark,
+	DrawnItem,
 	MenuAction,
 	ProposedElement,
 	ProposedRelationship,

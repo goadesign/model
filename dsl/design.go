@@ -138,6 +138,11 @@ func Enterprise(e string) {
 //   - Container 1 to Component 2
 //   - Container 1 to Container 2
 //
+// The "impliedBy" field of an implied relationship lists, in the JSON
+// representation of the design, the IDs of the relationships it comes from.
+// A diagram that shows a parent as an outline around its members leaves out the
+// implied relationships of the parent whose origins it shows.
+//
 // AddImpliedRelationships must appear in Design.
 func AddImpliedRelationships() {
 	w, ok := eval.Current().(*expr.Design)

@@ -21,7 +21,8 @@ type componentRendering struct {
 }
 
 // TestComponentBoundariesRendered proves the editor and CLI use the same real
-// component owners and preserve neighboring containers as separate elements.
+// component owners, preserve neighboring containers as separate elements, and
+// end a relationship with a system on the boundary drawn around its containers.
 func TestComponentBoundariesRendered(t *testing.T) {
 	if !hasChrome() {
 		t.Skip("skipping: Chrome/Chromium not available in PATH")
@@ -72,6 +73,9 @@ func TestComponentBoundariesRendered(t *testing.T) {
 		{"Container Node", []string{"Application: Handler,Store"},
 			[]string{"Database", "Handler", "Jobs", "Store", "Worker"},
 			[]string{"Handler -> Jobs", "Handler -> Worker", "Store -> Database"}},
+		{"System Boundary", []string{"Product: Application,Database,Web Client"},
+			[]string{"Application", "Database", "Support Engineer", "Web Client"},
+			[]string{"Support Engineer -> Product", "Support Engineer -> Web Client"}},
 	} {
 		t.Run(test.view, func(t *testing.T) {
 			ctx, cleanup := newChromeContext(t)
@@ -96,6 +100,7 @@ func TestComponentBoundariesRendered(t *testing.T) {
 			}
 			// Inspect real SVG rectangles after export. A missing boundary or a
 			// neighboring element inside the wrong boundary changes these groups.
+			// A relationship with a boundary is listed only if it stops at its outline.
 			const inspectScript = `(() => {
 				const nodes = [...document.querySelectorAll("g.node")].map(node => ({
 					id: node.id,
@@ -103,15 +108,26 @@ func TestComponentBoundariesRendered(t *testing.T) {
 					box: node.querySelector(".nodeBorder").getBoundingClientRect(),
 				}));
 				const names = new Map(nodes.map(node => [node.id, node.name]));
+				const outlines = new Map();
 				const groups = [...document.querySelectorAll("g.group")].map(group => {
 					const box = group.querySelector("rect").getBoundingClientRect();
+					names.set(group.id, group.querySelector("text").textContent.trim());
+					outlines.set(group.id, box);
 					const members = nodes.filter(node => node.box.left >= box.left - 0.5 &&
 						node.box.right <= box.right + 0.5 && node.box.top >= box.top - 0.5 &&
 						node.box.bottom <= box.bottom + 0.5).map(node => node.name).sort();
 					return group.querySelector("text").textContent.trim() + ": " + members.join(",");
 				}).sort();
-				const edges = [...document.querySelectorAll("g.edge")].map(edge =>
-					names.get(edge.dataset.from) + " -> " + names.get(edge.dataset.to)).sort();
+				const meets = (edge, id, at) => {
+					const box = outlines.get(id);
+					if (!box) return true;
+					const path = edge.querySelector("path.edge");
+					const {x, y} = path.getPointAtLength(at * path.getTotalLength()).matrixTransform(path.getScreenCTM());
+					return Math.abs(Math.max(box.left - x, x - box.right, box.top - y, y - box.bottom)) < 1;
+				};
+				const edges = [...document.querySelectorAll("g.edge")]
+					.filter(edge => meets(edge, edge.dataset.from, 0) && meets(edge, edge.dataset.to, 1))
+					.map(edge => names.get(edge.dataset.from) + " -> " + names.get(edge.dataset.to)).sort();
 				return {groups, nodes: nodes.map(node => node.name).sort(), edges};
 			})()`
 			want := componentRendering{Groups: test.groups, Nodes: test.nodes, Edges: test.edges}

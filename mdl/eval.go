@@ -177,6 +177,7 @@ func modelizeRelationships(rels []*expr.Relationship) []*Relationship {
 			Technology:           r.Technology,
 			InteractionStyle:     InteractionStyleKind(r.InteractionStyle),
 			LinkedRelationshipID: r.LinkedRelationshipID,
+			ImpliedBy:            r.ImpliedBy,
 			Key:                  r.Key,
 			LegacyIDs:            expr.LegacyIDs(r),
 			Properties:           r.Properties,
