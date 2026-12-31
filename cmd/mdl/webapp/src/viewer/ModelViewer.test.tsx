@@ -12,6 +12,8 @@ import React, {act, createRef} from "react";
 import {createRoot, Root} from "react-dom/client";
 import {afterEach, beforeEach, describe, expect, it, type Mock, vi} from "vitest";
 
+import {defs} from "../graph-view/defs";
+import {createEdgePath} from "../graph-view/edge-utils";
 import {buildGraph} from "../graph-view/graph";
 import * as graphLayout from "../graph-view/layout";
 import {drawnBox, shapes} from "../graph-view/shapes";
@@ -2712,6 +2714,23 @@ describe("relationship arrowheads", () => {
 		expect(container.querySelector("g.edges > g.mdl-highlighted")).not.toBeNull();
 		expect(container.querySelector("g.edges > g.mdl-diff-changed")).not.toBeNull();
 		arrowheads().forEach((marker, index) => expect(marker).toBe(ordinary[index]));
+	});
+
+	it("keep a valid position for every width of line", () => {
+		const positions = [...defs("", [0, 2, 42]).matchAll(/refX="([^"]*)"/g)].map(([, position]) => position);
+		expect(positions).toEqual(["9", "9", "9"]);
+	});
+
+	// Chrome turns an arrowhead to the right when its line ends in two equal points.
+	it.each([
+		{end: "with a bend at the same point", points: [{x: 0, y: 0}, {x: 0, y: 400}, {x: 0, y: 400}], path: "M0,0 L0,400"},
+		{end: "with a bend a rounding error away", points: [{x: 0.3, y: 0}, {x: 0.1 + 0.2, y: 400}, {x: 0.3, y: 400}], path: "M0.3,0 L0.3,400"},
+		{end: "just after a bend", points: [{x: 0, y: 0}, {x: 0, y: 400}, {x: 0.01, y: 400}], path: "M0,0 L0,400 L0.01,400"},
+		{end: "just after a bend and far from where it starts", points: [{x: 1e8, y: 0}, {x: 0, y: -50}, {x: 0, y: 0}, {x: 5, y: 0}], path: "M100000000,0 L0,-50 L0,0 L5,0"},
+		{end: "after repeating an earlier bend", points: [{x: 0, y: 0}, {x: 0, y: 9}, {x: 0, y: 9}, {x: 0, y: 400}], path: "M0,0 L0,9 L0,9 L0,400"},
+		{end: "where it starts", points: [{x: 0, y: 400}, {x: 0, y: 400}], path: "M0,400 L0,400"},
+	])("follow a line that ends $end", ({points, path}) => {
+		expect(createEdgePath(points)).toBe(path);
 	});
 });
 

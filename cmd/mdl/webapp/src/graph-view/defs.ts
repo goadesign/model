@@ -70,12 +70,24 @@ export function defs(prefix: string, edgeThicknesses: readonly number[]): string
 </defs>`;
 }
 
-/** arrowMarker fixes the head at its authored size when live marks thicken the line. */
-function arrowMarker(prefix: string, thickness: number): string {
+/** arrowPast is the part of an arrowhead that is drawn past the end of its line. */
+const arrowPast = 0.1;
+
+/**
+ * arrowHead measures the triangle at the end of a line. It is as wide as it is
+ * long, and past is how much of its length lies beyond the end of the line.
+ */
+export function arrowHead(thickness: number): {size: number; past: number} {
 	// Match the original eight stroke-width units when the edge is unmarked.
 	const size = 8 * thickness;
+	return {size, past: arrowPast * size};
+}
+
+/** arrowMarker fixes the head at its authored size when live marks thicken the line. */
+function arrowMarker(prefix: string, thickness: number): string {
+	const {size} = arrowHead(thickness);
 	return `
-	<marker id="${arrowMarkerID(prefix, thickness)}" viewBox="0 0 10 10" refX="9" refY="5"
+	<marker id="${arrowMarkerID(prefix, thickness)}" viewBox="0 0 10 10" refX="${10 * (1 - arrowPast)}" refY="5"
 		markerWidth="${size}" markerHeight="${size}" orient="auto" markerUnits="userSpaceOnUse">
 		<path fill="context-stroke" stroke="none" d="M0,0 L10,5 L0,10 Z" class="arrowHead"/>
 	</marker>`;
