@@ -13,8 +13,8 @@
 # - "ci" runs "depend" and "all"
 #
 MAJOR=1
-MINOR=17
-BUILD=5
+MINOR=18
+BUILD=0
 
 GO_FILES=$(shell find . -path './cmd/mdl/webapp/node_modules' -prune -o -type f -name '*.go' -print)
 GO_DIRS=$(shell go list -f '{{.Dir}}' ./... | grep -v '/cmd/mdl/webapp/node_modules/')
