@@ -4,6 +4,7 @@ import {resolveAutomatic} from "../graph-view/automatic-layout";
 import {MeasuredDiagram} from "../graph-view/geometry";
 import {
 	Box,
+	hiddenLayout,
 	Identities,
 	loadSavedLayout,
 	lookupTokens,
@@ -86,6 +87,17 @@ describe("loading a saved layout", () => {
 		expect(loaded.missing).toEqual(["new"]);
 		expect(loaded.unmatched).toEqual({gone: {x: 0, y: 0}, "e-gone": []});
 		expect(saved).toHaveProperty("gateway"); // the saved layout is not changed
+	});
+
+	it("keeps only absent items when a visible route is straightened", () => {
+		const prior = {
+			gateway: {x: 1, y: 2}, gw1: {x: 3, y: 4}, or1: {x: 5, y: 6},
+			"e-r1": [{x: 7, y: 8}], "e-place": [{x: 9, y: 10}],
+			"e-q-deleted": true, "e-gone-deleted": true, "e-place-deleted": {x: 11, y: 12},
+		};
+		expect(hiddenLayout(prior, identities)).toEqual({
+			"e-gone-deleted": true, "e-place-deleted": {x: 11, y: 12},
+		});
 	});
 
 	it("gives an entry to the element that has its ID today before one that used to", () => {

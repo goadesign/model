@@ -205,13 +205,15 @@ describe("repeated uses of a relationship", () => {
 
 	it("keeps matching bends without reassigning a stale or ambiguous bend", async () => {
 		const ref = createRef<ModelViewerHandle>();
+		const onSaveLayout = vi.fn();
 		await mount({
-			modelJson: flow(), viewKey: "flow",
+			modelJson: flow(), viewKey: "flow", onSaveLayout,
 			layoutJson: JSON.stringify({flow: {
 				gateway: {x: 0, y: 0}, orders: {x: 600, y: 0}, db: {x: 600, y: 600},
 				["e-" + retry]: [{x: 300, y: 100}],
 				"e-step:place:7:1": [{x: 300, y: 210}],
 				"e-place": [{x: 300, y: 320}],
+				"e-step:absent:7:1": [{x: 300, y: 420}],
 			}}),
 		}, ref);
 		expect(position("or2")).toEqual([600, 0]);
@@ -227,6 +229,11 @@ describe("repeated uses of a relationship", () => {
 		expect(saved).not.toHaveProperty("e-" + first);
 		expect(saved).not.toHaveProperty("e-step:place:7:1");
 		expect(saved).not.toHaveProperty("e-place");
+		await act(async () => { await ref.current.resetLayout(); });
+		const stored = onSaveLayout.mock.lastCall[1];
+		expect(stored["e-step:absent:7:1"]).toEqual([{x: 300, y: 420}]);
+		expect(stored).not.toHaveProperty("e-step:place:7:1");
+		expect(stored).not.toHaveProperty("e-place");
 		await mount({modelJson: flow() + " ", viewKey: "flow", layoutJson: JSON.stringify({flow: saved})}, ref);
 		expect(paths()).toEqual([start, end]);
 	});
@@ -741,6 +748,30 @@ describe("a proposed element whose parent is drawn as a boundary", () => {
 			expect(position("n1")).toEqual([0, 900]);
 			expect(calls()).toEqual([expect.not.stringMatching(bent)]);
 		});
+	});
+
+	it("keeps the page's latest position for a proposal until its element joins the model", async () => {
+		const onSaveLayout = vi.fn();
+		const proposed = proposing("shop");
+		const given = (y: number) => JSON.stringify({containers: {
+			...JSON.parse(saved).containers, notifier: {x: 0, y}, "e-notify": [{x: 50, y}],
+		}});
+		await mount({layoutJson: given(800), proposed, onSaveLayout});
+		const first = drawingNumber();
+		await mount({layoutJson: given(900), proposed, onSaveLayout});
+		expect(drawingNumber()).toBe(first);
+		drag("proposed:notifier");
+		expect(onSaveLayout).not.toHaveBeenCalled();
+		drag("db");
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		const stored = onSaveLayout.mock.lastCall[1];
+		expect(stored["e-notify"]).toEqual([{x: 50, y: 900}]);
+		expect(stored).not.toHaveProperty("proposed:notifier");
+		await mount({layoutJson: JSON.stringify({containers: stored}), modelJson: edited((shop, view) => {
+			shop.containers.push({id: "n1", key: "notifier", name: "Notifier", tags: "Element,Container", relationships: []});
+			view.elements.push({id: "n1"});
+		})});
+		expect(position("n1")).toEqual([0, 900]);
 	});
 
 	it("does not lend its place to an element of the model with its key", async () => {

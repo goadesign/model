@@ -229,7 +229,10 @@ taking the touch over, puts back what the drag had moved and reports nothing.
   that continue to a member of it; these bend points follow the nodes and are
   not saved until the user moves them. `onSaveLayout` receives the layout of
   the view each time the user changes it or it is reset: store it as given and
-  hand it back under the view key. A layout from the page is drawn when it
+  hand it back under the view key. Moving an item or resetting the layout
+  keeps the last positions and routes of items absent from this view.
+  For example, an element missing on another branch returns to its saved
+  position when you switch back. A layout from the page is drawn when it
   differs from the one the page gave before and from what the viewer shows. A
   drag in progress does not count, so a page can take its time to store a move
   and hand it back while the user makes the next one. Once the user has finished

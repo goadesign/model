@@ -31,6 +31,7 @@ import {applySavedLayout, drawnParts, ProposedLayout} from "../graph-view/saved-
 import {elementStyle, parseView, relationshipStyle} from "../parseModel";
 import {diagramFontLoading} from "./diagram-font";
 import {
+	hiddenLayout,
 	Identities,
 	isPosition,
 	layoutForView,
@@ -325,7 +326,7 @@ interface Drawing {
 	reportedItems?: readonly DrawnItem[];
 	/** boundaries holds the boundary each proposed node belongs to, for those whose parent is drawn as one. */
 	boundaries: ReadonlyMap<GraphNode, Group>;
-	/** saved is the last layout reported to the page, as JSON. */
+	/** saved holds only the drawn model, so edits to hidden items never trigger a save. */
 	saved: string;
 	/** arrangement is the last layout drawn, proposals included, as JSON. It leaves out a drag under way. */
 	arrangement: string;
@@ -487,27 +488,28 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		// Moving a node or laying the view out draws its relationships
 		// again, without what the page laid over them.
 		restyle();
-		if (current.graph.nameOnly || source.current.presentation !== undefined) {
+		if (current.graph.nameOnly || source.current.presentation !== undefined || source.current.viewKey !== current.viewKey) {
 			return;
 		}
+		// The next drawing starts from what is on screen, proposals included.
+		const arrangement = JSON.stringify(current.graph.exportLayout());
+		if (arrangement === current.arrangement) {
+			return;
+		}
+		current.arrangement = arrangement;
+		current.proposals = drawnProposals(current);
+		source.current.proposals = current.proposals;
+
+		// The page may have updated hidden items without a redraw. Keep those
+		// entries, but only changes to the drawn model trigger a save.
 		const layout = savedLayout(current);
 		const serialized = JSON.stringify(layout);
-		// The next drawing starts from what is on screen, proposals included.
-		// The page only gets the part of it that belongs to the model.
-		const arrangement = JSON.stringify(current.graph.exportLayout());
-		if (arrangement !== current.arrangement) {
-			current.arrangement = arrangement;
-			current.proposals = drawnProposals(current);
-			if (source.current.viewKey === current.viewKey) {
-				source.current.layout = layout;
-				source.current.proposals = current.proposals;
-			}
-		}
+		source.current.layout = {...hiddenLayout(source.current.layout, current.identities), ...layout};
 		if (serialized === current.saved) {
 			return;
 		}
 		current.saved = serialized;
-		latest.current.onSaveLayout?.(current.viewKey, layout);
+		latest.current.onSaveLayout?.(current.viewKey, source.current.layout);
 	}, [restyle]);
 
 	/**
