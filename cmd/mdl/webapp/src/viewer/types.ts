@@ -222,7 +222,8 @@ export interface ModelViewerProps {
 	onDrawnItems?: (items: readonly DrawnItem[] | null) => void;
 	/**
 	 * onSaveLayout receives the layout of the view each time the user moves
-	 * nodes, shapes a relationship or resets the layout. It is the value
+	 * nodes, shapes a relationship or resets the layout. It keeps the saved
+	 * positions and routes of items absent from this view. It is the value
 	 * layoutJson holds for that view: store it as given. While it is given,
 	 * one finger on the diagram moves nodes and pans it. Without it, and for a
 	 * sequence or a view of names only, whose layout is never saved, one
@@ -235,7 +236,7 @@ export interface ModelViewerProps {
 export interface ModelViewerHandle {
 	/** exportSVG returns the diagram as a standalone SVG document. */
 	exportSVG(): string;
-	/** resetLayout discards the saved positions of the view and lays it out automatically. */
+	/** resetLayout arranges the current view automatically, keeping saved positions of absent items. */
 	resetLayout(): Promise<void>;
 	/**
 	 * fit zooms and pans so that the whole diagram is visible, however small

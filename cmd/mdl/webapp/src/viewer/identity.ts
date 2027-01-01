@@ -188,6 +188,36 @@ export function loadSavedLayout(saved: SavedLayout | undefined, identities: Iden
 }
 
 /**
+ * hiddenLayout keeps positions and routes for items absent from this view.
+ * Unlike loading, saving replaces every name of a visible item, even when
+ * the drawing has no bend left to save. A relationship also owns its old
+ * step routes and the single route it had before it was used twice.
+ */
+export function hiddenLayout(saved: SavedLayout | undefined, identities: Identities): SavedLayout {
+	if (!saved) {
+		return {};
+	}
+	const nodes = new Set(identities.nodes.flatMap(lookupTokens));
+	const relationships = new Set(identities.edges.flatMap(edge => lookupTokens(edge.relationship ?? edge)));
+	const steps = new Set(Array.from(relationships, name => encodeURIComponent(name)));
+	return Object.fromEntries(Object.entries(saved).filter(([name, value]) => {
+		if (isPosition(value)) {
+			return !nodes.has(name);
+		}
+		if (!name.startsWith(edgePrefix)) {
+			return false;
+		}
+		const deleted = value === true && name.endsWith(deletedSuffix);
+		if (!deleted && !Array.isArray(value)) {
+			return false;
+		}
+		const token = name.slice(edgePrefix.length, deleted ? -deletedSuffix.length : undefined);
+		const step = /^step:([^:]+):[^:]*:[1-9]\d*$/.exec(token);
+		return !relationships.has(token) && (!step || !steps.has(step[1]));
+	}));
+}
+
+/**
  * tokenLayout rewrites a layout named by current IDs so that each entry is
  * named by the key of its node or edge when it has one. Entries of nodes and
  * edges without a key keep their name.
