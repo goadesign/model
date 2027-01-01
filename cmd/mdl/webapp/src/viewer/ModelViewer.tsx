@@ -307,8 +307,8 @@ interface Drawing {
 	/** modelJson and icons identify the Model and styles that produced this drawing. */
 	modelJson: string;
 	icons: boolean;
-	/** viewKey is the key of the view that is drawn. */
-	viewKey: string;
+	/** source stays with this drawing until it is removed, even while the page switches views. */
+	source: LayoutSource;
 	graph: GraphData;
 	/** identities names the nodes and edges of the model. Proposals are not in it. */
 	identities: Identities;
@@ -448,6 +448,10 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 	// new: the page may not have stored yet what the user moved since.
 	const source = useRef<LayoutSource>({viewKey, presentation: mode, incoming, layout: incoming, revision: 0});
 	if (source.current.viewKey !== viewKey || source.current.presentation !== mode) {
+		// A drag can finish before the effect removes the previous drawing.
+		// Its last save must include any hidden positions the page just supplied.
+		const previous = source.current;
+		previous.layout = layoutForView(layouts, previous.viewKey) ?? previous.layout;
 		source.current = {viewKey, presentation: mode, incoming, layout: incoming, revision: source.current.revision + 1};
 	} else if (source.current.incoming !== incoming) {
 		const given = source.current.incoming;
@@ -457,7 +461,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 			// may place nodes the drawing does not have yet.
 			source.current.layout = incoming;
 			const current = drawing.current;
-			if (current && current.viewKey === viewKey && drawnAs(incoming, current)) {
+			if (current && current.source === source.current && drawnAs(incoming, current)) {
 				source.current.proposals = current.proposals;
 			} else {
 				source.current.proposals = undefined;
@@ -488,7 +492,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		// Moving a node or laying the view out draws its relationships
 		// again, without what the page laid over them.
 		restyle();
-		if (current.graph.nameOnly || source.current.presentation !== undefined || source.current.viewKey !== current.viewKey) {
+		if (current.graph.nameOnly || current.source.presentation !== undefined) {
 			return;
 		}
 		// The next drawing starts from what is on screen, proposals included.
@@ -498,18 +502,18 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		}
 		current.arrangement = arrangement;
 		current.proposals = drawnProposals(current);
-		source.current.proposals = current.proposals;
+		current.source.proposals = current.proposals;
 
 		// The page may have updated hidden items without a redraw. Keep those
 		// entries, but only changes to the drawn model trigger a save.
 		const layout = savedLayout(current);
 		const serialized = JSON.stringify(layout);
-		source.current.layout = {...hiddenLayout(source.current.layout, current.identities), ...layout};
+		current.source.layout = {...hiddenLayout(current.source.layout, current.identities), ...layout};
 		if (serialized === current.saved) {
 			return;
 		}
 		current.saved = serialized;
-		latest.current.onSaveLayout?.(current.viewKey, source.current.layout);
+		latest.current.onSaveLayout?.(current.source.viewKey, current.source.layout);
 	}, [restyle]);
 
 	/**
@@ -575,8 +579,7 @@ export const ModelViewer = forwardRef<ModelViewerHandle, ModelViewerProps>(funct
 		let dispose = () => {};
 		const presentationKey = JSON.stringify([viewKey, mode]);
 		void draw(
-			container, modelJson, viewKey, source.current.layout, source.current.proposals,
-			JSON.parse(proposedKey) ?? undefined, icons, mode,
+			container, modelJson, source.current, JSON.parse(proposedKey) ?? undefined, icons,
 			() => arranges(latest.current), arranged, controller.signal,
 		).then(
 			result => {
@@ -1048,16 +1051,14 @@ function ZoomControls({onZoom, onShowWhole}: {
 async function draw(
 	container: HTMLElement,
 	modelJson: string,
-	viewKey: string,
-	saved: SavedLayout | undefined,
-	drawn: DrawnProposals | undefined,
+	source: LayoutSource,
 	proposal: ModelViewerProps["proposed"],
 	icons: boolean,
-	presentation: Presentation,
 	touchDrags: () => boolean,
 	arranged: (settled: boolean) => void,
 	signal: AbortSignal,
 ): Promise<{drawing: Drawing; dispose: () => void}> {
+	const {viewKey, layout: saved, proposals: drawn, presentation} = source;
 	const font = diagramFontLoading();
 	if (font) {
 		await font;
@@ -1139,7 +1140,7 @@ async function draw(
 		}
 
 		const drawing: Drawing = {
-			modelJson, icons, viewKey, graph, identities, ids, relationshipUses, tokens, proposal: text, proposedIDs, boundaries,
+			modelJson, icons, source, graph, identities, ids, relationshipUses, tokens, proposal: text, proposedIDs, boundaries,
 			saved: "", arrangement: JSON.stringify(graph.exportLayout()),
 		};
 		if (!graph.nameOnly) {
@@ -1306,7 +1307,7 @@ function readModel(modelJson: string, icons: boolean): Model {
  * export it fails when the layout breaks the rules a saved diagram must
  * follow, for example a relationship crossing a label.
  */
-function exportDiagram({modelJson, viewKey, icons, graph: drawn}: Drawing): string {
+function exportDiagram({modelJson, source: {viewKey}, icons, graph: drawn}: Drawing): string {
 	const graph = parseView(readModel(modelJson, icons), {}, viewKey, drawn.nameOnly ? "name-only" : undefined);
 	graph.placeModelFrom(drawn);
 	// A diagram must be in the page for its text to be measured.

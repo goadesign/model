@@ -2390,6 +2390,33 @@ describe("moving nodes with the pointer", () => {
 		expect(node("gw2").classList.contains("selected")).toBe(true);
 	});
 
+	it("saves a drag finished on the old drawing while the page switches views", async () => {
+		const onSaveLayout = vi.fn();
+		function Page({viewKey}: {viewKey: string}) {
+			const layoutJson = JSON.stringify({
+				containers: {...JSON.parse(layout("containers", saved)).containers, absent: {x: 1, y: viewKey === "context" ? 2 : 0}},
+				context: {shop: {x: 300, y: 20}, customer: {x: 20, y: 20}, absent: {x: 8, y: 9}},
+			});
+			React.useLayoutEffect(() => {
+				if (viewKey === "context") {
+					pointer(document, "pointerup", 80, 70);
+				}
+			}, [viewKey]);
+			return <ModelViewer {...props({viewKey, layoutJson, onSaveLayout})} />;
+		}
+		await act(async () => { root.render(<Page viewKey="containers" />); });
+		act(() => {
+			pointer(node("gw2"), "pointerdown", 10, 10);
+			pointer(document, "pointermove", 80, 70);
+		});
+		const [x, y] = position("gw2");
+		expect([x, y]).not.toEqual([0, 0]);
+		await act(async () => { root.render(<Page viewKey="context" />); });
+		expect(onSaveLayout).toHaveBeenCalledTimes(1);
+		expect(onSaveLayout).toHaveBeenCalledWith("containers", expect.objectContaining({gateway: {x, y}, absent: {x: 1, y: 2}}));
+		expect(position("s1")).toEqual([300, 20]);
+	});
+
 	it("takes a drag back when the page changes the view, and tells nothing about it then or later", async () => {
 		const onSaveLayout = vi.fn();
 		const options = {layoutJson: layout("containers", saved), onSaveLayout};
